@@ -3,14 +3,17 @@
 # Provenance: derived by scanning every import in the project, not by guessing.
 # The 26 tracked .py files under engine/ (12 production, 14 uitest_*) and all
 # ten notebooks were parsed with ast for the scripts and cell-by-cell for the
-# notebooks. Exactly six third-party packages are imported anywhere;
-# everything else in the file is a transitive dependency of these or of the
+# notebooks. Seven third-party packages are imported anywhere; matplotlib is the
+# seventh, and it is the one the scan cannot report, for the reason given below.
+# Everything else in the file is a transitive dependency of these or of the
 # notebook runtime below.
 #
 # Versions are the ones the engine was tested against (Python 3.13.5,
-# pip 26.2.1) as of 2026-10-03, pinned exactly so a fresh environment
-# reproduces that one. That .venv/ did not survive the restore and is not in
-# this tree, so none of these pins are installed here.
+# pip 26.2.1) as of 2026-10-03, pinned exactly so a fresh environment reproduces
+# that one. matplotlib==3.11.2 is the exception: it is the newest release at the
+# time of writing, not the one that set was built against. Both engine suites
+# (main.py --selftest, main.py --uitest) pass with all sixteen pins installed in
+# this tree's .venv/ as of 2026-10-04.
 #
 # Install with:  .venv/bin/python -m pip install -r requirements.txt
 
@@ -34,6 +37,14 @@ sympy==1.14.0
 # deliberately NOT listed.
 plotly==7.1.0
 
+# --- reached by name, through another package ----------------------------------------
+# Reached by name, not by import. engine/vispy_canvas.py:149 asks vispy for
+# get_colormap("turbo"); vispy ships no turbo of its own and only falls back to
+# MatplotlibColormap when has_matplotlib() succeeds, so turbo exists if and only
+# if matplotlib is installed. An import scan cannot see this: the dependency
+# arrives as a string argument to a third-party function, not as an import.
+matplotlib==3.11.2
+
 # --- required only to run the notebooks --------------------------------------------
 # No .py file imports these; they are the kernel and the lab server behind the
 # ten notebooks. Listed because the notebooks are project files.
@@ -48,10 +59,14 @@ matplotlib-inline==0.2.2
 nest-asyncio2==1.7.2
 
 # --- deliberately absent ------------------------------------------------------------
-# scipy, scikit-learn, matplotlib, seaborn, pillow, fonttools, networkx, joblib,
-# tqdm, PyOpenGL, kaleido, fqdn, pyflakes and the rest of the set that is
-# unreachable from any import in this repository. PyOpenGL is worth one note:
-# importing vispy together with engine/vispy_canvas.py and engine/ui_main.py
-# pulls in PySide6 and nothing else, so vispy's OpenGL path is not exercised.
-# None of them are installed now; this file records what is needed, not what
-# is present.
+# scipy, scikit-learn, seaborn, networkx, joblib, tqdm, PyOpenGL, kaleido and the
+# rest of the set that is unreachable from any import in this repository.
+# matplotlib, pillow and fonttools were on this list until 2026-10-04 and no
+# longer belong: matplotlib is a real dependency (see above), and pillow and
+# fonttools arrive with it. PyOpenGL is worth one note: importing vispy together
+# with engine/vispy_canvas.py and engine/ui_main.py pulls in PySide6 and nothing
+# else, so vispy's OpenGL path is not exercised.
+#
+# The list is about what this repository imports, not about what pip installs:
+# fqdn, freetype-py and kiwisolver are already present as jupyterlab and
+# nbconvert transitives without a word of code here mentioning them.

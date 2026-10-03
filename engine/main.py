@@ -33,6 +33,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     sys.path.insert(0, str(_here))
+    # The tests live in tests/ but import each other, and the engine, by
+    # top-level name, so that directory has to be importable as well.
+    sys.path.insert(0, str(_here / "tests"))
     from dataset_loader import load_dataset
     from filter_engine import FilterEngine
 

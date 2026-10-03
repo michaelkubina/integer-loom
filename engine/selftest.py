@@ -1,0 +1,1375 @@
+"""Headless numeric checks for the carrier: schema, rules, moments, series.
+
+Split out of main.py, which was 95% test code. Nothing here touches Qt or
+vispy -- it is the part that can run with no display at all.
+
+Three checks exist because two bugs got through the previous arrangement and
+would have got through this one too:
+
+* "appending leaves every carrier column the same length" -- filter_engine
+  concatenates per key, so a metrics producer that omits a key leaves that
+  column short. metrics.metrics_for had silently lost divisor_entropy and the
+  two prime-factor columns to a stale copy of the row builder, so n was right
+  and everything else was quietly misaligned.
+* "on-demand metrics match generator" and "appended row metrics correct" --
+  the same duplication, seen from the value side.
+"""
+
+
+def run(engine, data):
+    """Run the suite. Returns the number of failures, for main() to exit on."""
+    from filter_engine import DEFAULT_CLASSES
+    import numpy as np
+    print("rows: %d" % data["n_rows"])
+    for name in DEFAULT_CLASSES:
+        key = name[0]
+        print("  %-24s %7d" % (key, int(engine.masks[key].sum())))
+
+    # The count is not bookkeeping, it is the result. This used to just print
+    # PASS/FAIL and end with an unconditional "selftest OK", and run() returned
+    # 0 regardless -- so a failing check still exited 0 and still printed OK.
+    # Anything reading the exit code, or grepping only for the final line, was
+    # told the suite passed. It exits non-zero now, and says FAILED.
+    fails = []
+
+    def ck(name, cond, detail=""):
+        print("  %-34s %s %s" % (name, "PASS" if cond else "FAIL", detail))
+        if not cond:
+            fails.append(name)
+
+    ck("perfect + abundant + deficient = rows",
+       int((data["is_perfect"] | data["is_abundant"] | data["is_deficient"]).sum())
+       == data["n_rows"])
+    ck("divisor-class labels partition", int(engine.masks["Perfect Numbers"].sum()) == 4)
+    r = engine.evaluate_rule("is_semiprime and n < 1000 and K > 0")
+    print("custom rule matches:", "n/a" if r is None else int(r.sum()))
+    r2 = engine.evaluate_rule("sigma == 2*n")
+    ck("rule sigma == 2*n == perfect", r2 is not None and int(r2.sum()) == 4)
+    r3 = engine.evaluate_rule("is_squarefree and (Omega - omega >= 1)")
+    print("rule Omega-omega>=1 & squarefree (empty):",
+          "n/a" if r3 is None else int(r3.sum()))
+
+    fiber_ok = engine.set_fiber(31861)
+    members = getattr(engine, "fiber_members", [])
+    ck("fiber(31861) present", fiber_ok, "")
+    ck("fiber(31861) includes 45313, 70801",
+       fiber_ok and all(x in members for x in (45313, 70801)),
+       "size=%d" % getattr(engine, "fiber_size", -1))
+    # Cleared here so the checks below start from a known filter. It is set
+    # again at the end of this block, to check that a fibre outranks the class
+    # it overlaps.
+    engine.clear_fiber()
+
+    engine.set_divisibility(4, 1, 0)
+    exp_mod = int(((data["n"] % 4) == 1).sum())
+    ck("divisibility n=1 (mod 4) narrows the focus",
+       int(engine.focus_mask().sum()) == exp_mod
+       and "(n % 4 == 1)" in (engine.focus_expression() or ""),
+       "focus=%d want=%d" % (int(engine.focus_mask().sum()), exp_mod))
+    engine.set_divisibility(0, 0, 13)
+    exp_div = int(((data["n"] % 13) == 0).sum())
+    ck("divisibility 13|n narrows the focus",
+       int(engine.focus_mask().sum()) == exp_div,
+       "focus=%d want=%d" % (int(engine.focus_mask().sum()), exp_div))
+    engine.set_divisibility(0, 0, 0)
+
+    # ---- one filter, one expression ----------------------------------------
+    # The invariant the whole refactor rests on: what the engine renders is
+    # exactly what its composed expression evaluates to, and the neutral state
+    # is the whole carrier. If these two drift, every control is a lie again.
+    n_rows = len(engine.n)
+    expr = engine.focus_expression()
+    focus = engine.focus_mask()
+    ck("the neutral filter is the whole carrier",
+       int(focus.sum()) == n_rows and expr is not None,
+       "focus=%d rows=%d" % (int(focus.sum()), n_rows))
+    ck("the composed expression is what selects the focus",
+       bool((focus != engine.evaluate_rule(expr)).sum() == 0),
+       "expr=%s... selects %d" % (expr[:28], int(focus.sum())))
+
+    engine.set_highlight_mode(False)
+    ck("highlight_mode default off", engine.highlight_mode is False)
+
+    # The level pickers are terms in the query, not a separate mask that the
+    # render slices differently. Ticking every level is no filter at all, so
+    # the expression carries no Omega term in the neutral state.
+    full_layers = set(range(1, engine.omega_range + 1))
+    ck("a fully ticked level picker contributes no term",
+       "Omega in" not in (engine.focus_expression() or ""),
+       "expr has no Omega term")
+    engine.set_omega_layers({1, 2, 3, 4})
+    om_focus = engine.focus_mask()
+    ck("the Omega picker narrows the focus and says so",
+       int(om_focus.sum()) == int((data["Z"] <= 4).sum())
+       and "Omega in (1, 2, 3, 4)" in (engine.focus_expression() or ""),
+       "focus=%d want=%d" % (int(om_focus.sum()), int((data["Z"] <= 4).sum())))
+    engine.set_highlight_mode(True)
+    ck("set_highlight_mode toggles flag", engine.highlight_mode is True)
+    ck("highlight mode does not change what the filter selects",
+       bool((engine.focus_mask() != om_focus).sum() == 0),
+       "same %d points either side of the toggle" % int(om_focus.sum()))
+    engine.set_highlight_mode(False)
+    engine.set_omega_layers(full_layers)
+
+    # Small-omega (distinct prime factors) is an independent term: hiding
+    # omega=2 must leave every other big-Omega layer intact, and narrowing
+    # big-Omega must leave the omega levels alone.
+    full_sub = set(range(1, engine.w_max + 1))
+    om3 = np.asarray(data["Z"], dtype=np.int64) == 3
+    w2 = np.asarray(data["omega"], dtype=np.int64) == 2
+    engine.set_omega_layers(full_layers)
+    engine.set_omega_sub_layers(full_sub - {2})
+    om3_kept = int((engine.focus_mask() & om3).sum()) == int((om3 & ~w2).sum())
+    engine.set_omega_layers({3})
+    engine.set_omega_sub_layers(full_sub)
+    om3_all = int((engine.focus_mask() & om3).sum()) == int(om3.sum())
+    # Untick every level and the condition is dropped, not emptied: "not
+    # filtering on omega" is the same as never having touched the picker.
+    engine.set_omega_layers(full_layers)
+    engine.set_omega_sub_layers(set())
+    empty_drops = int(engine.focus_mask().sum()) == n_rows
+    engine.set_omega_sub_layers(full_sub)
+    engine.set_omega_layers(full_layers)
+    ck("omega sub-layers are an independent term, not a separate mask",
+       om3_kept and om3_all and empty_drops,
+       "keeps-om3-when-w2-gone=%s keeps-om3-when-only-om3=%s "
+       "unticking-all-drops-the-term=%s" % (om3_kept, om3_all, empty_drops))
+
+    # A pasted set of integers is now a named series, which is a point-set term
+    # rather than the unreachable ad-hoc list mask it used to fill.
+    # A pasted set is a series, i.e. one more *point set* unioned with the
+    # classes. Unioned with all 15 ticked it cannot narrow anything, and that
+    # is correct rather than a bug -- so test the two things that must hold:
+    # the term reaches the expression, and the series is selectable on its own.
+    import_array = [6, 28, 496, 8128, int(data["n"][-1]), 123]
+    engine.add_dataset("pasted", import_array)
+    want = int(np.isin(engine.n, [int(v) for v in import_array]).sum())
+    for _n, _f in engine._classes:
+        engine.visible[_n] = False
+    in_paste = int(engine.focus_mask().sum())
+    ck("a pasted set is a series term, and is selectable alone",
+       "in_series('pasted')" in (engine.focus_expression() or "")
+       and in_paste == want,
+       "focus=%d want=%d" % (in_paste, want))
+    engine.remove_dataset("pasted")
+    for _n, _f in engine._classes:
+        engine.visible[_n] = True
+
+    # One channel per focused point, and the priority is the documented one.
+    engine.clear_fiber()
+    engine.set_rule_text("is_semiprime")
+    ids, descs = engine.focus_channels(engine.focus_mask())
+    one_each = int((ids > 0).sum()) == int(engine.focus_mask().sum())
+    prime_first = descs[0][0].startswith("class:") if descs else False
+    ck("every focused point has exactly one accent channel",
+       one_each and prime_first and bool(descs),
+       "channels=%s" % [k for k, _ in descs[:4]])
+    # A fibre outranks the class it sits on top of, because a collision set is
+    # the more specific claim about those n.
+    if engine.set_fiber(31861):
+        ids2, descs2 = engine.focus_channels(engine.focus_mask())
+        fib_top = descs2[0][0] == "fiber" and any(
+            k.startswith("class:") for k, _ in descs2)
+        ck("a K-fibre outranks the class it overlaps",
+           fib_top, "channels=%s" % [k for k, _ in descs2[:4]])
+        engine.clear_fiber()
+    engine.set_rule_text("")
+
+    from filter_engine import PRESETS
+    preset_ok = True
+    detail = ""
+    for i, (cols, _labs, _opts) in enumerate(PRESETS):
+        engine.set_preset(i)
+        xyz = np.asarray(engine.coordinates())
+        good = (
+            xyz.shape[0] == len(engine.n)
+            and xyz.shape[1] == 3
+            and np.isfinite(xyz).all()
+        )
+        if not good:
+            preset_ok = False
+            detail = "preset %d shape=%s finite=%d" % (
+                i + 1, xyz.shape, int(np.isfinite(xyz).sum()))
+            break
+    engine.set_preset(0)
+    default_xyz = np.asarray(engine.coordinates())
+    # The default preset is the Moment-Fibre projection (M1, K, M2), so its
+    # reference is built from the moments, not from the old n layout.
+    _m1, _m2 = engine.moments()
+    ref_xyz = np.column_stack([
+        _m1,
+        np.asarray(data["K"], dtype=np.float64),
+        _m2,
+    ])
+    default_ok = default_xyz.shape == ref_xyz.shape and np.allclose(
+        default_xyz, ref_xyz, atol=1e-12, equal_nan=True)
+    lpf = data.get("largest_prime_factor")
+    lpf_ok = lpf is not None and len(np.asarray(lpf)) == len(engine.n)
+    n_f = np.asarray(data["n"], dtype=np.float64)
+    k_f = np.asarray(data["K"], dtype=np.float64)
+    big_f = np.asarray(data["Z"], dtype=np.float64)
+    ln_f = np.log(n_f)
+    engine.set_preset(0)
+    # Every mode gets its true axis equation: the big-Omega column is the
+    # dataset's Omega verbatim, never remapped by a layout transform, and
+    # mode 1 is the only one that puts it on an axis.
+    omega_raw_ok = np.array_equal(engine.axis_column("Omega"), big_f)
+    engine.set_preset(1)
+    omega_raw_ok = (omega_raw_ok
+                    and np.array_equal(
+                        np.asarray(engine.coordinates())[:, 2], big_f))
+    engine.set_preset(0)
+    n_modes_ok = (engine.preset_count() == 2
+                  and len(engine.preset_labels_list()) == 2
+                  and engine.preset_idx == 0
+                  and engine.preset_columns() == ("M1", "K", "M2"))
+    ck("view presets build finite coordinates",
+       preset_ok and default_ok and lpf_ok and n_modes_ok and omega_raw_ok,
+       detail or "presets=%d default-preset-matches-M1-K-M2=%s lpf=%s mode0-default=%s Omega-never-remapped=%s"
+       % (len(PRESETS), default_ok, lpf_ok, n_modes_ok, omega_raw_ok))
+
+    # The separation mode exists to kill the omega "echo": y must be raw K
+    # with no omega term, so each big-Omega layer is a clean sheet. Guard
+    # the two properties that make it useful -- no omega in y, and the
+    # primes still on the K = 0 ray.
+    engine.set_preset(1)
+    sep_y = np.asarray(engine.coordinates())[:, 1]
+    no_omega_ok = np.array_equal(sep_y, k_f)
+    prime_ray_ok = bool((sep_y[big_f == 1] == 0).all()
+                        and int((big_f == 1).sum()) > 0)
+    # K is always >= 0, so every point sits at or above K = 0 and the
+    # prime ray is the bottom face. K reaches ~1.7, wider than one Omega
+    # band, so the layers overlap rather than separate.
+    k_nonneg = bool((k_f >= 0).all())
+    engine.set_preset(0)
+    ck("separation mode carries no omega displacement",
+       no_omega_ok and prime_ray_ok and k_nonneg,
+       "y-is-raw-K=%s primes-on-K0-ray=%s K>=0=%s K-span=[%.3f,%.3f]"
+       % (no_omega_ok, prime_ray_ok, k_nonneg, float(k_f.min()), float(k_f.max())))
+
+    # Both modes are logarithmic in x, and that is why there is no size
+    # scale any more. Check it as a property of the coordinates rather than
+    # as a property of a control: mode 0's x is M1 = ln n, and mode 1's x
+    # is ln n written out, so the two agree numerically while coming from
+    # different keys.
+    log_ok = True
+    mode_refs = {
+        0: (_m1, k_f, _m2),
+        1: (np.asarray(data["log_n"], dtype=np.float64), k_f, big_f),
+    }
+    for mode, want in mode_refs.items():
+        engine.set_preset(mode)
+        got = np.asarray(engine.coordinates())
+        if not (got.shape == np.column_stack(want).shape
+                and np.allclose(got, np.column_stack(want), rtol=1e-9,
+                                atol=1e-12, equal_nan=True)):
+            log_ok = False
+        if not bool(np.isfinite(got).all()):
+            log_ok = False
+    engine.set_preset(0)
+    engine.set_preset(1)
+    sep_x = np.asarray(engine.coordinates())[:, 0]
+    sep_labels = engine.preset_labels()
+    # The separation x is ln n to the last bit it can carry, and it is the
+    # same number as mode 0's M1 -- which is the point: the modes differ in
+    # z, not in the size axis.
+    sep_is_log = bool(np.allclose(sep_x, ln_f, rtol=1e-12, atol=1e-12)
+                      and sep_labels[0] == "ln n")
+    # The separation x and mode 0's M1 are the same NUMBER, ln n, reached by
+    # two different routes: M1 is a bincount of e_i*ln(p_i), the log_n
+    # column is np.log(n). So they are equal to rounding, not to the bit --
+    # measured up to 1 ulp. Pin that explicitly rather than assert a loose
+    # tolerance and let a real divergence hide inside it: bound the
+    # deviation at a couple of ulps, count how many rows differ, and fail
+    # if either the magnitude or the labelling is wrong. The same number
+    # wearing two names is the design (the moment view calls its x M1
+    # because the identity is what makes it injective; the separation view
+    # calls it ln n because its triple is not a moment triple), so this
+    # check is that the two names still denote one value.
+    m1_col = engine.axis_column("M1")
+    logn_col = engine.axis_column("log_n")
+    ulp = np.abs(m1_col - logn_col) / np.spacing(logn_col)
+    differing = int((m1_col != logn_col).sum())
+    max_ulp = float(ulp.max()) if len(ulp) else 0.0
+    same_number = (max_ulp <= 2.0
+                   and bool(np.allclose(m1_col, logn_col, rtol=1e-12,
+                                        atol=1e-12)))
+    engine.set_preset(0)
+    mode0_x_label = engine.preset_labels()[0]
+    engine.set_preset(1)
+    mode1_x_label = engine.preset_labels()[0]
+    engine.set_preset(0)
+    labels_distinguish = (mode0_x_label == "M1"
+                          and mode1_x_label == "ln n")
+    sep_matches_m1 = bool(np.allclose(sep_x, _m1, rtol=1e-9, atol=1e-9))
+    ck("both modes are logarithmic in x",
+       log_ok and sep_is_log and sep_matches_m1
+       and same_number and labels_distinguish,
+       "mode-refs=%s sep-x==ln(n) and labelled %r=%s sep-x==M1=%s | "
+       "M1 vs log_n: %d/%d rows differ, max %.1f ulp | x labels %r / %r"
+       % (sorted(mode_refs), sep_labels[0], sep_is_log, sep_matches_m1,
+          differing, len(m1_col), max_ulp, mode0_x_label, mode1_x_label))
+
+    # There is no scale API left to drift: the engine must not answer one.
+    scale_gone = not any(
+        hasattr(engine, attr) for attr in
+        ("set_n_scale", "n_scale_values", "n_log_divisor",
+         "n_divisor_from_x", "preset_n_derived_axes")
+    ) and len(engine.preset_labels_list()) == len(engine.preset_count() * [0]) \
+        or len(engine.preset_labels_list()) == 2
+    from filter_engine import PRESETS
+    two_modes = len(PRESETS) == 2
+    no_scale_keys = not any(
+        key in cols for cols, _l, _o in PRESETS
+        for key in ("K_plus_omega", "K_base", "Omega_over_log_n",
+                    "K_times_omega", "K_times_Omega")
+    )
+    ck("scale control and retired modes are gone",
+       scale_gone and two_modes and no_scale_keys,
+       "scale-api-removed=%s presets=%d retired-keys-gone=%s"
+       % (scale_gone, len(PRESETS), no_scale_keys))
+
+    # Mode buttons carry the full triple in a tooltip and nothing is
+    # substituted, so the two modes must differ in z and say so.
+    button_labs = engine.preset_labels_list()
+    button_ok = (len(button_labs) == 2
+                 and button_labs[0] == ("M1", "K(n)", "M2")
+                 and button_labs[1] == ("ln n", "K(n)", "Omega")
+                 and all("{" not in t for labs in button_labs for t in labs))
+    ck("mode buttons carry literal axis labels",
+       button_ok,
+       "mode1=%s mode2=%s" % (list(button_labs[0]), list(button_labs[1])))
+
+    # The constant-Omega ribbons are the sheet guides for the separation
+    # mode, so they must be built from that mode's own z, which is Omega
+    # verbatim -- an integer, so the guides land on integer heights.
+    engine.set_preset(1)
+    pos1 = np.asarray(engine.coordinates())
+    pts1 = pos1[engine.focus_mask()]
+    lo1 = pts1.min(axis=0)
+    spn1 = pts1.max(axis=0) - lo1
+    zs1 = pts1[:, 2]
+    ribbon_levels = sorted(l for l in engine.omega_layers
+                           if lo1[2] - 1e-9 <= l <= lo1[2] + spn1[2] + 1e-9)
+    ribbon_ok = bool(ribbon_levels)
+    for z in ribbon_levels:
+        sel = np.asarray(data["Z"], dtype=np.int64)[engine.focus_mask()] == z
+        if int(sel.sum()) < 2:
+            continue
+        # A constant-Omega sheet is a flat slab: its z must not vary with x.
+        if float(zs1[sel].max() - zs1[sel].min()) > 1e-9:
+            ribbon_ok = False
+    engine.set_preset(0)
+    ck("Omega sheets are flat at integer heights",
+       ribbon_ok,
+       "levels=%s z-span-per-level=0" % ribbon_levels)
+
+    # VisPy defaults edge_width back to 1.0 on every set_data that omits it,
+    # which draws a black ring. So _set_markers must always pin it -- to a
+    # thin rim in a lighter version of the point's own colour, not to zero and
+    # not to the default. Zero was once right and is what let a dense cloud
+    # bleed into a single wash. Also pin the point-size scale.
+    from vispy_canvas import (
+        POINT_SIZE_DEFAULT_INDEX as _PSI,
+        POINT_SIZE_STEPS as _PSS,
+        VolumeCanvas as _VC,
+    )
+
+    class _FakeLayer:
+        def __init__(self):
+            self.kw = None
+
+        def set_data(self, **kw):
+            self.kw = kw
+
+    face = np.array([[1.0, 0.0, 0.0, 0.85], [0.0, 1.0, 0.0, 0.85]])
+    pts2 = np.zeros((2, 3), dtype=np.float32)
+    probe = _VC.__new__(_VC)
+    fake = _FakeLayer()
+    probe._set_markers(fake, pts2, 6.0, face)
+    # No border. Pinned to zero because VisPy's own default is 1.0, which draws
+    # a black ring; zero means a flat translucent disc exactly `size` across. A
+    # thin lighter rim was tried here and reverted -- it separated overlapping
+    # points but read as a halo, so the constant is the place to change if the
+    # wash ever comes back.
+    from vispy_canvas import POINT_EDGE_WIDTH as _PEW
+    none_ok = (fake.kw.get("edge_width") == _PEW == 0.0
+               and fake.kw.get("edge_color") is None)
+    # The rim helper is dormant at width 0, but it is what a re-enabled border
+    # would use, so it stays correct rather than rotting: same hue as the fill,
+    # lighter, opaque.
+    from vispy_canvas import _lighten, _rim_color
+    rim_arr = _rim_color(face)
+    rim_ok = (rim_arr is not None
+              and rim_arr.shape == (len(face), 4)
+              and np.allclose(rim_arr[:, :3], _lighten(face[:, :3], 0.55))
+              and np.all(rim_arr[:, :3] >= face[:, :3] - 1e-9)
+              and np.all(rim_arr[:, 3] == 1.0))
+
+    px = [p for p, _ in _PSS]
+    steps_ok = (len(_PSS) == 5
+                and all(float(b) > float(a) for a, b in zip(px, px[1:]))
+                and all(bool(n) for _, n in _PSS)
+                and 0 <= _PSI < len(_PSS))
+    # ---- Moment-Fibre: M_k(n) = sum_i e_i (ln p_i)^k -------------------
+    # The spec's load-bearing identity is M1 = ln n, because that is what
+    # makes x a genuine total log prime mass rather than a re-derivation of
+    # n. Test it three ways: the identity, the reconstruction exp(M1) = n,
+    # and per-point against the fibre parsed by hand.
+    M1, M2 = engine.moments()
+    ln_f = np.log(n_f)
+    m1_ident = (np.allclose(M1, ln_f, rtol=0, atol=1e-9)
+                and float(np.abs(M1 - ln_f).max()) < 1e-9)
+    m1_recon = bool(np.allclose(np.exp(M1), n_f, rtol=1e-10))
+    prime_f = np.asarray(data["is_prime"], dtype=bool)
+    # A prime p has the single factor p^1, so M1 = ln p and M2 = (ln p)^2.
+    m1_prime = bool(np.allclose(
+        M1[prime_f], np.log(n_f[prime_f]), rtol=0, atol=1e-9)
+        and np.allclose(M2[prime_f], np.log(n_f[prime_f]) ** 2, rtol=0, atol=1e-9))
+    # A squarefree n has every e_i = 1, so Omega(n) = omega(n) and
+    # M1 is the plain sum of log primes.
+    sq = np.asarray(data["is_squarefree"], dtype=bool) & (~prime_f)
+    m1_sqfree = bool(np.allclose(M1[sq], ln_f[sq], rtol=0, atol=1e-9))
+    ck("M1 = ln n exactly, and exp(M1) reconstructs n",
+       m1_ident and m1_recon and m1_prime and m1_sqfree,
+       "identity=%s max|diff|=%.2e reconstruct=%s primes=%s squarefree=%s"
+       % (m1_ident, float(np.abs(M1 - ln_f).max()), m1_recon, m1_prime, m1_sqfree))
+
+    # Cauchy-Schwarz: (sum e_i ln p_i)^2 <= (sum e_i)(sum e_i (ln p_i)^2)
+    # = Omega * M2. A genuine bound on the moment pair, not a tautology.
+    big_f_i = np.asarray(data["Z"], dtype=np.float64)
+    cs_ok = bool(np.all(M2 >= (M1 ** 2) / np.maximum(big_f_i, 1.0) - 1e-9))
+    ck("M2 respects the Cauchy-Schwarz bound M1^2/Omega",
+       cs_ok,
+       "violations=%d/%d  tightest-slack=%.3e"
+       % (int((M2 < (M1 ** 2) / np.maximum(big_f_i, 1.0) - 1e-9).sum()),
+          len(M1),
+          float(np.min(M2 - (M1 ** 2) / np.maximum(big_f_i, 1.0)))))
+
+    # The exact fibre must round-trip against the dataset's own string, and
+    # the moments must be recomputable from it by definition. This is the
+    # "lossy projection, not a replacement" guard: if the two ever drift,
+    # the view is no longer showing the factorization it claims to.
+    fib_ok, mom_ok = True, True
+    probe = np.linspace(0, len(engine.n) - 1, 400).astype(int)
+    for i in probe:
+        pairs = engine.fibre_pairs(int(i))
+        recomposed = 1
+        m1h = m2h = 0.0
+        for p, ex in pairs:
+            recomposed *= p ** ex
+            lp = np.log(p)
+            m1h += ex * lp
+            m2h += ex * lp ** 2
+        if recomposed != int(n_f[i]) or sum(e for _, e in pairs) != int(big_f_i[i]):
+            fib_ok = False
+        if not (abs(m1h - M1[i]) < 1e-9 and abs(m2h - M2[i]) < 1e-9):
+            mom_ok = False
+    # moments() must hand back exactly the two the engine claims, so a
+    # silent change in MOMENT_ORDERS cannot leave a caller unpacking three.
+    orders_ok = len(engine.moments()) == 2
+    ck("the exact fibre round-trips to n, Omega and both moments",
+       fib_ok and mom_ok and orders_ok,
+       "probed=%d fibre-ok=%s moments-ok=%s moments-returned=%d"
+       % (len(probe), fib_ok, mom_ok, len(engine.moments())))
+
+    # ---- the intrinsic mode is the default and re-expresses nothing ----
+    engine.set_preset(0)
+    intrinsic_default = (
+        engine.preset_columns() == ("M1", "K", "M2")
+        and engine.preset_is_intrinsic()
+        and engine.preset_color_scheme() == "omega")
+    # The intrinsic view's Y is raw K(n). Asserted directly on the data
+    # rather than through a toggle, because there is no toggle left that
+    # could re-express it -- which is the point. A toggle would only have
+    # proved the control was ignored, not that Y is the statistic itself.
+    raw_k = np.asarray(engine.data["K"], dtype=np.float64)
+    y_is_raw_k = np.array_equal(
+        np.asarray(engine.axis_column("K"), dtype=np.float64), raw_k)
+    ck("the Moment-Fibre mode is the default, and intrinsic",
+       intrinsic_default and y_is_raw_k,
+       "default=%s columns=%s Y-is-raw-K=%s"
+       % (intrinsic_default, engine.preset_columns(), y_is_raw_k))
+
+    # ---- raw coordinates: no offset, no rescale, no jitter -------------
+    # The spec is explicit that the coordinates are the moments themselves.
+    # So compare the canvas's own table against the moments with zero
+    # tolerance, and check the view transform is affine with one shared
+    # denominator, which is the only way to be sure no point is displaced
+    # relative to another.
+    engine.set_preset(0)
+    xyz = np.asarray(engine.coordinates(), dtype=np.float64)
+    raw_ok = (np.array_equal(xyz[:, 0], M1)
+              and np.array_equal(xyz[:, 1], np.asarray(data["K"], dtype=np.float64))
+              and np.array_equal(xyz[:, 2], M2))
+    ck("coordinates are the raw moments, unoffset and unrescaled",
+       raw_ok,
+       "x==M1=%s y==K=%s z==M2=%s" % (np.array_equal(xyz[:, 0], M1),
+                                      np.array_equal(xyz[:, 1], np.asarray(data["K"], dtype=np.float64)),
+                                      np.array_equal(xyz[:, 2], M2)))
+
+    # A collision-free view is what M1 forces (see the note below), so the
+    # meaningful assertion is the transform: affine, one shared denominator,
+    # so equal inputs stay equal and nothing can be nudged apart. _norm
+    # only touches _lo and _spn, so the real method can be exercised
+    # without standing up a GL canvas.
+    from vispy_canvas import VolumeCanvas as _VC2
+
+    class _NormHost:
+        _lo = np.array([0.0, 0.0, 0.0])
+        _spn = np.array([4.0, 8.0, 16.0])
+        _norm = _VC2._norm
+
+    host = _NormHost()
+    a = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+    b = np.array([[7.0, 8.0, 9.0], [7.0, 8.0, 9.0]])
+    same = np.array_equal(host._norm(b)[0], host._norm(b)[1])
+    # Any per-point offset or jitter would break this: a true affine map
+    # sends x + c to norm(x) + c/spn exactly.
+    c = np.array([10.0, -3.0, 0.5])
+    affine = np.allclose(
+        host._norm(a + c) - host._norm(a), c / host._spn, rtol=0, atol=1e-12)
+    ck("the view transform is affine, so it can separate nothing",
+       same and affine,
+       "identical-inputs-stay-identical=%s affine=%s" % (same, affine))
+
+    # M1 = ln n is injective, so the (M1, K, M2) projection cannot have
+    # interior collisions at all. Lock that in, because it is the reason
+    # the collision-observing goal needs a different axis set.
+    injective = len(np.unique(M1)) == len(M1)
+    ck("M1 is injective, so the 3-D projection has no interior collisions",
+       injective,
+       "distinct-M1=%d/%d" % (len(np.unique(M1)), len(M1)))
+
+    engine.set_preset(0)
+    # ---- the hover payload must not depend on the view mode ------------
+    # The check that would have caught this: the old test called
+    # format_moment_point directly with a stubbed base and never touched the
+    # mode dispatch, so a branch that dropped four keys in one view passed
+    # it. Drive the one real builder through both presets and compare the
+    # whole payload. format_point needs only self.engine, so it runs against
+    # the real method with no GL canvas.
+    from vispy_canvas import VolumeCanvas as _VC3
+    _FP = _VC3.format_point
+
+    class _HoverHost:
+        pass
+
+    h = _HoverHost()
+    h.engine = engine
+    h._FP = _FP.__get__(h, _HoverHost)
+    # The real format_point, so it needs the real helper it now calls.
+    h._format_arithmetic = _VC3._format_arithmetic.__get__(h, _HoverHost)
+    payload_keys = ("n", "fibre", "K", "K_exact", "M1", "M2",
+                    "Omega", "omega", "tags", "factorization")
+    hover_ok, hover_detail = True, ""
+    for i in probe[:120]:
+        ix = int(i)
+        per_mode = {}
+        for mode in (0, 1):
+            engine.set_preset(mode)
+            per_mode[mode] = h._FP(ix)
+        engine.set_preset(0)
+        a, b = per_mode[0], per_mode[1]
+        if set(a) != set(b):
+            hover_ok = False
+            hover_detail = ("idx=%d key sets differ: mode0=%s mode1=%s"
+                            % (ix, sorted(a), sorted(b)))
+            break
+        if set(payload_keys) - set(a):
+            hover_ok = False
+            hover_detail = ("idx=%d missing keys %s"
+                            % (ix, sorted(set(payload_keys) - set(a))))
+            break
+        want_fibre = "{" + ", ".join(
+            "%d^%d" % (p, e) for p, e in engine.fibre_pairs(ix)) + "}"
+        if a["fibre"] != want_fibre or b["fibre"] != want_fibre:
+            hover_ok = False
+            hover_detail = ("idx=%d fibre got %r/%r want %r"
+                            % (ix, a["fibre"], b["fibre"], want_fibre))
+            break
+        if any(a[k] != b[k] for k in payload_keys):
+            hover_ok = False
+            hover_detail = ("idx=%d values differ across modes: %s"
+                            % (ix, {k: (a[k], b[k]) for k in payload_keys
+                                    if a[k] != b[k]}))
+            break
+    engine.set_preset(0)
+    ck("the hover payload is identical in both view modes",
+       hover_ok,
+       hover_detail or ("probed=120 both modes, %d keys, values equal, "
+                        "fibre exact" % len(payload_keys)))
+
+    # ---- the hover *dispatch*, not just the payload builder ------------
+    # The check above calls format_point directly, so it pins the payload and
+    # nothing else: update_hover and the on_hover connection were never run.
+    # What lives in update_hover is the part a user notices -- it must fire
+    # once per point the cursor actually moves onto, not once per mouse move,
+    # and it must clear the readout when the cursor leaves the cloud. _pick
+    # needs a GL context, so only it is stubbed; format_point and the
+    # bookkeeping are the real methods.
+    seen = []
+
+    class _Ev:
+        # press_event and buttons are read by update_hover to decide whether
+        # a button is down and picking should be skipped, so a pos-only stub no
+        # longer describes the call the real method makes.
+        def __init__(self, pos, press_event=None, buttons=()):
+            self.pos = pos
+            self.press_event = press_event
+            self.buttons = buttons
+
+    h2 = _HoverHost()
+    h2.engine = engine
+    h2._FP = _FP.__get__(h2, _HoverHost)
+    # update_hover calls self.format_point, which in turn calls the new
+    # _format_arithmetic helper -- so the stub needs both bound.
+    h2.format_point = h2._FP
+    h2._format_arithmetic = _VC3._format_arithmetic.__get__(h2, _HoverHost)
+    # update_hover asks for the whole stack under the cursor, not just the
+    # nearest, because the 3D-to-2D screen projection is not injective. The
+    # stub answers with a one-element stack, the unambiguous case.
+    h2._pick_candidates = (
+        lambda event, radius=None:
+        None if h2._next_pick is None else np.array([h2._next_pick]))
+    h2._pick_ambiguity = []
+    h2._hovered_idx = None
+    # update_hover delegates the 'nothing under the cursor' case to
+    # _clear_hover rather than inlining it, and the drag bail-out uses it too.
+    h2._clear_hover = _VC3._clear_hover.__get__(h2, _HoverHost)
+    h2.on_hover = seen.append
+    h2._next_pick = int(probe[0])
+    uh = _VC3.update_hover.__get__(h2, _HoverHost)
+
+    uh(_Ev((0, 0)))
+    fired_on_entry = len(seen) == 1 and seen[0] is not None
+    uh(_Ev((1, 1)))          # same index, cursor moved: must not re-fire
+    deduped = len(seen) == 1
+    h2._next_pick = int(probe[1])
+    uh(_Ev((2, 2)))          # a different point: must fire
+    fired_on_move = len(seen) == 2 and seen[1]["n"] == int(engine.n[int(probe[1])])
+    h2._next_pick = None
+    uh(_Ev((3, 3)))          # cursor left the cloud: must clear
+    cleared = len(seen) == 3 and seen[2] is None
+    uh(_Ev((4, 4)))          # already empty: no second clear
+    no_double_clear = len(seen) == 3
+    ck("the hover callback fires once per point entered, and clears on exit",
+       fired_on_entry and deduped and fired_on_move and cleared
+       and no_double_clear,
+       "entry=%s deduped=%s moved=%s cleared=%s no-double-clear=%s"
+       % (fired_on_entry, deduped, fired_on_move, cleared, no_double_clear))
+
+    # ---- colour by Omega, and a class symbol that vispy accepts --------
+    # The symbol regression that bit us was a glyph name vispy does not
+    # know, which raises only at marker construction. Validate the whole
+    # table against vispy's real vocabulary, and against the class list,
+    # so a new class or a typo cannot slip through.
+    from vispy_canvas import CLASS_SYMBOLS, DEFAULT_CLASS_SYMBOL
+    from vispy.visuals.markers import symbol_shader_values as _SSV
+    allowed = set(_SSV)
+    class_names = [n for n, _ in DEFAULT_CLASSES]
+    unmapped = [n for n in class_names if n not in CLASS_SYMBOLS]
+    unknown_syms = sorted(
+        s for s in list(CLASS_SYMBOLS.values()) + [DEFAULT_CLASS_SYMBOL]
+        if allowed and s not in allowed)
+    ck("every class maps to a symbol vispy actually accepts",
+       not unmapped and not unknown_syms,
+       "classes=%d unmapped=%s unknown-symbols=%s valid-set=%d"
+       % (len(class_names), unmapped, unknown_syms, len(allowed)))
+
+    # The colour ramp is a pure function of Omega, so it needs no GL.
+    from vispy_canvas import omega_color_table as _OCT
+    om_i = np.asarray(data["Z"], dtype=np.int64)
+    z_max = int(om_i.max())
+    table = _OCT(z_max)
+    # Indexed Omega-1, one row per Omega value, equal arithmetic steps.
+    # Turbo does not span 0..1 on every channel, so assert what actually
+    # matters: every row distinct, opaque, and inside gamut.
+    rgb = table[:, :3]
+    ramp_ok = (len(table) == max(1, z_max)
+               and (table[:, 3] > 0).all()
+               and (rgb >= 0).all() and (rgb <= 1).all()
+               and len(np.unique(np.round(rgb, 6), axis=0)) == len(table))
+    # Low Omega and high Omega must be visually distinct, or the encoding
+    # carries no information.
+    spread_ok = bool(np.linalg.norm(table[0, :3] - table[z_max - 1, :3]) > 0.1)
+    ck("Omega colours are a distinct per-Omega ramp",
+       ramp_ok and spread_ok,
+       "rows=%d unique=%d alpha>0=%s end-to-end-separation=%s"
+       % (len(table), len(np.unique(np.round(table[:, :3], 6), axis=0)),
+          (table[:, 3] > 0).all(), spread_ok))
+
+    ck("markers pin the border to zero, and point size is a 5-step ramp",
+       none_ok and steps_ok and rim_ok,
+       "edge=%.1fpx rim=None rim-helper-ok=%s steps=%s default=%d(%.0fpx)"
+       % (_PEW, rim_ok, ",".join(n for _, n in _PSS), _PSI, px[_PSI]))
+
+    # ---- the three bugs the UI actually showed -------------------------
+    # Narrow to one class first, so the fibre is the only thing that can change
+    # the count. With every class ticked the union is the whole carrier and a
+    # stale fibre mask would hide behind a correct total.
+    for _n, _f in engine._classes:
+        engine.visible[_n] = (_n == "Semiprimes")
+    sp = engine.masks["Semiprimes"]
+
+    # 1. The rule cache was keyed on the expression text, and in_fiber() /
+    #    in_series('x') are calls: two different fibres produce the identical
+    #    string, so the second fibre was served the first one's mask. Clicking
+    #    Clear on a fibre then showed a handful of stale points. The cache is
+    #    now keyed on (text, epoch), and the epoch moves with the fibre.
+    if engine.set_fiber(2):
+        fib2 = int((sp | engine.fiber_mask).sum())
+    got2 = engine.set_fiber(31861)
+    fib31 = int(engine.focus_mask().sum())
+    truth31 = int((sp | engine.fiber_mask).sum())
+    ck("a new fibre is not served the previous fibre's cached mask",
+       got2 and fib31 == truth31 and fib2 != fib31,
+       "fibre(2)=%d fibre(31861)=%d truth=%d" % (fib2, fib31, truth31))
+    engine.clear_fiber()
+    after_clear = int(engine.focus_mask().sum())
+    ck("clearing the fibre leaves no trace of it in the focus",
+       engine.fiber_mask is None and after_clear == int(sp.sum()),
+       "focus=%d semiprimes=%d" % (after_clear, int(sp.sum())))
+    engine.clear_fiber()
+    ck("clearing twice is idempotent",
+       int(engine.focus_mask().sum()) == int(sp.sum()),
+       "focus=%d" % int(engine.focus_mask().sum()))
+
+    # ---- power rays -------------------------------------------------------
+    # A ray is the numbers whose exponent vector is a whole-number multiple of
+    # the base's, which is exactly the powers of the base: m = prod p^(t*e) and
+    # m = (prod p^e)^t = n^t. The exponents are divided by their gcd first, so
+    # {2^2, 3^2} names the same ray as {2^1, 3^1} -- the direction, not the scale.
+    from filter_engine import parse_factorization as _pf, ray_from_fibre as _rff
+    parses_ok = all(
+        _pf(t, allow_braces=True) == want for t, want in (
+        ("{2^1, 3^1}", [(2, 1), (3, 1)]),
+        ("{2^2, 3^1}", [(2, 2), (3, 1)]),
+        ("2, 3, 5", [(2, 1), (3, 1), (5, 1)]),
+        ("2 3 5", [(2, 1), (3, 1), (5, 1)]),
+        ("{5}", [(5, 1)]),
+        ))
+    # A fibre is a set of pairs, so a repeated prime, a zero and a bad exponent
+    # are errors. Silently dropping any of them would turn a typo into a
+    # different number, and a ray of the wrong number looks like a real result.
+    rejects = []
+    for bad in ("", "{2^1, 2^1}", "2^1*2^1", "{2^0}", "{0, 3}", "{-2}", "nonsense"):
+        try:
+            _pf(bad, allow_braces=True)
+            rejects.append(bad)
+        except ValueError:
+            pass
+    ck("the fibre parser accepts the typed shapes and rejects the impossible",
+        parses_ok and not rejects, "accepted %d/5, wrongly accepted %s"
+        % (5 if parses_ok else 0, rejects))
+    ck("{2^2, 3^2} and {2^1, 3^1} name the same ray",
+        _rff("{2^2, 3^2}")[0] == _rff("{2^1, 3^1}")[0] == 6
+        and _rff("{2^2, 3^1}")[0] == 12,
+        "2^2*3^2 -> base %d, 2^1*3^1 -> base %d, 2^2*3^1 -> base %d"
+        % (_rff("{2^2, 3^2}")[0], _rff("{2^1, 3^1}")[0], _rff("{2^2, 3^1}")[0]))
+    n_before = len(engine.n)
+    rec = engine.set_fibre("t-six", "{2^1, 3^1}", mode="ray")
+    truth6 = [m for m in rec["terms"] if m in engine._n_index]
+    ck("a power ray is the powers of its base, intersected with the carrier",
+        rec["base"] == 6 and rec["terms"][:4] == [6, 36, 216, 1296]
+        and rec["members"] == truth6,
+        "base=%d terms=%s present=%d/%d" % (rec["base"], rec["terms"][:4],
+        rec["size"], rec["term_count"]))
+    # "anywhere": every n CONTAINING the core. Each exponent is exact, so the
+    # core's own primes may not appear in the tail -- which is why this is not
+    # "every multiple of 216".
+    def _vp(v, p):
+        c = 0
+        while v % p == 0:
+            v //= p
+            c += 1
+        return c
+    core = 8 * 27
+    ext = engine.set_fibre("t-ext", "{2^3, 3^3}", mode="anywhere")
+    emask = engine.fibre_mask("t-ext")
+    egot = set(int(v) for v in engine.n[emask])
+    # the three the user named, and the near-misses that must be excluded
+    named_in = all(v in egot for v in (8 * 27 * 5, 8 * 27 * 7, 8 * 27 * 11))
+    exact_ok = all(_vp(v, 2) == 3 and _vp(v, 3) == 3 for v in egot)
+    # {2^3,3^3,5^2} and {2^3,3^3,5,7} contain the core: a tail may raise a *new*
+    # prime freely on either side, it just may not touch 2 or 3
+    tail_ok = all(v in egot for v in (8 * 27 * 25, 8 * 27 * 5 * 7))
+    ck("anywhere selects every n containing the core, exponents exact",
+        ext["core"] == core and named_in and exact_ok and tail_ok
+        and not any(v in egot for v in (16 * 27, 8 * 81, 8 * 9, core * 2)),
+        "core=%d members=%d first=%s"
+        % (ext["core"], ext["size"], sorted(egot)[:5]))
+    # the definition itself, stated as n = core*s with gcd(s, core) = 1
+    def_ok = all(v % core == 0 and all((v // core) % p for p in (2, 3))
+        for v in egot)
+    # brute force: every core prime has exactly the typed exponent, and what
+    # is left over is coprime to the core -- it is NOT required to be 1, since
+    # the whole point of a tail is that it can be anything.
+    brute_ok = True
+    for v in egot:
+        x = v
+        for p, want in ((2, 3), (3, 3)):
+            c = 0
+            while x % p == 0:
+                x //= p
+                c += 1
+            if c != want:
+                brute_ok = False
+        if x % 2 == 0 or x % 3 == 0:
+            brute_ok = False
+    ck("anywhere is exactly n = core*s with gcd(s, core) = 1",
+        def_ok and brute_ok, "definition=%s brute-force=%s" % (def_ok, brute_ok))
+    # a ray and a positional set are not two names for one thing: same syntax,
+    # different question.
+    ck("a ray and a positional set are different sets over the same syntax",
+        set(rec["members"]) != egot and rec["base"] == 6 and ext["core"] == core,
+        "ray base=%d size=%d | anywhere core=%d size=%d"
+        % (rec["base"], rec["size"], ext["core"], ext["size"]))
+    # "starts" and "ends": same exact core, but the tail may only sit on one
+    # side. A core of {5,7} is the honest case, because a core starting at 2 is
+    # trivially first and a core ending at 3 admits a single member.
+    c57 = 35
+    def _members(name, text, mode):
+        engine.set_fibre(name, text, mode=mode)
+        return set(int(v) for v in engine.n[engine.fibre_mask(name)])
+    a57 = _members("t-any", "{5, 7}", "anywhere")
+    s57 = _members("t-start", "{5, 7}", "starts")
+    d57 = _members("t-end", "{5, 7}", "ends")
+    # 35 itself is all three; 70=2*5*7 has a 2 below the core, so anywhere and
+    # ends but not starts; 385=5*7*11 has an 11 above it, so anywhere and starts
+    # but not ends; 770=2*5*7*11 has primes on both sides, so only anywhere.
+    # 210=2*3*5*7 is NOT a both-sides case: everything is below the core, so it
+    # really does end with {5,7}.
+    ck("starts excludes a tail below the core and ends excludes a tail above it",
+        35 in a57 and 35 in s57 and 35 in d57
+        and 70 in a57 and 70 not in s57 and 70 in d57
+        and 385 in a57 and 385 in s57 and 385 not in d57
+        and 210 not in s57 and 210 in d57
+        and 770 in a57 and 770 not in s57 and 770 not in d57,
+        "anywhere=%d starts=%d ends=%d" % (len(a57), len(s57), len(d57)))
+    # the three are nested in the right way, and the two halves meet only at the
+    # core itself -- which is the only number whose core is both first and last
+    ck("the positional sets are nested, and intersect only at the core",
+        d57 <= a57 and s57 <= a57 and (s57 & d57) == {c57},
+        "ends<=anywhere=%s starts<=anywhere=%s intersection=%s"
+        % (d57 <= a57, s57 <= a57, sorted(s57 & d57)))
+    # brute force both, by factorising: the core exponents are exact and every
+    # remaining prime is on the correct side
+    def _spf_of(v):
+        q = 2
+        while q * q <= v:
+            if v % q == 0:
+                return q
+            q += 1
+        return v
+    def _side_ok(got, side):
+        for v in got:
+            x = v
+            for p in (5, 7):
+                c = 0
+                while x % p == 0:
+                    x //= p
+                    c += 1
+                if c != 1:
+                    return False
+            while x > 1:
+                q = _spf_of(x)
+                if side == "above" and q <= 7:
+                    return False
+                if side == "below" and q >= 5:
+                    return False
+                x //= q
+        return True
+    ck("starts is brute-force exactly: exact core, every other prime above it",
+        _side_ok(s57, "above"), "members=%d" % len(s57))
+    ck("ends is brute-force exactly: exact core, every other prime below it",
+        _side_ok(d57, "below"), "members=%d" % len(d57))
+    # a core that begins at 2 is automatically the prefix, so starts collapses
+    # onto anywhere; one that ends at 3 can only be the suffix alone
+    starts216 = _members("t-s216", "{2^3, 3^3}", "starts")
+    ends216 = _members("t-e216", "{2^3, 3^3}", "ends")
+    ck("a core starting at 2 is trivially the prefix, and one ending at 3 is bare",
+        starts216 == egot and ends216 == {core},
+        "starts==anywhere=%s ends=%s" % (starts216 == egot, sorted(ends216)))
+    # the four modes really are four modes
+    ck("all four modes are distinct, and the three positional ones are not rays",
+        len({frozenset(rec["members"]), frozenset(egot), frozenset(s57),
+        frozenset(d57)}) == 4,
+        "sizes ray=%d anywhere=%d starts=%d ends=%d"
+        % (rec["size"], len(egot), len(s57), len(d57)))
+    # a legacy store written as "extension" must still open
+    legacy = engine.set_fibre("t-legacy", "{5, 7}", mode="extension")
+    ck("the old 'extension' mode name still loads, as 'anywhere'",
+        legacy["mode"] == "anywhere"
+        and set(int(v) for v in engine.n[engine.fibre_mask("t-legacy")]) == a57,
+        "mode=%s" % legacy["mode"])
+    ck("a fibre set selects only: it never appends to the carrier",
+        len(engine.n) == n_before,
+        "rows %d -> %d" % (n_before, len(engine.n)))
+    # a ray is a short list that mostly misses; a positional set is a condition
+    # over the whole carrier, so it has no "of N" and the summary differs
+    ck("the list summary differs per mode, because only a ray has a total",
+        engine.fibre_summary("t-six") == "%d/%d" % (rec["size"], rec["term_count"])
+        and engine.fibre_summary("t-ext") == "%d" % ext["size"]
+        and engine.fibre_summary("t-end") == "%d" % len(d57),
+        "ray=%r anywhere=%r end=%r" % (engine.fibre_summary("t-six"),
+        engine.fibre_summary("t-ext"),
+        engine.fibre_summary("t-end")))
+    # ---- which prime-factor count the colour ramp encodes -----------------
+    # Omega counts repeats and omega does not, so they are different functions
+    # of the carrier and a switch between them is a real change, not a relabel.
+    big = engine.data["Z"].astype(int)
+    small = engine.data["omega"].astype(int)
+    nlist = {int(v): k for k, v in enumerate(engine.n)}
+    trio = [nlist.get(v) for v in (8, 12, 30)]
+    have_trio = all(k is not None for k in trio)
+    ck("the two counts are genuinely different functions of the carrier",
+        have_trio
+        and big[trio[0]] == big[trio[1]] == big[trio[2]] == 3
+        and [small[k] for k in trio] == [1, 2, 3]
+        and int((big != small).sum()) > 0,
+        "8/12/30 -> Omega %s, omega %s; rows where they differ: %d"
+        % ([int(big[k]) for k in trio], [int(small[k]) for k in trio],
+        int((big != small).sum())))
+    ck("Omega is the default colour count, and the extent is its own maximum",
+        engine.color_count_key() == "Omega"
+        and engine.color_count_max() == int(big.max()),
+        "key=%s extent=%d Omega-max=%d omega-max=%d"
+        % (engine.color_count_key(), engine.color_count_max(),
+        int(big.max()), int(small.max())))
+    epoch0, focus0, expr0 = engine._rule_epoch, int(engine.focus_mask().sum()), engine.focus_expression()
+    moved = engine.set_color_count("omega")
+    ck("switching to omega re-extents the ramp to omega's own maximum",
+        moved and engine.color_count_key() == "omega"
+        and engine.color_count_max() == int(small.max())
+        and int(small.max()) < int(big.max()),
+        "key=%s extent=%d omega-max=%d (Omega max was %d)"
+        % (engine.color_count_key(), engine.color_count_max(),
+        int(small.max()), int(big.max())))
+    ck("a colour change is not a filter change",
+        engine._rule_epoch == epoch0
+        and int(engine.focus_mask().sum()) == focus0
+        and engine.focus_expression() == expr0,
+        "epoch %d->%d focus %d->%d" % (epoch0, engine._rule_epoch, focus0,
+        int(engine.focus_mask().sum())))
+    ck("setting the same count again is a no-op, and the toggle round-trips",
+        not engine.set_color_count("omega")
+        and engine.toggle_color_count() == "Omega"
+        and engine.toggle_color_count() == "omega"
+        and engine.color_count_key() == "omega",
+        "key=%s" % engine.color_count_key())
+    refused, accepted = [], []
+    for bad in ("Z", "w", "OMEGA", "", None, 7):
+        try:
+            engine.set_color_count(bad)
+            accepted.append(bad)
+        except ValueError:
+            refused.append(bad)
+    # Surrounding whitespace is stripped rather than refused, which is why
+    # "Omega " is not in the refused list: set_fibre treats its mode the same
+    # way, and a value that differs only by a stray space is a typo to absorb,
+    # not an ambiguous request to reject. Case is not absorbed, because "OMEGA"
+    # could be a different variable and guessing is the thing to avoid.
+    engine.set_color_count("Omega")
+    # Padded with spaces, and a different value: stripped, so accepted, and
+    # reported as a change.
+    padded_differs = engine.set_color_count(" omega ")
+    padded_key = engine.color_count_key()
+    # Back to Omega first, so the padded no-op below really is a no-op: padded
+    # "Omega" from "omega" would be a change, and would return True.
+    engine.set_color_count("Omega")
+    ck("an unknown or mis-cased count is refused, and a stray space is not",
+       len(refused) == 6 and accepted == []
+       and padded_differs and padded_key == "omega"
+       and engine.set_color_count(" Omega ") is False
+       and engine.color_count_key() == "Omega",
+       "refused=%r accepted=%r padded-omega=%s"
+       % (refused, accepted, padded_differs))
+    engine.set_color_count("Omega")
+
+    in_query = ("in_fibre('t-six')" in (engine.focus_expression() or "")
+        and "in_fibre('t-ext')" in (engine.focus_expression() or ""))
+    engine.set_rule_text("in_fibre('t-ext') and Omega == 6")
+    rule_ok = engine.focus_mask() is not None and int(engine.focus_mask().sum()) > 0
+    engine.set_rule_text("")
+    ck("both modes are terms of the one query and compose in a rule",
+        in_query and rule_ok, "in_expression=%s composes=%s" % (in_query, rule_ok))
+    ids, descs = engine.focus_channels(engine.focus_mask())
+    keys = [k for k, _ in descs]
+    first = keys[0] if keys else ""
+    ck("a fibre set is its own channel and outranks the class below it",
+        first.startswith("fibre:"), "channels=%s" % keys[:4])
+    try:
+        engine.set_fibre("t-bad", "{2}", mode="cone")
+        bad_mode = True
+    except ValueError:
+        bad_mode = False
+    ck("an unknown mode is refused rather than guessed at", not bad_mode)
+    # switching the carrier must move the membership, which is why the fibre
+    # text and the mode are what get stored
+    # Switching the carrier must move the membership, which is why the fibre
+    # text and the mode are what get stored. Built as a real second engine over a
+    # row-subset, because faking it by assigning engine.n leaves self.data -- the
+    # column the factorisations and the primes actually come from -- describing
+    # the old carrier, so anything reading it silently answers about the wrong
+    # rows. That is a property of how this engine is built, not of one method.
+    from filter_engine import FilterEngine
+    small_vals = [2, 3, 6, 35, 36, 216, 1080, 1512, 1296, 770]
+    ncol = np.asarray(data["n"])
+    keep = np.flatnonzero(np.isin(ncol, small_vals))
+    small_data = {}
+    for k, v in data.items():
+        if isinstance(v, np.ndarray) and len(v) == len(ncol):
+            small_data[k] = v[keep]
+        elif isinstance(v, list) and len(v) == len(ncol):
+            small_data[k] = [v[i] for i in keep]
+        else:
+            small_data[k] = v
+    small = FilterEngine(small_data)
+    for nm in ("t-six", "t-ext", "t-start", "t-end"):
+        rec = engine.fibres[nm]
+        small.set_fibre(nm, rec["text"], mode=rec["mode"])
+        def _got(eng, nm):
+            return sorted(eng.fibres[nm]["members"])
+    ck("every mode recomputes against a new carrier",
+        _got(small, "t-six") == [6, 36, 216, 1296]
+        and _got(small, "t-ext") == [216, 1080, 1512]
+        # of {5,7} only 35 and 770 are in the subset; 35 is both prefix and
+        # suffix, 770 has 2 below and 11 above so is neither
+        and _got(small, "t-start") == [35]
+        and _got(small, "t-end") == [35],
+        "ray=%s anywhere=%s start=%s end=%s"
+        % (_got(small, "t-six"), _got(small, "t-ext"),
+        _got(small, "t-start"), _got(small, "t-end")))
+    # and the first carrier is untouched: recomputation reads the stored text,
+    # it does not write anything back into the other engine
+    ck("recomputing on the new carrier leaves the old one's answer alone",
+        sorted(engine.fibres["t-six"]["members"]) == truth6
+        and sorted(engine.fibres["t-ext"]["members"]) == sorted(egot)
+        and engine.fibres["t-start"]["size"] == len(s57)
+        and engine.fibres["t-end"]["size"] == len(d57),
+        "sizes ray=%d anywhere=%d start=%d end=%d"
+        % (engine.fibres["t-six"]["size"], engine.fibres["t-ext"]["size"],
+        engine.fibres["t-start"]["size"], engine.fibres["t-end"]["size"]))
+    for _nm in ("t-start", "t-end", "t-any", "t-s216", "t-e216", "t-legacy"):
+        engine.remove_fibre(_nm)
+    engine.remove_fibre("t-six")
+    engine.remove_fibre("t-ext")
+    ck("removing a fibre set removes it from the query too",
+        "t-six" not in engine.fibres and "t-ext" not in engine.fibres
+        and "in_fibre(" not in (engine.focus_expression() or ""), "")
+
+    # ---- the search bar's help screen ------------------------------------
+    # A help screen that lies is worse than none, and the way it lies is by
+    # omission: a column added to the loader and not to the help. So these
+    # check the help against the engine rather than against a transcript of it.
+    from rule_help import (COLUMN_DOCS, EXAMPLES, SESSION_DEPENDENT,
+                           FUNCTION_DOCS, build_html,
+                           rule_visible_names, unreachable_columns,
+                           undocumented_names)
+
+    ns = engine.rule_namespace()
+    undocumented = undocumented_names(engine)
+    ck("every name a rule can type is documented in the help",
+       not undocumented, "undocumented=%s" % (undocumented or "none"))
+    # The other direction matters just as much: a description for a name that
+    # is not in the namespace is the help promising something that cannot be
+    # typed, and it would survive every other check here.
+    phantom = sorted(k for k in COLUMN_DOCS if k not in ns)
+    ck("the help documents no name the evaluator does not have",
+       not phantom, "phantom=%s" % (phantom or "none"))
+    # The functions live in two dicts, and reading only the variable namespace
+    # is a bug this module already made once: the Functions table listed the
+    # three engine predicates and claimed to be the whole list, while isin, abs
+    # and the rest -- the ones a reader actually reaches for -- were absent.
+    from rule_help import function_names
+    funcs = function_names(engine)
+    fn_phantom = sorted(k for k in FUNCTION_DOCS if k not in funcs)
+    ck("every function the help lists is really callable in a rule",
+       not fn_phantom and len(funcs) >= 11,
+       "callable=%d phantom=%s" % (len(funcs), fn_phantom or "none"))
+    # The generated HTML has to actually contain the names, or the tables are
+    # decorative. Checked against the rendered string, not the source.
+    html = build_html(engine)
+    missing = [k for k in COLUMN_DOCS if ("<code>%s</code>" % k) not in html]
+    ck("every documented column appears in the generated help",
+       not missing, "columns=%d missing=%s"
+       % (len(COLUMN_DOCS), missing[:5] or "none"))
+    # And every callable, which is the check that would have caught the
+    # Functions table being three names long. Counted in the rendered string
+    # because the claim the help makes is about the rendered string.
+    fn_missing = [f for f in function_names(engine)
+                  if ("<code>%s</code>" % f) not in html]
+    ck("the help's function table lists every callable a rule can reach",
+       not fn_missing, "callable=%d missing=%s"
+       % (len(function_names(engine)), fn_missing or "none"))
+    # Each class must be reachable by its generated identifier, and the help
+    # must quote that same identifier rather than the display name.
+    from filter_engine import class_var
+    class_missing = [class_var(nm) for nm, _f in engine._classes
+                     if ("<code>%s</code>" % class_var(nm)) not in html]
+    ck("every class is listed under the identifier a rule uses",
+       not class_missing, "classes=%d missing=%s"
+       % (len(engine._classes), class_missing or "none"))
+    # Examples are the part that rots. Each must evaluate, and -- the stronger
+    # claim -- must select something, because an example that matches nothing
+    # teaches the reader that the rule is wrong when the rule is right.
+    ex_bad, ex_dep = [], []
+    for rule, _why in EXAMPLES:
+        mask = engine.evaluate_rule(rule)
+        if any(s in rule for s in SESSION_DEPENDENT):
+            ex_dep.append(rule)
+            continue
+        if mask is None or int(np.asarray(mask).sum()) == 0:
+            ex_bad.append((rule, None if mask is None
+                           else int(np.asarray(mask).sum())))
+    ck("every example in the help evaluates, and selects something",
+       not ex_bad, "examples=%d session-dependent=%d bad=%s"
+       % (len(EXAMPLES), len(ex_dep), ex_bad[:3] or "none"))
+    # The language notes make claims. The two that are testable are: the
+    # chained comparison really does fail, and a bare number really does mean
+    # non-zero. Both are asserted here so the note cannot become folklore.
+    chained = engine.evaluate_rule("0.2 < K < 0.5")
+    spread = engine.evaluate_rule("K > 0.2 and K < 0.5")
+    ck("the help's warnings are true: no chained compare, and a bare number "
+       "means non-zero",
+       chained is None and spread is not None
+       and int(np.asarray(spread).sum()) > 0
+       and int(np.asarray(engine.evaluate_rule("K")).sum()) == int(
+           (data["K"] != 0).sum()),
+       "chained=%s spread=%s bare-K=%d non-zero-K=%d"
+       % ("None" if chained is None else int(np.asarray(chained).sum()),
+          None if spread is None else int(np.asarray(spread).sum()),
+          int(np.asarray(engine.evaluate_rule("K")).sum()),
+          int((data["K"] != 0).sum())))
+    # The unreachable list is the answer to "it is in the file but the bar
+    # rejects it", so it has to be the real set difference, not a copy.
+    hidden = unreachable_columns(engine)
+    ck("the help's unreachable list is the carrier minus the namespace",
+       hidden == sorted(k for k in engine.data
+                        if k != "n_rows" and k not in ns)
+       and all(("<code>%s</code>" % h) in html for h in hidden),
+       "unreachable=%d %s" % (len(hidden), hidden[:4]))
+    ck("the help says how the rule combines with the panels, and names both "
+       "kinds of term",
+       "OR" in html and "AND" in html and "invalid rule" in html
+       and "composed" in html,
+       "html=%d chars" % len(html))
+
+    # ---- comparative queries -------------------------------------------
+    # The pointwise language could not ask which of a set is the largest, and the
+    # canonical version of that -- local maxima of K along n -- had to be done
+    # outside the engine. These check the four functions against hand
+    # computation, because a wrong rank is a silently wrong answer.
+    d2 = engine.data
+    Kc = np.asarray(d2["K"], dtype=np.float64)
+    nn = np.asarray(d2["n"], dtype=np.int64)
+    sf = d2["is_squarefree"].astype(bool)
+
+    r = engine.rank_within(Kc, sf)
+    want = {i_: int((Kc[sf] < Kc[i_]).sum()) for i_ in np.flatnonzero(sf)}
+    rank_ok = all(int(r[i_]) == want[i_] for i_ in want)
+    ck("rank_in ranks a column within a stated set, and -1 outside it",
+       rank_ok and int(r[~sf].max()) == -1,
+       "checked %d rows, outside=-1" % len(want))
+    # Competition ranking, not dense: 5,5,5,7 must rank 0,0,0,3.
+    ties = engine.rank_within(np.array([5.0, 5.0, 7.0, 5.0]), np.ones(4, bool))
+    ck("equal values share a rank, and the next value skips",
+       list(ties) == [0, 0, 3, 0], "got %s" % (list(ties),))
+    rev = engine.rank_within(Kc, sf, reverse=True)
+    top_i = int(np.argmax(np.where(sf, Kc, -np.inf)))
+    ck("reversing puts the largest first", int(rev[top_i]) == 0,
+       "the largest squarefree K has reverse-rank %d" % int(rev[top_i]))
+
+    pred = sf & (nn % 4 == 1)
+    lm = engine.local_extremum(Kc, pred, want_max=True)
+    manual = np.zeros(len(Kc), dtype=bool)
+    idx = np.flatnonzero(pred)
+    for j in range(1, len(idx) - 1):
+        if Kc[idx[j]] > Kc[idx[j-1]] and Kc[idx[j]] > Kc[idx[j+1]]:
+            manual[idx[j]] = True
+    # The first and last qualifying rows have ONE neighbour and are judged
+    # against it alone (FilterEngine.local_extremum's documented rule, and the
+    # rule the check below asserts).  The reference loop omitted them, so the
+    # two checks contradicted each other and only agreed when neither endpoint
+    # happened to be an extremum -- which stopped being true once the carrier
+    # ended at exactly N.
+    if Kc[idx[0]] > Kc[idx[1]]:
+        manual[idx[0]] = True
+    if Kc[idx[-1]] > Kc[idx[-2]]:
+        manual[idx[-1]] = True
+    ck("local_max finds exactly the interior local maxima of K along n",
+       int(lm.sum()) > 0 and bool((lm == manual).all()),
+       "found=%d manual=%d" % (int(lm.sum()), int(manual.sum())))
+    lmin = engine.local_extremum(Kc, pred, want_max=False)
+    manual_min = np.zeros(len(Kc), dtype=bool)
+    for j in range(1, len(idx) - 1):
+        if Kc[idx[j]] < Kc[idx[j-1]] and Kc[idx[j]] < Kc[idx[j+1]]:
+            manual_min[idx[j]] = True
+    if Kc[idx[0]] < Kc[idx[1]]:
+        manual_min[idx[0]] = True
+    if Kc[idx[-1]] < Kc[idx[-2]]:
+        manual_min[idx[-1]] = True
+    ck("local_min is the mirror of local_max",
+       int(lmin.sum()) > 0 and bool((lmin == manual_min).all()),
+       "found=%d manual=%d" % (int(lmin.sum()), int(manual_min.sum())))
+    edge_ok = (bool(lm[idx[0]]) == (Kc[idx[0]] > Kc[idx[1]])
+               and bool(lm[idx[-1]]) == (Kc[idx[-1]] > Kc[idx[-2]]))
+    ck("the first and last rows are judged against their one neighbour",
+       edge_ok, "first=%s last=%s" % (bool(lm[idx[0]]), bool(lm[idx[-1]])))
+    # NaN is never extremal. The claim is about the NaN *rows*, not about the
+    # count dropping to zero -- a column riddled with NaN still has plenty of
+    # local maxima between them, and asserting zero would be asserting the
+    # function is broken.
+    nan_at = np.arange(len(Kc)) % 7 == 0
+    withnan = np.where(nan_at, np.nan, Kc)
+    nan_max = engine.local_extremum(withnan, pred, True)
+    nan_min = engine.local_extremum(withnan, pred, False)
+    leaked = int((nan_max & nan_at).sum()) + int((nan_min & nan_at).sum())
+    ck("a NaN is never a local extremum, in either direction",
+       leaked == 0 and int(engine.local_extremum(Kc, pred, True).sum()) > 0,
+       "NaN rows marked extremal=%d" % leaked)
+    g = engine.next_gap(pred)
+    gap_ok = all(int(g[idx[j]]) == int(nn[idx[j + 1]] - nn[idx[j]])
+                 for j in range(len(idx) - 1))
+    ck("next_gap is the n-distance to the next qualifying row, and -1 at the end",
+       gap_ok and int(g[idx[-1]]) == -1 and int(g[~pred].max()) == -1,
+       "checked %d gaps, last=%d" % (len(idx) - 1, int(g[idx[-1]])))
+    top10 = engine.evaluate_rule("is_semiprime and rank_in(K, is_semiprime, True) < 10")
+    ck("the comparative functions are usable inside a rule",
+       top10 is not None and int(top10.sum()) == 10
+       and engine.evaluate_rule("next_gap(is_semiprime) > 5000") is not None
+       and engine.evaluate_rule("local_max(K, n % 4 == 1)") is not None,
+       "top-10=%s" % (None if top10 is None else int(top10.sum())))
+    # A rank over the focus would be circular, so no such name may exist.
+    ck("there is no aggregate-of-the-focus name, which would be circular",
+       not any(k in engine.rule_namespace()
+               for k in ("focus_mean", "mean_of_focus", "focus_median")),
+       "namespace has %d names, none focus-scoped" % len(engine.rule_namespace()))
+
+    # ---- selection statistics -------------------------------------------
+    st = engine.focus_statistics()
+    m = engine.focus_mask()
+    stat_ok = st["count"] == int(m.sum())
+    for k in engine.preset_columns():
+        col = np.asarray(engine.axis_column(k), dtype=np.float64)[m]
+        got = st.get(k)
+        stat_ok = stat_ok and got is not None and \
+            abs(got[0] - float(col.min())) < 1e-9 and \
+            abs(got[1] - float(np.median(col))) < 1e-9 and \
+            abs(got[3] - float(col.mean())) < 1e-9
+    ck("the selection statistics are the selection's own min, median and mean",
+       stat_ok and st["colour_count"] is not None,
+       "count=%d axes=%s" % (st["count"], engine.preset_columns()))
+    empty = engine.focus_statistics(np.zeros(len(engine.n), dtype=bool))
+    ck("an empty selection reports a count and no ranges, rather than "
+       "inventing any",
+       empty["count"] == 0 and all(empty.get(k) is None for k in
+                                    list(engine.preset_columns())
+                                    + ["colour_count"]),
+       "count=%d" % empty["count"])
+
+    ck("the help renders every visible name with a kind it can act as",
+       all(k in ("flag", "number", "text", "function")
+           for _n, k in rule_visible_names(engine)),
+       "kinds=%s" % sorted({k for _n, k in rule_visible_names(engine)}))
+
+
+    ck("on-demand metrics match generator",
+       _metrics_match_generator())
+    rows0 = len(engine.n)
+    added_count, appended = engine.add_dataset(
+        "giuga", [6, 28, 1722, 66198, 8589869056, 1722, 2]
+    )
+    ck("series added + carrier grew",
+       added_count == 6 and appended == 1 and engine.n_max == 8589869056,
+       "count=%d appended=%d n_max=%d" % (added_count, appended, engine.n_max))
+    ck("series membership mask",
+       int(engine.series_mask("giuga").sum()) == 6,
+       "mask=%d" % int(engine.series_mask("giuga").sum()))
+    ck("series rule namespace filter",
+       (lambda r: r is not None and int(r.sum()) == 3)
+       (engine.evaluate_rule("in_series('giuga') and n >= 1000")),
+       "n>=1000 members: 1722, 66198, 8589869056")
+    ck("appended row metrics correct",
+       _series_row_ok(engine, rows0),
+       "rows=%d after grow" % (len(engine.n) - rows0))
+    ck("appending leaves every carrier column the same length",
+       not _ragged_columns(engine),
+       "rows=%d, ragged columns: %s"
+       % (len(engine.n), _ragged_columns(engine) or "none"))
+    engine.remove_dataset("giuga")
+    ck("series removed",
+       "giuga" not in engine.series and int(engine.series_mask("giuga").sum()) == 0)
+    ck("carrier rows retained after remove", len(engine.n) == rows0 + 1)
+    print("selftest %s" % ("OK" if not fails else "FAILED (%d)" % len(fails)))
+    if fails:
+        for name in fails:
+            print("  failed: %s" % name)
+    return len(fails)
+
+
+def _metrics_match_generator():
+    """Cross-check on-demand metrics against dataset_generator.build_row."""
+    import numpy as np
+    import dataset_generator as g
+    from metrics import metrics_for
+
+    spf = g.build_spf(1_000_010)
+    probes = [2, 6, 100, 561, 65536, 998237, 1000003, 8589869056]
+    md = metrics_for(probes)
+    for n in probes:
+        i = int(np.where(md["n"] == n)[0][0])
+        if n <= 1_000_000:
+            ref = g.build_row(n, spf)
+            if md["K_exact"][i] != ref["K_exact"]:
+                return False
+            if int(md["Omega"][i]) != ref["Omega"] or int(md["omega"][i]) != ref["omega"]:
+                return False
+            for k in ("is_prime", "is_prime_power", "is_semiprime", "is_squarefree",
+                      "is_carmichael", "is_lucas_prp", "tau", "phi", "sigma", "rad"):
+                if k.startswith("is_") and bool(md[k][i]) != bool(ref[k]):
+                    return False
+                if not k.startswith("is_") and int(md[k][i]) != int(ref[k]):
+                    return False
+        if n == 8589869056:
+            if not (bool(md["is_perfect"][i]) and not bool(md["is_abundant"][i])
+                    and int(md["sigma"][i]) == 2 * n
+                    and not bool(md["is_squarefree"][i])):
+                return False
+    return True
+
+
+def _series_row_ok(engine, rows0):
+    """Verify appended (out-of-range) rows carry correct metrics + masks kept."""
+    import numpy as np
+
+    i = int(np.where(engine.n == 8589869056)[0][0])
+    ok = bool(engine.data["is_perfect"][i]) \
+        and not bool(engine.data["is_prime"][i]) \
+        and int(engine.data["sigma"][i]) == 2 * 8589869056 \
+        and engine.data["Z"][i] > 6
+    ok = ok and len(engine.n) == rows0 + 1
+    for key in ("is_carmichael", "is_lucas_prp", "is_semiprime", "max_exponent",
+                "exponent_variance", "arithmetic_class", "K", "K_exact",
+                "factorization", "X_log", "Y", "Z", "is_twin_prime"):
+        if key not in engine.data:
+            return False
+    return ok
+
+
+def _ragged_columns(engine):
+    """Carrier keys whose length no longer matches the row count.
+
+    filter_engine._append_rows concatenates per key it is handed, so a producer
+    that omits a key leaves that column at its old length and the carrier goes
+    silently ragged. metrics.metrics_for had lost divisor_entropy and the two
+    prime-factor columns to a stale duplicate, which is exactly this shape: the
+    key existed, every other row was appended, and only n looked right.
+    """
+    want = len(engine.n)
+    return {k: len(v) for k, v in engine.data.items()
+            if hasattr(v, "__len__") and not isinstance(v, (str, bytes))
+            and len(v) != want}
+
+

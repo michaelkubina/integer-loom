@@ -1,0 +1,57 @@
+# Runtime dependencies of this repository.
+#
+# Provenance: derived by scanning every import in the project, not by guessing.
+# The 26 tracked .py files under engine/ (12 production, 14 uitest_*) and all
+# ten notebooks were parsed with ast for the scripts and cell-by-cell for the
+# notebooks. Exactly six third-party packages are imported anywhere;
+# everything else in the file is a transitive dependency of these or of the
+# notebook runtime below.
+#
+# Versions are the ones the engine was tested against (Python 3.13.5,
+# pip 26.2.1) as of 2026-10-03, pinned exactly so a fresh environment
+# reproduces that one. That .venv/ did not survive the restore and is not in
+# this tree, so none of these pins are installed here.
+#
+# Install with:  .venv/bin/python -m pip install -r requirements.txt
+
+# --- imported directly by the code -------------------------------------------------
+# The GUI and 3-D canvas of the engine. PySide6 pulls its own Qt in through
+# the PySide6-Essentials and PySide6-Addons distributions, which pip resolves
+# automatically, so PySide6 alone is complete.
+PySide6==6.11.2
+vispy==0.17.0
+
+# Numerics. sympy is used by engine/dataset_generator.py, engine/dataset_loader.py,
+# engine/metrics.py and six of the graded notebooks; pandas by
+# engine/dataset_generator.py, engine/dataset_loader.py and the two notebooks
+# that build frames; numpy throughout, 21 files.
+numpy==2.5.3
+pandas==3.0.5
+sympy==1.14.0
+
+# Interactive figures for the visualization notebook. It calls write_html() and
+# show(), never write_image(), so the kaleido static-export extra is
+# deliberately NOT listed.
+plotly==7.1.0
+
+# --- required only to run the notebooks --------------------------------------------
+# No .py file imports these; they are the kernel and the lab server behind the
+# ten notebooks. Listed because the notebooks are project files.
+jupyterlab==4.6.3
+ipykernel==7.3.0
+ipython==9.17.1
+nbformat==5.11.1
+nbconvert==7.17.1
+jupyterlab_pygments==0.3.0
+jupyter-lsp==2.3.1
+matplotlib-inline==0.2.2
+nest-asyncio2==1.7.2
+
+# --- deliberately absent ------------------------------------------------------------
+# scipy, scikit-learn, matplotlib, seaborn, pillow, fonttools, networkx, joblib,
+# tqdm, PyOpenGL, kaleido, fqdn, pyflakes and the rest of the set that is
+# unreachable from any import in this repository. PyOpenGL is worth one note:
+# importing vispy together with engine/vispy_canvas.py and engine/ui_main.py
+# pulls in PySide6 and nothing else, so vispy's OpenGL path is not exercised.
+# None of them are installed now; this file records what is needed, not what
+# is present.

@@ -1,0 +1,16 @@
+# Hidden files and directories, at any depth. Verified 2026-10-04: nothing
+# outside .venv was hidden in this tree beforehand, so this guards the future
+# rather than cleaning up the present.
+.*
+!.gitignore
+!.gitattributes
+!.github/
+
+# Caches whose name does not begin with a dot. The dotted ones (.pytest_cache,
+# .mypy_cache, .ipynb_checkpoints) are already caught by the rule above.
+__pycache__/
+*.py[cod]
+
+# The environment. venv already writes .venv/.gitignore containing "*", so this
+# line is belt to that braces; it survives the inner file being deleted.
+.venv/

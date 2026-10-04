@@ -1,4 +1,5 @@
-"""Headless numeric checks for the carrier: schema, rules, moments, series.
+"""Headless numeric checks for the carrier: schema, rules, moments, series,
+and what the documents claim about all of it.
 
 Split out of main.py, which was 95% test code. Nothing here touches Qt or
 vispy -- it is the part that can run with no display at all.
@@ -1155,6 +1156,105 @@ def run(engine, data):
        "OR" in html and "AND" in html and "invalid rule" in html
        and "composed" in html,
        "html=%d chars" % len(html))
+
+    # ---- what the documents claim about this code -------------------------
+    # The same disease as the help screen, in markdown: a quoted check name, a
+    # file:line citation or a constant is a claim about code, and nothing
+    # re-derives it, so it rots silently. An import scan cannot help -- these
+    # are strings in prose -- and requirements.txt is the standing proof: it
+    # called matplotlib unreachable from any import here, which was false and
+    # cost a fresh setup its engine.
+    #
+    # Paths are resolved from __file__, never the cwd, so the check does not
+    # care where main.py was invoked from.
+    import ast as _ast
+    import re as _re
+    import fnmatch as _fnmatch
+    from pathlib import Path as _Path
+
+    _root = _Path(__file__).resolve().parents[2]
+    # The three documents that describe the engine. DATASET_SCHEMA_WIP.md is an
+    # inventory and *_DRAFT.md is a proposal, so neither is scanned here: a
+    # document with no authority does not get to fail the suite.
+    _docs = ["README.md", "engine/README.md", "engine/UI_RULES.md"]
+    _found = [d for d in _docs if (_root / d).exists()]
+    _src = sorted(_root.glob("engine/*.py"))
+    _blob = "\n".join(p.read_text() for p in _src)
+
+    # Check names, harvested from the ck()/chk() first argument rather than
+    # from a list kept here, so renaming a check cannot make this pass by
+    # being listed on both sides.
+    _names = set()
+    for _p in sorted(_root.glob("engine/tests/*.py")):
+        for _n in _ast.walk(_ast.parse(_p.read_text())):
+            if (isinstance(_n, _ast.Call)
+                    and getattr(_n.func, "id", None) in ("ck", "chk")
+                    and _n.args and isinstance(_n.args[0], _ast.Constant)
+                    and isinstance(_n.args[0].value, str)):
+                _names.add(_n.args[0].value)
+
+    # A quoted check name is one that OPENS a list item, or occupies the FIRST
+    # CELL of a table row -- the two places a name is being cited rather than
+    # used. Prose quotes other things ("the control is broken"), so keying on
+    # position rather than on punctuation is what keeps those out.
+    _CITED = (_re.compile(r'^\s*[-*]\s+"([^"]{12,})"', _re.M),
+              _re.compile(r'^\|\s*"([^"]{12,})"\s*\|', _re.M))
+    _quoted, _qbad = 0, []
+    for _d in _found:
+        _txt = (_root / _d).read_text()
+        for _rx in _CITED:
+            for _m in _rx.finditer(_txt):
+                _quoted += 1
+                if _m.group(1) not in _names:
+                    _qbad.append("%s: %s" % (_d, _m.group(1)[:40]))
+    ck("every check name the documents quote is a real one",
+       _quoted > 0 and not _qbad,
+       "docs=%d check-names=%d harvested=%d unknown=%s"
+       % (len(_found), _quoted, len(_names), _qbad[:3] or "none"))
+
+    # Constants. KEYMAP and WASD are vispy's and prose; DATASET is the
+    # notebook's. Everything else backticked in CAPS must be ours.
+    _ALLOW = {"KEYMAP", "WASD", "DATASET"}
+    _idents, _ibad = set(), []
+    for _d in _found:
+        for _m in _re.finditer(r"`([A-Z][A-Z0-9_]{2,})`", (_root / _d).read_text()):
+            _i = _m.group(1)
+            if _i in _ALLOW:
+                continue
+            _idents.add(_i)
+            if not _re.search(r"\b%s\b" % _re.escape(_i), _blob):
+                _ibad.append("%s: %s" % (_d, _i))
+    ck("every constant the documents name exists in the engine",
+       len(_idents) > 0 and not _ibad,
+       "identifiers=%d unresolved=%s" % (len(_idents), sorted(set(_ibad))[:3] or "none"))
+
+    # A layout table's first column is a list of files. Renaming or moving one
+    # leaves the table naming something that is not there, which is how the test
+    # move left two READMEs pointing at engine/uitest.py.
+    #
+    # The path is resolved, not just the basename: both tables describe engine/, so
+    # every token is resolved against engine/ whether or not it carries a
+    # subdirectory. Resolving by basename instead would pass on a file that had
+    # moved out from under the row, which is the whole failure. Globs are
+    # matched against the real directory rather than stripped.
+    #
+    # Scoped to the two layout tables on purpose. A decision table elsewhere may
+    # legitimately name a file that does not exist yet -- DATASET_SCHEMA_WIP.md
+    # proposes schema.py -- and a check that cannot tell a layout from a wish is
+    # a check that cries wolf.
+    _named, _nbad = 0, []
+    for _d in ("README.md", "engine/README.md"):
+        for _m in _re.finditer(r"^\|\s*([^|]+?)\s*\|",
+                               (_root / _d).read_text(), _re.M):
+            for _f in _re.findall(r"`([\w/*-]+\.py)`", _m.group(1)):
+                _named += 1
+                _base = _f.split("/")[-1]
+                if not any(_fnmatch.fnmatch(_h.name, _base)
+                           for _h in (_root / "engine" / _f).parent.glob("*.py")):
+                    _nbad.append("%s: %s" % (_d, _f))
+    ck("every file the layout tables name is where they say it is",
+       _named > 0 and not _nbad,
+       "named=%d missing=%s" % (_named, sorted(set(_nbad))[:4] or "none"))
 
     # ---- comparative queries -------------------------------------------
     # The pointwise language could not ask which of a set is the largest, and the

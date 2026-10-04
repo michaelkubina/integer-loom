@@ -33,19 +33,13 @@ Badges appear in §3 for now; later sections adopt them as each is decided.
 
 ### Required — a CSV missing any of these raises `DatasetError`
 
-| Field | What it computes | Math | $n=12$ |
-| --- | --- | --- | --- |
-| `n` | The modulus itself. Every other column is a function of this one integer, so the dataset is a per-integer table keyed by `n`. | — | `12` |
-| `K_float`<br>aliases `K`, `K(n)` | **The central scalar.** Folds the whole divisor lattice into one number by asking how *lopsided* it is: primes score exactly `0`, and `K` rises both with how many primes there are and with how unequal they are. The Y axis. | $K(n)=\dfrac{S(n)}{(n-1)^2}-1$<br>$S(n)=\sum_{k=0}^{n-1}\bigl(\gcd(n,k)-1\bigr)^2$ | $\frac{53}{121}=0.43801653$ |
-| `Omega` | Prime factors **counted with multiplicity** — the size of the factorisation. The Z axis. | $\Omega=\sum_i a_i$ | `3` |
-| `omega` | Prime factors **counted distinctly**. Against `Omega` it separates squarefree numbers (`omega == Omega`) from repeated factors; the gap `Omega − omega` is the exponent content. | $\omega=\#\{i: p_i\mid n\}$ | `2` |
+Four: `n`, `K`, `Omega`, `omega`. A CSV missing any of them raises rather than loading a
+partial carrier. Their definitions are the draft's.
 
 ### Optional — arithmetic structure
 
 | Field | What it computes | Math | $n=12$ |
 | --- | --- | --- | --- |
-| `K_exact` | `K` as a reduced fraction string, and the **authority** — the float is rounded *from* it. Exists because exact collisions between distinct `n` can only be certified in exact arithmetic; the float cannot prove them. | $K=p/q$, $\gcd(p,q)=1$ | `53/121` |
-| `prime_factorization`<br>alias `factorization` | The factorisation as a string. Doubles as the inspector's label; the loader parses it when the prime-extreme columns are absent. | $\prod_i p_i^{a_i}$ | `2^2*3^1` |
 | `tau` | Number of positive divisors — the size of the lattice the gcd profile sweeps. Also the count of distinct eigenvalues in the generic case. | $\tau=\prod_i(a_i+1)$ | `6` |
 | `phi` | Euler's totient: how many `k` in $0..n-1$ are coprime to `n`. Load-bearing past its arithmetic role — it equals the *smallest* eigenvalue, which is what makes exact prime recovery possible from two scalars. | $\varphi=n\prod_i\left(1-\frac1{p_i}\right)$ | `4` |
 | `sigma` | Sum of divisors. Only interesting against $2n$, which is what the three perfect/abundant/deficient flags compare. | $\sigma=\prod_i\dfrac{p_i^{a_i+1}-1}{p_i-1}$ | `28` |
@@ -163,7 +157,7 @@ PRESETS = [
 ]
 ```
 
-`MOMENT_ORDERS = 2`; selftest pins `preset_columns() == ("M1","K","M2")`. `moments()` (`:1352`) computes M₁,M₂ by `np.bincount` over `prime_factorization`. `axis_column()` (`:1387`) addresses any key.
+`MOMENT_ORDERS = 2`; selftest pins `preset_columns() == ("M1","K","M2")`. `moments()` (`:1376`) computes M₁,M₂ by `np.bincount` over `prime_factorization`. `axis_column()` (`:1411`) addresses any key.
 
 Trap: `dataset_loader.py:219` `out["Z"] = Omega` is the **Separation fallback**, not the engine's z. Reading the loader alone gives the wrong answer.
 
@@ -171,11 +165,32 @@ Design rule worth keeping (`filter_engine.py:141`): M₃ was dropped rather than
 
 ## 5. Canonical math
 
-`K` in seven forms (*read*): profile `S(n)/(n−1)²−1` (`canonical-math.md` §3) · divisor `Σ_{d|n}φ(n/d)(d−1)²/(n−1)²−1` (`02` §2.2) · `E/C` (`01` §2.8) · `A/B` cleared `[B−2A−n²+3n−1]/(n−1)²` (`02` §2.2) · **multiplicative** (`02` §2.2, boxed) · by class (`02` §2.3) · `D(n)=K(n²)−(n−1)/(n+1)²` (`canonical-math-appendix.md` A.2).
+`K` in seven forms, all *read*:
 
-Also: `M₁=ln n`, `M₂=Σeᵢ(ln pᵢ)²`, `Φ=(M₁,K,M₂)` (`.md` §9–10) · `λ_min=φ(n)`, `λ_max=A(n)−n` (`01` §2.6) · `κ=(C−n)/φ(n)` (`03` §3.1) · `K_r` tower (`13` §9.1) · additive curvature `sopfr−Ω·n^{1/Ω}` (`13` §9.2).
+| form | expression | source |
+| --- | --- | --- |
+| profile | `S(n)/(n−1)²−1` | `canonical-math.md` §3 |
+| divisor | `Σ_{d\|n}φ(n/d)(d−1)²/(n−1)²−1` | `02` §2.2 |
+| `E/C` | — | `01` §2.8 |
+| `A/B`, cleared | `[B−2A−n²+3n−1]/(n−1)²` | `02` §2.2 |
+| **multiplicative** (boxed) | — | `02` §2.2 |
+| by class | — | `02` §2.3 |
+| `D(n)` | `K(n²)−(n−1)/(n+1)²` | `canonical-math-appendix.md` A.2 |
 
-**`K` is not multiplicative** (`02` §2.2); its pieces `A`,`B` are.
+**`K` is not multiplicative** (`02` §2.2); its pieces `A`, `B` are.
+
+Also canonical, and also not columns:
+
+| quantity | definition | source |
+| --- | --- | --- |
+| `M₁` | `ln n` | `.md` §9–10 |
+| `M₂` | `Σeᵢ(ln pᵢ)²` | `.md` §9–10 |
+| `Φ` | `(M₁,K,M₂)` | `.md` §9–10 |
+| `λ_min` | `φ(n)` | `01` §2.6 |
+| `λ_max` | `A(n)−n` | `01` §2.6 |
+| `κ` | `(C−n)/φ(n)` | `03` §3.1 |
+| `K_r` | tower | `13` §9.1 |
+| additive curvature | `sopfr−Ω·n^{1/Ω}` | `13` §9.2 |
 
 ## 6. Gap
 
@@ -195,9 +210,26 @@ Also: `M₁=ln n`, `M₂=Σeᵢ(ln pᵢ)²`, `Φ=(M₁,K,M₂)` (`.md` §9–10)
 
 ## 7. Cost, and correctness
 
-SPF sieve, no O(n) profile anywhere in the generator. Classes: `M₁` O(1) · `M₂`,`A`,`B`,`κ`,`D`, additive curvature, `K₂` O(ω(n)) · `K_r` r≥3 O(τ(n)). **Nothing is O(n).** Candidate rule: no column may be.
+SPF sieve, no O(n) profile anywhere in the generator.
 
-`k_exact` (`dataset_generator.py:176`) is the multiplicative form. *verified:* 0/1099 vs the cleared form; **0/15 vs the primary profile definition** (`canonical-math.md` §3) up to 223,092,870; `K₂≡K` 0/400; `D=0⟺prime` via the n² route 0/300. Stores exact fraction + float. Throughput not claimed — an earlier timing measured sympy, not the sieve, and was withdrawn.
+| class | cost |
+| --- | --- |
+| `M₁` | O(1) |
+| `M₂`, `A`, `B`, `κ`, `D`, additive curvature, `K₂` | O(ω(n)) |
+| `K_r`, r ≥ 3 | O(τ(n)) |
+
+**Nothing is O(n).** Candidate rule: no column may be.
+
+`k_exact` (`dataset_generator.py:176`) is the multiplicative form, and stores exact fraction + float. *verified:*
+
+| against | disagreements | range |
+| --- | --- | --- |
+| the cleared form | 0/1099 | — |
+| **the primary profile definition** (`canonical-math.md` §3) | **0/15** | up to 223,092,870 |
+| `K₂ ≡ K` | 0/400 | — |
+| `D = 0 ⟺ prime`, via the n² route | 0/300 | — |
+
+Throughput not claimed — an earlier timing measured sympy, not the sieve, and was withdrawn.
 
 ## 8. TODO
 
@@ -213,8 +245,20 @@ SPF sieve, no O(n) profile anywhere in the generator. Classes: `M₁` O(1) · `M
 
 ## 9. Collisions and traps
 
-`A(n)` = divisor sum `(id*φ)` (`02` §2.2) = additive curvature (`13` §9.2); `A_n` = matrix `B_n+J_n` (`00` §1.1). `E(n)` = divisor sum (`01` §2.8) = embedding vector ℝ⁸ (`18`). `M₂` = canonical (`\.md` §9) = `(log N)²` in a stale checkpoint.
+One symbol, two meanings — the reader has to be told which:
 
-`dataset_loader.py:136` — missing flag column falls back to a per-row Python loop. Harmless now; 10⁶ sympy calls if a column drops. `dataset_generator.py:37` uses sympy's `is_lucas_prp` per row while its neighbour `is_carmichael_korselt` is local; asymmetry unexplained.
+| symbol | meaning 1 | meaning 2 |
+| --- | --- | --- |
+| `A(n)` | divisor sum `(id*φ)` (`02` §2.2) | additive curvature (`13` §9.2) |
+| `A_n` | divisor sum as above | matrix `B_n+J_n` (`00` §1.1) |
+| `E(n)` | divisor sum (`01` §2.8) | embedding vector ℝ⁸ (`18`) |
+| `M₂` | canonical (`.md` §9) | `(log N)²` in a stale checkpoint |
 
-**The one re-invented wheel:** `M₁`/`M₂` in two implementations and zero columns — engine (`filter_engine.py:1352`, vectorised) and the moment-hierarchy notebook (`compute_fibres_and_moments`, own `sieve_min`). The notebook re-factorizes what the dataset already ships. That is why `M₂` is absent: two consumers each built their own.
+Traps:
+
+| where | trap |
+| --- | --- |
+| `dataset_loader.py:136` | a missing flag column falls back to a per-row Python loop. Harmless now; 10⁶ sympy calls if a column drops |
+| `dataset_generator.py:37` | uses sympy's `is_lucas_prp` per row while its neighbour `is_carmichael_korselt` is local; asymmetry unexplained |
+
+**The one re-invented wheel:** `M₁`/`M₂` in two implementations and zero columns — engine (`moments()`, vectorised) and the moment-hierarchy notebook (`compute_fibres_and_moments`, own `sieve_min`). The notebook re-factorizes what the dataset already ships. That is why `M₂` is absent: two consumers each built their own.

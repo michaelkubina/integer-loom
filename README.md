@@ -111,7 +111,7 @@ The pieces:
 | `series_store.py` | named integer sets plus colours, under `engine/series/` |
 | `fibre_store.py` | fibre sets under `engine/fibres/`, stored as *fibre text plus mode* so membership re-derives against whichever carrier is loaded |
 | `session_store.py` | session persistence |
-| `uitest.py`, `uitest_*.py` | the UI test entry point plus 13 per-area modules |
+| `tests/selftest.py`, `tests/uitest.py`, `tests/uitest_*.py` | the headless suite, the UI test entry point, and its 13 per-area modules |
 
 Two invariants the test suite pins, worth knowing before changing anything: the
 default preset is the moment-fibre projection $(M_1, K, M_2)$, and $M_1 = \ln n$

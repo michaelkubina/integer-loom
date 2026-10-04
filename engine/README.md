@@ -51,7 +51,7 @@ $M_1 = \ln n$ so that $\exp(M_1) = n$ reconstructs the carrier.
 | `dataset_generator.py`, `dataset_loader.py` | where a row is computed (`core_row`), and its inverse |
 | `series_store.py`, `fibre_store.py` | named sets, as text so membership re-derives |
 | `session_store.py` | session persistence |
-| `uitest.py`, `uitest_*.py` | the UI test entry point plus 13 per-area modules |
+| `tests/selftest.py`, `tests/uitest.py`, `tests/uitest_*.py` | the headless suite, the UI test entry point, and its 13 per-area modules |
 | `datasets/` | the canonical carriers, symlinked as [`datasets/`](../datasets) |
 | `DATASET_SCHEMA_WIP.md` | schema inventory and open decisions — work in progress, not a specification |
 

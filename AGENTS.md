@@ -145,8 +145,27 @@ boundary between them is the point.
   source. Creating a plausible-looking draft is not the same as authoring it,
   and a wrong draft in the right filename is worse than no file: it will be
   read, cited and built on.
+- **A `*_DRAFT.md` file is not authoritative for anything.** It is a document in
+  the process of being written. Its contents decide nothing, license nothing,
+  and change no code, no test and no other document until the owner promotes
+  it. While one is open, do not edit the engine to satisfy it, and do not let it
+  stand behind a claim in some other file. It is a proposal, and the only file
+  the drafting may touch.
 - **Be radically shorter than feels necessary.** The default instinct to
   explain, contextualise and round off is wrong here. State the fact and stop.
+- **A decision record is not a report.** A rulebook states each decision once,
+  as a line or a table row, and keeps the evidence for it — the measurement,
+  the mutation, the bug it came out of. The evidence is never restated inline
+  with the rule, and never in two sections. Length is not the defect; a decision
+  and its rationale fused into one paragraph, and then said twice, is. See the
+  split in `engine/UI_RULES.md`: contract, then what checks it, then why.
+- **No document may assert anything about code that has not been checked against
+  the code.** A quoted check name, a `file.py:line` citation, a constant or a
+  count is a claim. Verify it against the code, or do not write it. An import
+  scan cannot do this job: it reads imports, and a dependency named as a string
+  argument is invisible to it. `engine/tests/selftest.py` checks the documents
+  that describe the engine and reports how many of each kind it sampled, because
+  a check that cannot see the failure mode is not a check.
 - No preamble, no restating the question, no recapping what you just wrote, no
   closing summary of the change you just made. The owner can read the diff.
 - Tables and lists over paragraphs. A number in a table beats a sentence

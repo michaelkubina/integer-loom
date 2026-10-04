@@ -58,19 +58,39 @@ def _wrapping_name(node):
 # are free -- the language had no call syntax before this, so `prime()` parsed as
 # an unknown name and returned None rather than colliding with anything.
 #
-# Each body was checked against the engine class it stands in for, on the 100k
-# carrier: `K == 0` and `Omega == 2` reproduce Primes (9592) and Semiprimes
-# (23378) exactly. `omega == Omega` is the *flag* (60793), not the Square-free
-# Composites class (51201) -- it includes the primes, which the class excludes.
-# Both are correct and answer different questions; the macro is the more
-# fundamental one, and a class is a view over it.
+# Each body was checked against the class it stands in for, on the 100k carrier.
+# Where a body is written as a relation rather than reusing the flag column, that
+# is because the column is the same claim stated once already:
 #
-# `Omega == 2 and omega == 2` was tried here and is wrong: `omega == 2` demands
-# two DISTINCT primes, so it drops the 65 prime squares (4, 9, 25, ...).
+#   prime()             K == 0                 9592   == Primes
+#   prime_power()       omega == 1 and K != 0   108   == Prime Powers
+#   semiprime()         Omega == 2             23378  == Semiprimes
+#   squarefree()        omega == Omega         60793  == is_squarefree
+#   perfect()           sigma == 2 * n             4   == Perfect Numbers
+#   abundant()          sigma > 2 * n          24795  == Abundant Numbers
+#   deficient()         sigma < 2 * n          75200  == Deficient Numbers
+#   general_composite() K != 0                90407  == General Composites
+#
+# Two bodies that were tried and are wrong, recorded so they are not re-adopted:
+#
+#   'Omega == 2 and omega == 2' for semiprime -- `omega == 2` demands two
+#   DISTINCT primes, so it drops the 65 prime squares (4, 9, 25, ...).
+#   'omega == 1 and not prime()' for prime_power -- the same thing spelled the
+#   other way round, and `K != 0` is the negation of the class's own definition.
+#
+# `squarefree()` is the FLAG (60793), which includes the primes, not the
+# Square-free Composites class (51201) which excluded them. The composite-only
+# form is not a macro: `squarefree() and not prime()` says it in one line, and a
+# named filter for it would be a checkbox with extra syntax.
 DEFAULT_MACROS = {
     "prime": "K == 0",
-    "squarefree": "omega == Omega",
+    "prime_power": "omega == 1 and K != 0",
     "semiprime": "Omega == 2",
+    "squarefree": "omega == Omega",
+    "perfect": "sigma == 2 * n",
+    "abundant": "sigma > 2 * n",
+    "deficient": "sigma < 2 * n",
+    "general_composite": "K != 0",
 }
 
 # One list, for both phases of ENGINE_TASK.md: a macro may not take a name here

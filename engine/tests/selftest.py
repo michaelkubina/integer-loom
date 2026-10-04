@@ -1561,26 +1561,43 @@ def run(engine, data):
     # column.
     from filter_engine import DEFAULT_MACROS
 
-    pm = engine.evaluate_rule("prime()")
-    sm = engine.evaluate_rule("semiprime()")
+    # Seven of the eight reproduce a removed class exactly. `squarefree()` is
+    # the exception ON PURPOSE: it is the flag (60793, primes included) and the
+    # class excluded the primes (51201). The difference is asserted to be exactly
+    # the primes, and the composite-only form is asserted to be one line of rule
+    # rather than a named filter -- so the asymmetry is pinned instead of
+    # smoothed over.
+    _cls_pairs = (("prime", "Primes"), ("prime_power", "Prime Powers"),
+                  ("semiprime", "Semiprimes"), ("perfect", "Perfect Numbers"),
+                  ("abundant", "Abundant Numbers"),
+                  ("deficient", "Deficient Numbers"),
+                  ("general_composite", "General Composites"))
+    _mismatch = []
+    for _m, _c in _cls_pairs:
+        _mask = engine.evaluate_rule("%s()" % _m)
+        if _mask is None or not np.array_equal(_mask, engine.masks[_c]):
+            _mismatch.append("%s/%s" % (_m, _c))
     sq = engine.evaluate_rule("squarefree()")
-    # Each body was chosen to reproduce an existing truth exactly. prime() and
-    # semiprime() are the class masks; squarefree() is the FLAG, which includes
-    # the primes that the Square-free Composites class excludes -- so it is
-    # asserted against the flag and NOT against the class, which would be a
-    # different claim.
-    eq = (pm is not None and np.array_equal(pm, engine.masks["Primes"])
-          and sm is not None and np.array_equal(sm, engine.masks["Semiprimes"])
-          and sq is not None
-          and np.array_equal(sq, np.asarray(engine.data["is_squarefree"])))
+    sq_only_composites = engine.evaluate_rule("(omega == Omega) and (K != 0)")
+    sq_extra_is_primes = (
+        sq is not None
+        and np.array_equal(sq & ~engine.masks["Square-free Composites"],
+                           np.asarray(engine.data["is_prime"], dtype=bool)))
     ck("each default macro is exactly the truth it stands for",
-       eq and len(DEFAULT_MACROS) == 3,
-       "macros=%d prime=%d/%d semiprime=%d/%d squarefree=%d/%d"
-       % (len(DEFAULT_MACROS),
-          0 if pm is None else int(pm.sum()), int(engine.masks["Primes"].sum()),
-          0 if sm is None else int(sm.sum()), int(engine.masks["Semiprimes"].sum()),
+       not _mismatch and len(DEFAULT_MACROS) == 8
+       # squarefree() is the flag, so it is the FLAG it must equal, not the class.
+       and sq is not None
+       and np.array_equal(sq, np.asarray(engine.data["is_squarefree"]))
+       and sq_extra_is_primes
+       # ...and the class is one line of rule away, which is why there is no
+       # squarefree_composite() macro.
+       and sq_only_composites is not None
+       and np.array_equal(sq_only_composites, engine.masks["Square-free Composites"]),
+       "macros=%d mismatched=%s | squarefree=%d (flag) vs class %d, "
+       "difference-is-primes=%s"
+       % (len(DEFAULT_MACROS), _mismatch or "none",
           0 if sq is None else int(sq.sum()),
-          int(np.asarray(engine.data["is_squarefree"]).sum())))
+          int(engine.masks["Square-free Composites"].sum()), sq_extra_is_primes))
 
     # The body is expanded as a TREE, not pasted as text, so precedence comes
     # from the rule the user wrote.
@@ -1619,13 +1636,14 @@ def run(engine, data):
 
     # Both halves of the disambiguation. A bare name must NOT resolve, or the
     # registry has shadowed a column reference.
+    _sm = engine.evaluate_rule("semiprime()")
     ck("a macro name without parentheses is not the macro",
        engine.evaluate_rule("semiprime") is None
        and engine.evaluate_rule("prime") is None
-       and sm is not None,
-       "bare semiprime=%s bare prime=%s, semiprime()=%d rows"
+       and _sm is not None,
+       "bare semiprime=%s bare prime=%s, semiprime()=%s"
        % (engine.evaluate_rule("semiprime"), engine.evaluate_rule("prime"),
-          int(sm.sum())))
+          "None" if _sm is None else int(_sm.sum())))
 
     # Nesting is not offered, and "not offered" has to be enforced rather than
     # merely absent: a body naming another macro is refused AT USE, by leaving

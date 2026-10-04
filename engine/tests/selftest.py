@@ -1374,6 +1374,331 @@ def run(engine, data):
            for _n, k in rule_visible_names(engine)),
        "kinds=%s" % sorted({k for _n, k in rule_visible_names(engine)}))
 
+    # ---- two searches in one field --------------------------------------
+    # filter() reduces the available points, highlight() marks points inside
+    # that reduced set. One field, because a whole search state is then one
+    # string -- copyable, savable, and impossible to half-configure across two
+    # bars that disagree.
+    #
+    # Every count here is DIFFERENTIAL: the rule field's contribution measured
+    # against the same engine with the field empty. An absolute count would be a
+    # claim about the carrier, not about the field, and it moves whenever an
+    # earlier check in this suite leaves the class tickboxes somewhere else --
+    # which is exactly what happened while this was being written. The suite had
+    # already narrowed the focus to the Semiprimes alone, so "n % 2 == 0 selects
+    # 50000" was passing for 5132 rows and would have passed for any number.
+    _save = (engine.visible.copy(), engine.omega_layers, engine.omega_sub_layers,
+             engine.mod_m, engine.mod_a, engine.div_d, engine.rule_text)
+    for _nm, _fn in engine._classes:
+        engine.visible[_nm] = True
+    engine.set_omega_layers(set(range(1, engine.omega_range + 1)))
+    engine.set_omega_sub_layers(set(range(1, engine.w_max + 1)))
+    engine.set_divisibility(0, 0, 0)
+    engine.set_rule_text("")
+    _unfiltered = int(engine.focus_mask().sum())
+    _all_rows = int(len(engine.n))
+
+    # What the rule field is expected to select, computed here from the carrier
+    # rather than typed as a literal, and intersected with the unfiltered focus
+    # for the same reason the engine does: the field narrows what is already
+    # there, it does not replace it.
+    _even = np.asarray(engine.data["n"]) % 2 == 0
+    _sq = np.asarray(engine.data["omega"]) == np.asarray(engine.data["Z"])
+    _unf = engine.focus_mask()
+    _want_focus = int((_even & _unf).sum())
+    _want_hl = int((_even & _sq & _unf).sum())
+    _sq_alone = int((_sq & _unf).sum())
+
+    engine.set_rule_text("filter(n % 2 == 0) and highlight(squarefree())")
+    sf, hl = engine.focus_mask(), engine.highlight_mask()
+    # Every count below is read through _n(), so a mask the engine declined to
+    # produce reports as "none" instead of crashing the suite on None.sum().
+    # MUTATION 2 -- folding highlight() into the filter -- made highlight_mask()
+    # return None, and this check died with an AttributeError before it could
+    # report a FAIL. A check that crashes has told the reader nothing about
+    # which of its four claims broke.
+    def _n(mask):
+        return "none" if mask is None else int(mask.sum())
+    # Bare terms are filter terms, so a rule that never mentions a wrapper keeps
+    # filtering, identically -- and the wrapper must not change what is selected
+    # either, only add the second mask.
+    # Two rules, not one. The first isolates "bare terms still filter"; the
+    # second isolates "a wrapper does not change what is selected, only adds the
+    # second mask". Merging them made the check assert a focus count that
+    # belonged to neither rule -- the field has to carry DIFFERENT filter
+    # conditions to compare the two spellings of the same rule at all.
+    engine.set_rule_text("n % 2 == 0")
+    bare_f, bare_h = engine.focus_mask(), engine.highlight_mask()
+    engine.set_rule_text("filter(n % 2 == 0)")
+    wrap_f, wrap_h = engine.focus_mask(), engine.highlight_mask()
+    engine.set_rule_text("n % 2 == 0 and highlight(squarefree())")
+    imp_f, imp_h, imp_err = engine.split_rule_text()
+    engine.set_rule_text("filter(n % 2 == 0) and highlight(squarefree())")
+    ck("a bare rule filters, and `filter()` says the same thing",
+       bare_f is not None and bare_h is None
+       and wrap_f is not None and wrap_h is None
+       and int(bare_f.sum()) == int(wrap_f.sum()) == _want_focus
+       # A rule that never says `filter` splits the same way as one that does.
+       and imp_err is None and imp_h is not None and imp_f
+       and "filter" not in imp_f and "filter" not in imp_h
+       # The wrapped rule selects exactly what the bare one did, and the
+       # highlight is the extra thing it adds.
+       and sf is not None and int(sf.sum()) == _want_focus
+       and hl is not None and int(hl.sum()) == _want_hl > 0,
+       "unfiltered=%d | bare focus=%s wrap focus=%s (want %d) | "
+       "wrapped focus=%s highlight=%s/%d (sq-alone=%d) | bare-split %r"
+       % (_unfiltered, _n(bare_f), _n(wrap_f), _want_focus,
+          _n(sf), _n(hl), _want_hl, _sq_alone, imp_f))
+
+    # The defining property: a highlight can never reach a point the filter
+    # excluded. Checked with a highlight that deliberately names the far side of
+    # the filter, because a highlight inside the reduced set proves nothing --
+    # it would pass even if the intersection were missing.
+    engine.set_rule_text("filter(n > 99000) and highlight(n < 100)")
+    clipped = engine.highlight_mask()
+    engine.set_rule_text("filter(Omega == 2) and highlight(is_prime)")
+    disjoint = engine.highlight_mask()
+    engine.set_rule_text("filter(n % 2 == 0) and highlight(squarefree())")
+    ck("a highlight is confined to the reduced set",
+       clipped is not None and int(clipped.sum()) == 0
+       and disjoint is not None and int(disjoint.sum()) == 0
+       and hl is not None and sf is not None and bool((hl <= sf).all()),
+       "n>99000 & hl(n<100)=%s | Omega==2 & hl(prime)=%s | hl<=focus=%s"
+       % (_n(clipped), _n(disjoint),
+          bool((hl <= sf).all()) if hl is not None else None))
+
+    # Three populations, and they must partition the carrier. If they did not,
+    # a point would be drawn twice or not at all, and the renderer decides that
+    # from these three masks alone.
+    pop_in = int(hl.sum()) if hl is not None else 0
+    pop_mid = int(sf.sum()) - pop_in if sf is not None else 0
+    pop_out = int(len(engine.n)) - int(sf.sum()) if sf is not None else 0
+    # All three non-empty is asserted because the renderer branches on exactly
+    # these, and a branch whose population is empty is a branch nothing tests.
+    ck("the two searches partition the carrier into three drawn populations",
+       pop_in > 0 and pop_mid > 0 and pop_out > 0
+       and pop_in + pop_mid + pop_out == int(len(engine.n)),
+       "highlighted=%d reduced-only=%d excluded=%d total=%d"
+       % (pop_in, pop_mid, pop_out, int(len(engine.n))))
+
+    # An unwritten highlight and a written-but-empty one are different states:
+    # "no highlight" is how the field opens, and it must not be rendered as
+    # "highlight nothing", which would empty the cloud.
+    engine.set_rule_text("filter(n % 2 == 0)")
+    no_hl = engine.highlight_mask()
+    engine.set_rule_text("highlight()")
+    bad_arity = engine.split_rule_text()[2]
+    engine.set_rule_text(_save[6])
+    ck("no highlight is absent, not empty, and a bare wrapper is refused",
+       no_hl is None and bad_arity is not None
+       and "exactly one" in bad_arity,
+       "absent=%s arity-error=%s" % ("None" if no_hl is None else "set",
+                                     "yes" if bad_arity else "no"))
+
+    # `or` across the two searches has no reading -- both sides are filters, but
+    # nothing says which set the union belongs to. Guessing one silently would be
+    # a wrong answer that looks right, so it is refused with a reason.
+    engine.set_rule_text("filter(A) or highlight(B)")
+    or_err = engine.split_rule_text()[2]
+    engine.set_rule_text("filter(A) and highlight(B)")
+    and_ok = engine.split_rule_text()[2]
+    # One field, one level: a wrapper inside a wrapper is the same class of
+    # mistake as a macro calling a macro.
+    engine.set_rule_text("filter(highlight(A))")
+    nest_err = engine.split_rule_text()[2]
+    # An `or` INSIDE one wrapper is fine, and must keep working.
+    engine.set_rule_text("filter(A or B)")
+    inner_or = engine.split_rule_text()[2]
+    engine.set_rule_text(_save[6])
+    ck("`or` across the two searches is refused, `or` inside one is not",
+       or_err is not None and "`or` cannot join" in or_err
+       and and_ok is None and nest_err is not None
+       and "cannot contain" in nest_err and inner_or is None,
+       "cross-or=%s and=%s nested=%s inner-or=%s"
+       % (bool(or_err), "ok" if and_ok is None else "refused",
+          bool(nest_err), "ok" if inner_or is None else "refused"))
+
+    # A half-typed rule must keep filtering while it is being typed, or every
+    # keystroke would blank the cloud. An unparseable field is the evaluator's
+    # problem to report, not the splitter's to swallow.
+    # `highl` is not a syntax error -- it parses as a bare Name -- so the split
+    # keeps it as a second filter TERM and the composed expression fails to
+    # evaluate, which is the pre-existing "invalid rule" path. The claim under
+    # test is not that a half-typed rule filters: it cannot, `highl` is not a
+    # column. It is that the field does not invent a highlight and does not
+    # report a SPLIT error, and that the last good focus stays on screen rather
+    # than the window blanking -- which is what focus_mask() returning None is
+    # for, and what the window already does with it.
+    engine.set_rule_text("filter(n % 2 == 0) and highl")
+    p_split = engine.split_rule_text()
+    p_f, p_h = engine.focus_mask(), engine.highlight_mask()
+    engine.set_rule_text("n % 2 ==")          # genuinely unparseable
+    u_f = engine.focus_mask()
+    engine.set_rule_text("filter(n % 2 == 0)")   # and a valid one still works
+    ok_f = engine.focus_mask()
+    ck("a half-typed rule reports itself rather than inventing a highlight",
+       p_split[2] is None and p_f is None and p_h is None
+       and u_f is None and ok_f is not None and int(ok_f.sum()) == _want_focus,
+       "half-typed split-err=%s focus=%s highlight=%s | unparseable focus=%s | "
+       "recovered focus=%d/%d"
+       % (p_split[2], "None" if p_f is None else "set",
+          "None" if p_h is None else "set",
+          "None" if u_f is None else "set",
+          0 if ok_f is None else int(ok_f.sum()), _want_focus))
+
+    for _nm, _fn in engine._classes:
+        engine.visible[_nm] = _save[0][_nm]
+    engine.set_omega_layers(_save[1])
+    engine.set_omega_sub_layers(_save[2])
+    engine.set_divisibility(_save[3], _save[4], _save[5])
+    engine.set_rule_text(_save[6])
+
+    # ---- named filters (macros) -----------------------------------------
+    # A macro is a call, and the parentheses are the disambiguation: nothing
+    # in the language used the call syntax, so `semiprime` stays unresolvable
+    # and `semiprime()` is the macro. The parser tells them apart, so the check
+    # has to assert BOTH halves or it cannot see a registry that shadowed a
+    # column.
+    from filter_engine import DEFAULT_MACROS
+
+    pm = engine.evaluate_rule("prime()")
+    sm = engine.evaluate_rule("semiprime()")
+    sq = engine.evaluate_rule("squarefree()")
+    # Each body was chosen to reproduce an existing truth exactly. prime() and
+    # semiprime() are the class masks; squarefree() is the FLAG, which includes
+    # the primes that the Square-free Composites class excludes -- so it is
+    # asserted against the flag and NOT against the class, which would be a
+    # different claim.
+    eq = (pm is not None and np.array_equal(pm, engine.masks["Primes"])
+          and sm is not None and np.array_equal(sm, engine.masks["Semiprimes"])
+          and sq is not None
+          and np.array_equal(sq, np.asarray(engine.data["is_squarefree"])))
+    ck("each default macro is exactly the truth it stands for",
+       eq and len(DEFAULT_MACROS) == 3,
+       "macros=%d prime=%d/%d semiprime=%d/%d squarefree=%d/%d"
+       % (len(DEFAULT_MACROS),
+          0 if pm is None else int(pm.sum()), int(engine.masks["Primes"].sum()),
+          0 if sm is None else int(sm.sum()), int(engine.masks["Semiprimes"].sum()),
+          0 if sq is None else int(sq.sum()),
+          int(np.asarray(engine.data["is_squarefree"]).sum())))
+
+    # The body is expanded as a TREE, not pasted as text, so precedence comes
+    # from the rule the user wrote.
+    #
+    # The discriminating case is a macro whose body is a COMPOUND expression. If
+    # a body were pasted as `(K == 0 and n > 2)`, this rule would still be right,
+    # so it cannot tell the two strategies apart -- `semiprime() and n % 3 == 0`
+    # passes under naive parenthesised substitution too. What separates them is
+    # a body that itself contains `and`: pasted as `K == 0 and n > 2` without
+    # grouping it swallows the `and Omega == 3` that follows, and the mask comes
+    # back too large. Naive substitution needs the user to have typed the
+    # parentheses; expansion does not.
+    engine.define_macro("_t_pair", "K == 0 and n > 2")
+    nested_cmp = engine.evaluate_rule("_t_pair() and Omega == 3")
+    ref_pair = engine.evaluate_rule("(K == 0 and n > 2) and Omega == 3")
+    engine.remove_macro("_t_pair")
+    ck("a macro body containing `and` does not swallow the rule around it",
+       nested_cmp is not None and ref_pair is not None
+       and np.array_equal(nested_cmp, ref_pair)
+       and int(nested_cmp.sum()) == 0
+       and int(ref_pair.sum()) == 0,
+       "macro=%s written=%s rows=%d/%d"
+       % (None if nested_cmp is None else "ok",
+          None if ref_pair is None else "ok",
+          0 if nested_cmp is None else int(nested_cmp.sum()),
+          0 if ref_pair is None else int(ref_pair.sum())))
+
+    cmb = engine.evaluate_rule("semiprime() and n % 3 == 0")
+    ref = engine.evaluate_rule("(Omega == 2) and (n % 3 == 0)")
+    ck("a macro composes by precedence, as its own expression",
+       cmb is not None and ref is not None and np.array_equal(cmb, ref)
+       and int(cmb.sum()) > 0,
+       "macro=%s written=%s rows=%d"
+       % (None if cmb is None else "ok", None if ref is None else "ok",
+          0 if cmb is None else int(cmb.sum())))
+
+    # Both halves of the disambiguation. A bare name must NOT resolve, or the
+    # registry has shadowed a column reference.
+    ck("a macro name without parentheses is not the macro",
+       engine.evaluate_rule("semiprime") is None
+       and engine.evaluate_rule("prime") is None
+       and sm is not None,
+       "bare semiprime=%s bare prime=%s, semiprime()=%d rows"
+       % (engine.evaluate_rule("semiprime"), engine.evaluate_rule("prime"),
+          int(sm.sum())))
+
+    # Nesting is not offered, and "not offered" has to be enforced rather than
+    # merely absent: a body naming another macro is refused AT USE, by leaving
+    # the inner call in the tree where the namespace cannot resolve it.
+    engine.define_macro("_t_outer", "prime() and n > 10")
+    nested = engine.evaluate_rule("_t_outer()")
+    engine.define_macro("_t_flat", "n > 10")
+    flat = engine.evaluate_rule("_t_flat()")
+    engine.remove_macro("_t_outer")
+    engine.remove_macro("_t_flat")
+    ck("a macro may not call another macro",
+       nested is None and flat is not None and int(flat.sum()) > 0,
+       "nested=%s flat=%s" % (nested, None if flat is None else int(flat.sum())))
+
+    # One reserved-name list, and it must refuse a column, a function and a
+    # class alike. Shadowing is refused rather than resolved because the failure
+    # is silent: a shadowed `K` still answers, and answers plausibly.
+    reserved = engine.reserved_rule_names()
+    refused = []
+    for _nm in ("K", "Omega", "n", "isin", "rank_in", "in_series",
+                "class_Primes", "len", "abs"):
+        try:
+            engine.define_macro(_nm, "n > 1")
+        except ValueError:
+            refused.append(_nm)
+    ck("no macro may take a column, a function or a class name",
+       len(refused) == 9 and all(x in reserved for x in refused)
+       and not engine.macros.get("K"),
+       "refused=%d/%d reserved=%d" % (len(refused), 9, len(reserved)))
+
+    # A bad body is a registration error, not a rule that fails later.
+    bad_body = 0
+    for _body in ("n >", "", "K ==", "and then"):
+        try:
+            engine.define_macro("_t_bad", _body)
+            engine.remove_macro("_t_bad")
+        except ValueError:
+            bad_body += 1
+    ck("a macro whose body is not an expression is refused at registration",
+       bad_body == 4, "refused=%d/4" % bad_body)
+
+    # Redefinition has to invalidate the cache, or the old mask is served for
+    # the new definition -- the same aliasing the rule epoch exists to stop.
+    # Every step is None-guarded: this module records a FAIL for a broken
+    # engine, and an AttributeError on None is a crash that hides which of the
+    # four steps went wrong. It was one, before it was guarded.
+    before_m = engine.evaluate_rule("prime()")
+    engine.define_macro("prime", "K == 0 and n > 2")
+    after_m = engine.evaluate_rule("prime()")
+    engine.define_macro("prime", DEFAULT_MACROS["prime"])
+    restored = engine.evaluate_rule("prime()")
+    steps_ok = (before_m is not None and after_m is not None
+                and restored is not None
+                and int(after_m.sum()) == int(before_m.sum()) - 1
+                and np.array_equal(restored, before_m))
+    ck("redefining a macro invalidates the cache, and a default is restored",
+       steps_ok,
+       "before=%s after=%s restored=%s"
+       % ("None" if before_m is None else int(before_m.sum()),
+          "None" if after_m is None else int(after_m.sum()),
+          "None" if restored is None else int(restored.sum())))
+
+    # A default cannot be deleted, only redefined -- otherwise a session could
+    # remove `prime()` and leave the rule field broken with nothing to say so.
+    dfl = 0
+    try:
+        engine.remove_macro("prime")
+    except ValueError:
+        dfl += 1
+    ck("a default macro can be redefined but not removed",
+       dfl == 1 and engine.macros.get("prime") == DEFAULT_MACROS["prime"],
+       "defaults=%s" % sorted(DEFAULT_MACROS))
+
 
     ck("on-demand metrics match generator",
        _metrics_match_generator())

@@ -8,6 +8,7 @@ expression filters are evaluated lazily and cached per text input.
 
 from __future__ import annotations
 
+import ast
 import re
 
 import numpy as np
@@ -40,6 +41,47 @@ def class_var(name):
     a class called "General Composites" must not shadow one of them.
     """
     return "class_" + re.sub(r"\W+", "_", name).strip("_")
+
+
+def _wraps_a_search(node):
+    """True if `node` is itself a filter()/highlight() call."""
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id in ("filter", "highlight"))
+
+
+def _wrapping_name(node):
+    return node.func.id if _wraps_a_search(node) else "?"
+
+
+# Named filters, called with parentheses: `semiprime()` is this macro, `semiprime`
+# is not a thing at all. The parentheses are the whole disambiguation, and they
+# are free -- the language had no call syntax before this, so `prime()` parsed as
+# an unknown name and returned None rather than colliding with anything.
+#
+# Each body was checked against the engine class it stands in for, on the 100k
+# carrier: `K == 0` and `Omega == 2` reproduce Primes (9592) and Semiprimes
+# (23378) exactly. `omega == Omega` is the *flag* (60793), not the Square-free
+# Composites class (51201) -- it includes the primes, which the class excludes.
+# Both are correct and answer different questions; the macro is the more
+# fundamental one, and a class is a view over it.
+#
+# `Omega == 2 and omega == 2` was tried here and is wrong: `omega == 2` demands
+# two DISTINCT primes, so it drops the 65 prime squares (4, 9, 25, ...).
+DEFAULT_MACROS = {
+    "prime": "K == 0",
+    "squarefree": "omega == Omega",
+    "semiprime": "Omega == 2",
+}
+
+# One list, for both phases of ENGINE_TASK.md: a macro may not take a name here
+# (phase 1), and a user-defined column may not either (phase 2). Deriving it
+# beats keeping it, so the column and class halves are computed from the engine
+# and only the language's own function names are written down here.
+RESERVED_RULE_NAMES = frozenset((
+    "isin", "in_series", "in_fibre", "in_fiber",
+    "rank_in", "local_max", "local_min", "next_gap",
+    "len", "abs", "min", "max", "sum", "float", "int",
+))
 
 DEFAULT_CLASSES = [
     ("Primes", lambda d: d["is_prime"]),
@@ -309,6 +351,7 @@ class FilterEngine:
         self.highlight_mode = False
         self.preset_idx = 0
         self.color_count = "Omega"
+        self.macros = dict(DEFAULT_MACROS)
         self._forget_carrier_caches()
         # Row index by n, for membership tests that have to be exact. A ray is
         # a short list of specific integers, so isin over the whole carrier is
@@ -698,6 +741,140 @@ class FilterEngine:
     def set_rule_text(self, text):
         self.rule_text = (text or "").strip()
 
+    def split_rule_text(self):
+        """(filter_text, highlight_text, error) for the one rule field.
+
+        Two searches, one field. `filter(X)` reduces the available points and
+        `highlight(X)` marks points inside that reduced set, so a whole search
+        state is one string and can be copied, saved or handed over whole. The
+        split is at the TOP LEVEL only, and a bare term is a filter term, so a
+        rule that never mentions either wrapper keeps filtering exactly as it
+        did.
+
+        `or` cannot cross the two searches -- its left side is a filter and its
+        right side is a filter, but nothing says which set the union belongs to,
+        and picking one silently would be a wrong answer that looks right. So it
+        is refused, with the reason, rather than resolved.
+
+        Text that does not parse is returned whole as filter text. A half-typed
+        rule must keep filtering while it is being typed; whether it is valid is
+        the evaluator's answer, and it already reports one.
+        """
+        text = self.rule_text
+        if not text:
+            return "", None, None
+        import ast
+
+        try:
+            node = ast.parse(text, mode="eval").body
+        except SyntaxError:
+            return text, None, None
+
+        if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+            return text, None, (
+                "`or` cannot join a filter to a highlight: it would have to say "
+                "which set the union belongs to. Use `and`, or write the `or` "
+                "inside one wrapper -- filter(A or B).")
+        terms = node.values if isinstance(node, ast.BoolOp) else [node]
+
+        filt, hi = [], []
+        for t in terms:
+            if not (isinstance(t, ast.Call) and isinstance(t.func, ast.Name)
+                    and t.func.id in ("filter", "highlight")):
+                filt.append(ast.unparse(t))
+                continue
+            if len(t.args) != 1 or t.keywords:
+                return text, None, (
+                    "%s() takes exactly one expression, as in %s(n %% 2 == 0)"
+                    % (t.func.id, t.func.id))
+            inner = t.args[0]
+            if _wraps_a_search(inner):
+                return text, None, (
+                    "%s() cannot contain %s(). One field, one level: write the "
+                    "inner condition beside it instead."
+                    % (t.func.id, _wrapping_name(inner)))
+            (hi if t.func.id == "highlight" else filt).append(ast.unparse(inner))
+        return (" and ".join("(%s)" % f for f in filt),
+                " and ".join("(%s)" % h for h in hi) or None,
+                None)
+
+    def highlight_expression(self):
+        """The highlight half of the rule field, or None when there is none.
+
+        None means "no highlight", which is not the same as an empty one: an
+        empty highlight has to be written, and an unwritten one is the state the
+        field opens in.
+        """
+        return self.split_rule_text()[1]
+
+    def highlight_mask(self):
+        """The highlighted points, already intersected with the filter.
+
+        None when the field asks for no highlight, or for one that does not
+        parse. Intersecting here rather than in the renderer is what makes
+        "highlight within the reduced set" true by construction: a highlight can
+        never reach a point the filter excluded, whatever the caller does with
+        the two masks.
+        """
+        expr = self.highlight_expression()
+        if not expr:
+            return None
+        mask = self.evaluate_rule(expr)
+        if mask is None:
+            return None
+        focus = self.focus_mask()
+        if focus is None:
+            return None
+        return np.asarray(mask, dtype=bool) & np.asarray(focus, dtype=bool)
+
+    def reserved_rule_names(self):
+        """Every name a macro or a user column may not take.
+
+        One list, shared by both halves of ENGINE_TASK.md. A shadow is refused
+        rather than resolved because the failure is silent: a `K` that means
+        something else still answers, and answers plausibly, so nothing reports
+        the collision except this check.
+        """
+        return (RESERVED_RULE_NAMES
+                | {class_var(nm) for nm, _fn in self._classes}
+                | set(self.rule_namespace()))
+
+    def define_macro(self, name, body):
+        """Register a named filter. Raises ValueError on a reserved or bad name.
+
+        Returns True so a caller can report the rejection as a message rather
+        than an exception crossing a Qt slot.
+        """
+        name = (name or "").strip()
+        if not name or not name.isidentifier() or name in self.reserved_rule_names():
+            raise ValueError("%r is not available as a macro name" % (name or ""))
+        try:
+            import ast
+
+            ast.parse((body or "").strip(), mode="eval")
+        except SyntaxError:
+            raise ValueError("macro %r body is not an expression" % name)
+        self.macros[name] = body.strip()
+        self._bump_rule_epoch()
+        return True
+
+    def remove_macro(self, name):
+        """Drop a user macro. A default cannot be removed, only redefined."""
+        if name in DEFAULT_MACROS:
+            raise ValueError("%r is a default macro; redefine it instead" % name)
+        if name in self.macros:
+            del self.macros[name]
+            self._bump_rule_epoch()
+            return True
+        return False
+
+    def macro_names(self):
+        return sorted(self.macros)
+
+    def macro_body(self, name):
+        """The expression behind a macro, or None if there is no such macro."""
+        return self.macros.get(name)
+
     def _bump_rule_epoch(self):
         """Invalidate every cached rule: the namespace answers differently now.
 
@@ -783,8 +960,12 @@ class FilterEngine:
             parts.append("(n %% %d == %d)" % (self.mod_m, self.mod_a))
         if self.div_d >= 2:
             parts.append("(n %% %d == 0)" % self.div_d)
-        if self.rule_text:
-            parts.append("(" + self.rule_text + ")")
+        # Only the FILTER half composes here. The highlight half is a second
+        # mask and must not reach this expression: ANDing it in would delete
+        # every point it failed to mark, which is the opposite of marking them.
+        rule_filter, _hi, _err = self.split_rule_text()
+        if rule_filter:
+            parts.append("(" + rule_filter + ")")
 
         if not parts:
             return "isin(n, ())"
@@ -914,30 +1095,31 @@ class FilterEngine:
 
         return ids, descs
 
-    def _transform(self, node):
+    def _transform(self, node, expand_macros=True):
         import ast
 
         if isinstance(node, ast.BoolOp):
             op = ast.BitAnd() if isinstance(node.op, ast.And) else ast.BitOr()
-            values = [self._transform(v) for v in node.values]
+            values = [self._transform(v, expand_macros) for v in node.values]
             left = values[0]
             for right in values[1:]:
                 left = ast.BinOp(left=left, op=op, right=right)
             return left
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-            return ast.UnaryOp(op=ast.Invert(), operand=self._transform(node.operand))
+            return ast.UnaryOp(op=ast.Invert(),
+                               operand=self._transform(node.operand, expand_macros))
         if isinstance(node, ast.Expression):
-            return ast.Expression(body=self._transform(node.body))
+            return ast.Expression(body=self._transform(node.body, expand_macros))
         if isinstance(node, ast.BinOp):
-            node.left = self._transform(node.left)
-            node.right = self._transform(node.right)
+            node.left = self._transform(node.left, expand_macros)
+            node.right = self._transform(node.right, expand_macros)
             return node
         if isinstance(node, ast.Compare):
-            node.left = self._transform(node.left)
+            node.left = self._transform(node.left, expand_macros)
             if len(node.ops) == 1 and isinstance(node.ops[0], (ast.In, ast.NotIn)):
                 comp = node.comparators[0]
                 if isinstance(comp, (ast.Tuple, ast.List, ast.Set)):
-                    comp = self._transform(comp)
+                    comp = self._transform(comp, expand_macros)
                     call = ast.Call(
                         func=ast.Name(id="isin", ctx=ast.Load()),
                         args=[node.left, comp],
@@ -950,24 +1132,48 @@ class FilterEngine:
             comps = []
             for op, comp in zip(node.ops, node.comparators):
                 ops.append(op)
-                comps.append(self._transform(comp))
+                comps.append(self._transform(comp, expand_macros))
             node.ops = ops
             node.comparators = comps
             return node
         if isinstance(node, ast.Call):
-            node.func = self._transform(node.func)
-            node.args = [self._transform(a) for a in node.args]
-            node.keywords = [ast.keyword(arg=k.arg, value=self._transform(k.value)) for k in node.keywords]
+            # A macro is a call, and the parentheses are what say so. Nothing in
+            # the language used the call syntax before this, so `prime` stays a
+            # column reference and `prime()` is a macro -- the parser tells them
+            # apart, not a convention.
+            #
+            # The body is expanded in place rather than evaluated to a mask and
+            # pasted, so `squarefree() and n % 3 == 0` gets its precedence from
+            # the tree it was written in. A body is transformed with
+            # expand_macros=False, so a macro inside a macro is left as a call
+            # the namespace cannot resolve: nesting is not offered, and this is
+            # how "not offered" is enforced rather than merely left out.
+            if (expand_macros and isinstance(node.func, ast.Name)
+                    and node.func.id in self.macros and not node.args
+                    and not node.keywords):
+                import ast as _ast
+
+                try:
+                    inner = _ast.parse(self.macros[node.func.id], mode="eval")
+                except SyntaxError:
+                    return node
+                # `_transform` on an Expression returns an Expression, so taking
+                # .body is what substitutes the macro *in place of the call*
+                # instead of nesting one Expression inside another.
+                return self._transform(inner.body, expand_macros=False)
+            node.func = self._transform(node.func, expand_macros)
+            node.args = [self._transform(a, expand_macros) for a in node.args]
+            node.keywords = [ast.keyword(arg=k.arg, value=self._transform(k.value, expand_macros)) for k in node.keywords]
             return node
         if isinstance(node, ast.Attribute):
-            node.value = self._transform(node.value)
+            node.value = self._transform(node.value, expand_macros)
             return node
         if isinstance(node, ast.Subscript):
-            node.value = self._transform(node.value)
-            node.slice = self._transform(node.slice)
+            node.value = self._transform(node.value, expand_macros)
+            node.slice = self._transform(node.slice, expand_macros)
             return node
         if isinstance(node, ast.Tuple):
-            node.elts = [self._transform(e) for e in node.elts]
+            node.elts = [self._transform(e, expand_macros) for e in node.elts]
             return node
         return node
 

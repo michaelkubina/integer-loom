@@ -100,7 +100,11 @@ def run(ctx):
 
     # The expression, not just the numbers: a list of integers without the query
     # that produced it is not a result.
-    expr_in_file = any("is_semiprime and K > 0.2" in c for c in comments)
+    # The terms, not the exact string. The splitter re-emits a bare term as
+    # `(is_semiprime) and (K > 0.2)`, so asserting the unparenthesised text made
+    # this check about the exporter's punctuation rather than about whether the
+    # query travelled with the numbers.
+    expr_in_file = any("is_semiprime" in c and "K > 0.2" in c for c in comments)
     chk("the export carries the filter that produced it, in its header",
        expr_in_file and any("selected: %d" % expect in c for c in comments),
        "comments=%d expression present=%s" % (len(comments), expr_in_file))

@@ -22,23 +22,10 @@ from vispy.util.quaternion import Quaternion
 
 app.use_app("pyside6")
 
-CLASS_COLORS = {
-    "Primes": np.array([0.95, 0.20, 0.20]),
-    "Prime Powers": np.array([0.95, 0.62, 0.10]),
-    "Semiprimes": np.array([0.20, 0.80, 0.35]),
-    "Square-free Composites": np.array([0.25, 0.55, 0.95]),
-    "Carmichael Numbers": np.array([0.85, 0.25, 0.90]),
-    "Lucas PRPs": np.array([0.95, 0.90, 0.10]),
-    "Perfect Numbers": np.array([1.00, 0.84, 0.00]),
-    "Abundant Numbers": np.array([0.00, 0.90, 0.70]),
-    "Deficient Numbers": np.array([0.55, 0.50, 0.68]),
-    "Twin Primes": np.array([0.99, 0.40, 0.75]),
-    "Cousin Primes": np.array([0.60, 0.80, 0.30]),
-    "Sexy Primes": np.array([0.95, 0.55, 0.35]),
-    "Fibonacci Numbers": np.array([0.25, 0.75, 1.00]),
-    "Lucas Numbers": np.array([0.65, 0.50, 0.95]),
-    "General Composites": np.array([0.45, 0.42, 0.45]),
-}
+# The per-class colour table is gone with the classes. It was never on screen:
+# the Omega ramp is applied per channel in _sync_channel_markers, so a class
+# channel was painted in the ramp colour regardless of what this said. Fifteen
+# hand-picked RGBA triples that nothing read.
 HIGHLIGHT_COLOR = np.array([1.0, 1.0, 1.0])
 FIBER_COLOR = np.array([0.0, 1.0, 1.0])
 DEFAULT_MARKER_COLOR = np.array([0.75, 0.75, 0.75])
@@ -74,29 +61,11 @@ _NONE_POS = np.zeros((1, 3))
 _NONE_SIZE = 0.0
 _NONE_COLOR = np.zeros((1, 4))
 
-# Marker glyph per arithmetic class, used when the active preset asks for
-# class symbol-coding. Colour carries Omega in that preset, so the symbol is
-# what keeps the structural class readable. Every name here is one vispy
-# actually accepts -- the glyph vocabulary is short and unforgiving, and an
-# unknown name raises at marker-construction time rather than degrading.
-CLASS_SYMBOLS = {
-    "Primes": "o",
-    "Prime Powers": "s",
-    "Semiprimes": "diamond",
-    "Square-free Composites": "triangle_up",
-    "Carmichael Numbers": "star",
-    "Lucas PRPs": "x",
-    "Perfect Numbers": "++",
-    "Abundant Numbers": "v",
-    "Deficient Numbers": "^",
-    "Twin Primes": ">",
-    "Cousin Primes": "ring",
-    "Sexy Primes": "clobber",
-    "Fibonacci Numbers": "cross",
-    "Lucas Numbers": "cross_lines",
-    "General Composites": "square",
-}
-DEFAULT_CLASS_SYMBOL = "disc"
+# The per-class glyph table went with the per-class colour table. Both were
+# driven by a preset flag asking to symbol-code the classes, and both were
+# unreachable in practice: the class channels did not exist on screen to
+# carry a glyph.
+DEFAULT_MARKER_SYMBOL = "disc"
 
 
 def _lighten(rgb, amount):
@@ -596,7 +565,7 @@ class VolumeCanvas(SceneCanvas):
             edge_color=edge_color,
         )
 
-    def __init__(self, engine, colors=None, point_size=POINT_SIZE_DEFAULT):
+    def __init__(self, engine, point_size=POINT_SIZE_DEFAULT):
         # keys=None, not keys="interactive": that preset binds Escape to
         # "close the canvas" and F11 to "toggle fullscreen", and the engine
         # needs both -- F11 to switch view mode, Escape to leave free-fly
@@ -607,7 +576,6 @@ class VolumeCanvas(SceneCanvas):
         super().__init__(keys=None, size=(1100, 760), vsync=True)
         self.unfreeze()
         self.engine = engine
-        self.colors = dict(CLASS_COLORS if colors is None else colors)
         self.point_size = point_size
         self.on_hover = None
         self._hovered_idx = None
@@ -757,27 +725,13 @@ class VolumeCanvas(SceneCanvas):
             emit(float(z), 0.5, slab_rgba,
                  "Omega=%d" % z if z % 5 == 0 else None)
 
-    def _apply_symbol_scheme(self):
-        """(Re)apply the active preset's symbol coding to the channel layers.
-
-        Called from refresh rather than only at construction, because the
-        scheme is a property of the preset and the preset changes at runtime.
-        A preset that does not ask for class symbols puts every channel back on
-        the default disc, so switching modes is reversible.
-        """
-        by_symbol = self.engine.preset_symbol_scheme() == "class"
-        for key, mk in getattr(self, "markers", {}).items():
-            name = key.split(":", 1)[1] if key.startswith("class:") else None
-            mk.symbol = (CLASS_SYMBOLS.get(name, DEFAULT_CLASS_SYMBOL)
-                         if by_symbol and name else DEFAULT_CLASS_SYMBOL)
-
     def _channel_look(self, key):
         """(colour, size_boost) for one accent channel key.
 
-        The size boost is what makes the priority legible in the intrinsic view,
-        which colours by Omega rather than by class: there the class colour is
-        not on screen, so a strictly increasing size by precedence is the only
-        place the ordering shows. Fibre > series > class > neutral.
+        The size boost is what makes the priority legible in a view coloured by
+        Omega rather than by channel: there the colours agree, so a strictly
+        increasing size by precedence is the only place the ordering shows.
+        fibre > K-fibre > series > neutral.
         """
         if key == "fiber":
             return FIBER_COLOR, 1.4
@@ -789,9 +743,12 @@ class VolumeCanvas(SceneCanvas):
             if colour is None:
                 colour = np.array([0.2, 1.0, 0.45])
             return np.asarray(colour, dtype=float), 0.6
-        name = key.split(":", 1)[1] if key.startswith("class:") else key
-        return np.asarray(self.colors.get(name, DEFAULT_MARKER_COLOR),
-                          dtype=float), 0.0
+        if key.startswith("fibre:"):
+            colour = self.engine.fibre_colors.get(key.split(":", 1)[1])
+            return np.asarray(
+                colour if colour is not None else DEFAULT_MARKER_COLOR,
+                dtype=float), 0.6
+        return DEFAULT_MARKER_COLOR, 0.0
 
     def _sync_channel_markers(self, npos, ids, descs, omega_colors, marked):
         """One Markers per live channel, plus one for the marked population.
@@ -926,17 +883,14 @@ class VolumeCanvas(SceneCanvas):
         """
         self.refresh(rule_text)
 
-    def refresh(self, rule_text="", point_size=None, colors=None):
+    def refresh(self, rule_text="", point_size=None):
         self.engine.set_rule_text(rule_text)
-        if colors:
-            self.colors.update(colors)
         if point_size:
             self.point_size = point_size
-        self._apply_symbol_scheme()
         pos = self.engine.coordinates()
         # The axis extent is measured over the WHOLE carrier, never over the
         # focus. Measuring it over the focus made every filter change rescale
-        # the axes, so unticking a class shrank the world to the remaining
+        # the axes, so narrowing the rule shrank the world to the remaining
         # points and the coordinates you were reading jumped under you -- the
         # point you had just clicked was somewhere else afterwards. The frame is
         # a property of the projection, not of the selection, so it does not
@@ -1036,7 +990,7 @@ class VolumeCanvas(SceneCanvas):
         self._pickable = focus
         self.channel_keys = tuple(key for key, _ in descs)
         self._snapshot = (npos, focus)
-        self._build_omega_planes(self.engine.omega_layers)
+        self._build_omega_planes(range(1, self.engine.omega_range + 1))
         self._position_axis_labels()
         self._hovered_idx = None
         # The filter just changed, so the set of pickable rows and every pixel

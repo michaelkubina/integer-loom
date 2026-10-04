@@ -206,8 +206,7 @@ The table reads in the camera-travelling sense: **`Right` is `+x` and `Up` is `-
   points — and **never `~focus`**: the excluded set is not drawn in either mode. It
   used to be the complement, which meant the faint layer *grew* as the filter narrowed,
   and is why the pair was renamed rather than re-labelled. A marked point is drawn by
-  `marked_layer` alone, so a class colour never shows through it and a marked Semiprime
-  still reads as a Semiprime everywhere else.
+  `marked_layer` alone, so a channel colour never shows through it.
 - **A rejected rule leaves the engine holding the last good RULE, not just the last
   good focus.** `refresh()` is the only thing that sets `engine.rule_text`, and a
   rejected rule never reaches it. Asking the splitter about a candidate therefore has to

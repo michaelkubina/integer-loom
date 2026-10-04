@@ -19,12 +19,13 @@ would have got through this one too:
 
 def run(engine, data):
     """Run the suite. Returns the number of failures, for main() to exit on."""
-    from filter_engine import DEFAULT_CLASSES
+    from filter_engine import DEFAULT_MACROS
     import numpy as np
     print("rows: %d" % data["n_rows"])
-    for name in DEFAULT_CLASSES:
-        key = name[0]
-        print("  %-24s %7d" % (key, int(engine.masks[key].sum())))
+    for name in sorted(DEFAULT_MACROS):
+        rows = engine.evaluate_rule("%s()" % name)
+        print("  %-24s %7d" % (name + "()",
+                               -1 if rows is None else int(rows.sum())))
 
     # The count is not bookkeeping, it is the result. This used to just print
     # PASS/FAIL and end with an unconditional "selftest OK", and run() returned
@@ -41,7 +42,8 @@ def run(engine, data):
     ck("perfect + abundant + deficient = rows",
        int((data["is_perfect"] | data["is_abundant"] | data["is_deficient"]).sum())
        == data["n_rows"])
-    ck("divisor-class labels partition", int(engine.masks["Perfect Numbers"].sum()) == 4)
+    ck("divisor-class labels partition",
+       int(np.asarray(data["is_perfect"]).sum()) == 4)
     r = engine.evaluate_rule("is_semiprime and n < 1000 and K > 0")
     print("custom rule matches:", "n/a" if r is None else int(r.sum()))
     r2 = engine.evaluate_rule("sigma == 2*n")
@@ -61,18 +63,20 @@ def run(engine, data):
     # it overlaps.
     engine.clear_fiber()
 
-    engine.set_divisibility(4, 1, 0)
+    # These were three spin boxes. They were always expressible as a rule, which is
+    # all they were: `(n % 4 == 1)` and `n % 13 == 0` are what they composed to.
+    engine.set_rule_text("n % 4 == 1")
     exp_mod = int(((data["n"] % 4) == 1).sum())
-    ck("divisibility n=1 (mod 4) narrows the focus",
+    ck("a congruence rule narrows the focus",
        int(engine.focus_mask().sum()) == exp_mod
        and "(n % 4 == 1)" in (engine.focus_expression() or ""),
        "focus=%d want=%d" % (int(engine.focus_mask().sum()), exp_mod))
-    engine.set_divisibility(0, 0, 13)
+    engine.set_rule_text("n % 13 == 0")
     exp_div = int(((data["n"] % 13) == 0).sum())
-    ck("divisibility 13|n narrows the focus",
+    ck("a divisibility rule narrows the focus",
        int(engine.focus_mask().sum()) == exp_div,
        "focus=%d want=%d" % (int(engine.focus_mask().sum()), exp_div))
-    engine.set_divisibility(0, 0, 0)
+    engine.set_rule_text("")
 
     # ---- one filter, one expression ----------------------------------------
     # The invariant the whole refactor rests on: what the engine renders is
@@ -81,28 +85,42 @@ def run(engine, data):
     n_rows = len(engine.n)
     expr = engine.focus_expression()
     focus = engine.focus_mask()
-    ck("the neutral filter is the whole carrier",
-       int(focus.sum()) == n_rows and expr is not None,
-       "focus=%d rows=%d" % (int(focus.sum()), n_rows))
+    # An empty rule is no query, and no query is the whole carrier. That was
+    # also true before the classes went, but only by accident: the union of all
+    # 15 ticked classes was every n. Now it is stated, and both halves are
+    # pinned -- the empty case AND a rule that genuinely matches nothing, which
+    # is a different claim and used to be what "untick everything" meant.
+    ck("an empty rule is no filter, and no filter is the whole carrier",
+       int(focus.sum()) == n_rows and expr is None
+       and engine.describe_focus_parts() == ("no filter", ""),
+       "focus=%d rows=%d expr=%r" % (int(focus.sum()), n_rows, expr))
+    engine.set_rule_text("sigma == 2 * n and n > 10**9")
+    ck("a rule that matches nothing is empty, not unfiltered",
+       int(engine.focus_mask().sum()) == 0,
+       "focus=%d" % int(engine.focus_mask().sum()))
+    engine.set_rule_text("n == %d" % int(engine.n[0]))
+    one_expr = engine.focus_expression()
     ck("the composed expression is what selects the focus",
-       bool((focus != engine.evaluate_rule(expr)).sum() == 0),
-       "expr=%s... selects %d" % (expr[:28], int(focus.sum())))
+       one_expr is not None
+       and bool((engine.focus_mask() != engine.evaluate_rule(one_expr)).sum() == 0)
+       and int(engine.focus_mask().sum()) == 1,
+       "expr=%s selects %d" % (one_expr, int(engine.focus_mask().sum())))
+    engine.set_rule_text("")
 
     engine.set_highlight_mode(False)
     ck("highlight_mode default off", engine.highlight_mode is False)
 
-    # The level pickers are terms in the query, not a separate mask that the
-    # render slices differently. Ticking every level is no filter at all, so
-    # the expression carries no Omega term in the neutral state.
-    full_layers = set(range(1, engine.omega_range + 1))
-    ck("a fully ticked level picker contributes no term",
-       "Omega in" not in (engine.focus_expression() or ""),
-       "expr has no Omega term")
-    engine.set_omega_layers({1, 2, 3, 4})
+    # The level pickers were terms in the query, not a separate mask the render
+    # sliced differently. As rules they are still terms in the query, and a rule
+    # on Omega alone carries no other term.
+    engine.set_rule_text("Omega <= 4")
+    ck("a rule on Omega alone carries no other term",
+       engine.focus_expression() == "((Omega <= 4))",
+       "expr=%r" % engine.focus_expression())
     om_focus = engine.focus_mask()
-    ck("the Omega picker narrows the focus and says so",
+    ck("a rule on Omega narrows the focus and says so",
        int(om_focus.sum()) == int((data["Z"] <= 4).sum())
-       and "Omega in (1, 2, 3, 4)" in (engine.focus_expression() or ""),
+       and "Omega <= 4" in (engine.focus_expression() or ""),
        "focus=%d want=%d" % (int(om_focus.sum()), int((data["Z"] <= 4).sum())))
     engine.set_highlight_mode(True)
     ck("set_highlight_mode toggles flag", engine.highlight_mode is True)
@@ -110,70 +128,80 @@ def run(engine, data):
        bool((engine.focus_mask() != om_focus).sum() == 0),
        "same %d points either side of the toggle" % int(om_focus.sum()))
     engine.set_highlight_mode(False)
-    engine.set_omega_layers(full_layers)
+    engine.set_rule_text("")
 
-    # Small-omega (distinct prime factors) is an independent term: hiding
-    # omega=2 must leave every other big-Omega layer intact, and narrowing
-    # big-Omega must leave the omega levels alone.
-    full_sub = set(range(1, engine.w_max + 1))
+    # Omega and omega are independent columns, so a rule on one does not touch
+    # the other. This was the old sub-layer independence claim; it is now a
+    # property of the language rather than of two picker states.
     om3 = np.asarray(data["Z"], dtype=np.int64) == 3
     w2 = np.asarray(data["omega"], dtype=np.int64) == 2
-    engine.set_omega_layers(full_layers)
-    engine.set_omega_sub_layers(full_sub - {2})
+    engine.set_rule_text("Omega == 3 and omega != 2")
     om3_kept = int((engine.focus_mask() & om3).sum()) == int((om3 & ~w2).sum())
-    engine.set_omega_layers({3})
-    engine.set_omega_sub_layers(full_sub)
+    engine.set_rule_text("Omega == 3")
     om3_all = int((engine.focus_mask() & om3).sum()) == int(om3.sum())
-    # Untick every level and the condition is dropped, not emptied: "not
-    # filtering on omega" is the same as never having touched the picker.
-    engine.set_omega_layers(full_layers)
-    engine.set_omega_sub_layers(set())
+    # Clearing the rule drops the condition and narrows nothing: "not filtering
+    # on omega" is the same as never filtering on it.
+    engine.set_rule_text("")
     empty_drops = int(engine.focus_mask().sum()) == n_rows
-    engine.set_omega_sub_layers(full_sub)
-    engine.set_omega_layers(full_layers)
-    ck("omega sub-layers are an independent term, not a separate mask",
+    ck("Omega and omega are independent terms of one expression",
        om3_kept and om3_all and empty_drops,
        "keeps-om3-when-w2-gone=%s keeps-om3-when-only-om3=%s "
-       "unticking-all-drops-the-term=%s" % (om3_kept, om3_all, empty_drops))
+       "clearing-drops-the-term=%s" % (om3_kept, om3_all, empty_drops))
 
-    # A pasted set of integers is now a named series, which is a point-set term
-    # rather than the unreachable ad-hoc list mask it used to fill.
-    # A pasted set is a series, i.e. one more *point set* unioned with the
-    # classes. Unioned with all 15 ticked it cannot narrow anything, and that
-    # is correct rather than a bug -- so test the two things that must hold:
-    # the term reaches the expression, and the series is selectable on its own.
+    # A pasted set of integers is a named series: one more *point set* unioned
+    # with the other sets. It cannot narrow anything on its own unless it is the
+    # only term, and that is correct rather than a bug -- so test the two things
+    # that must hold: the term reaches the expression, and the series is
+    # selectable alone.
     import_array = [6, 28, 496, 8128, int(data["n"][-1]), 123]
     engine.add_dataset("pasted", import_array)
     want = int(np.isin(engine.n, [int(v) for v in import_array]).sum())
-    for _n, _f in engine._classes:
-        engine.visible[_n] = False
     in_paste = int(engine.focus_mask().sum())
     ck("a pasted set is a series term, and is selectable alone",
        "in_series('pasted')" in (engine.focus_expression() or "")
        and in_paste == want,
        "focus=%d want=%d" % (in_paste, want))
     engine.remove_dataset("pasted")
-    for _n, _f in engine._classes:
-        engine.visible[_n] = True
 
     # One channel per focused point, and the priority is the documented one.
     engine.clear_fiber()
-    engine.set_rule_text("is_semiprime")
+    # A window of n that the K-fibre of 31861 -- members 31861, 45313, 70801 --
+    # sits inside, so the fibre genuinely overlaps the rule rather than being
+    # ANDed away by it.
+    engine.set_rule_text("n > 1000 and n < 80000")
     ids, descs = engine.focus_channels(engine.focus_mask())
     one_each = int((ids > 0).sum()) == int(engine.focus_mask().sum())
-    prime_first = descs[0][0].startswith("class:") if descs else False
     ck("every focused point has exactly one accent channel",
-       one_each and prime_first and bool(descs),
+       one_each and [k for k, _ in descs] == ["neutral"],
        "channels=%s" % [k for k, _ in descs[:4]])
-    # A fibre outranks the class it sits on top of, because a collision set is
-    # the more specific claim about those n.
+    # The K-fibre is a point-set term, so it ANDs with the rule: with a fibre set
+    # and no other set, the focus IS the fibre. The claim here is that every
+    # focused point lands in the fibre's channel and not in neutral -- a
+    # collision set is a specific claim about these n, and it gets to say so.
     if engine.set_fiber(31861):
         ids2, descs2 = engine.focus_channels(engine.focus_mask())
-        fib_top = descs2[0][0] == "fiber" and any(
-            k.startswith("class:") for k, _ in descs2)
-        ck("a K-fibre outranks the class it overlaps",
-           fib_top, "channels=%s" % [k for k, _ in descs2[:4]])
+        ck("a K-fibre claims every focused point rather than the rule",
+           [k for k, _ in descs2] == ["fiber"]
+           and int((ids2 == 1).sum()) == int(engine.focus_mask().sum())
+           and int(engine.focus_mask().sum()) == 3,
+           "channels=%s fibre-claimed=%d focus=%d"
+           % ([k for k, _ in descs2[:4]], int((ids2 == 1).sum()),
+              int(engine.focus_mask().sum())))
         engine.clear_fiber()
+    # With two point sets the priority is observable: the fibre set outranks the
+    # series, so the overlap goes to the fibre and the series keeps the rest.
+    engine.set_rule_text("")
+    engine.add_dataset("t-overlap", [6, 36, 216, 28])
+    # A power ray of 6: every multiple of {2^1, 3^1} as a whole-number multiple,
+    # which is 6, 36, 216, 1296... Three of those are in the series, so the
+    # overlap is real and the priority is observable.
+    if engine.set_fibre("t-prio", "{2^1, 3^1}", mode="starts"):
+        ids3, descs3 = engine.focus_channels(engine.focus_mask())
+        ck("a fibre set outranks a series it overlaps",
+           [k for k, _ in descs3] == ["fibre:t-prio", "series:t-overlap"],
+           "channels=%s" % [k for k, _ in descs3[:4]])
+        engine.remove_fibre("t-prio")
+    engine.remove_dataset("t-overlap")
     engine.set_rule_text("")
 
     from filter_engine import PRESETS
@@ -347,12 +375,17 @@ def run(engine, data):
     engine.set_preset(1)
     pos1 = np.asarray(engine.coordinates())
     pts1 = pos1[engine.focus_mask()]
-    lo1 = pts1.min(axis=0)
+    # An empty focus has no sheets and no min(). A rule that matches nothing is
+    # a legitimate state, so it must not crash the suite that is meant to check
+    # the drawing.
+    ck("the separation view has sheets to measure", len(pts1) > 0,
+       "focus=%d rows=%d" % (len(pts1), n_rows))
+    lo1 = pts1.min(axis=0) if len(pts1) else np.zeros(3)
     spn1 = pts1.max(axis=0) - lo1
     zs1 = pts1[:, 2]
-    ribbon_levels = sorted(l for l in engine.omega_layers
+    ribbon_levels = sorted(l for l in range(1, engine.omega_range + 1)
                            if lo1[2] - 1e-9 <= l <= lo1[2] + spn1[2] + 1e-9)
-    ribbon_ok = bool(ribbon_levels)
+    ribbon_ok = bool(ribbon_levels) and bool(len(pts1))
     for z in ribbon_levels:
         sel = np.asarray(data["Z"], dtype=np.int64)[engine.focus_mask()] == z
         if int(sel.sum()) < 2:
@@ -661,22 +694,14 @@ def run(engine, data):
        % (fired_on_entry, deduped, fired_on_move, cleared, no_double_clear))
 
     # ---- colour by Omega, and a class symbol that vispy accepts --------
-    # The symbol regression that bit us was a glyph name vispy does not
-    # know, which raises only at marker construction. Validate the whole
-    # table against vispy's real vocabulary, and against the class list,
-    # so a new class or a typo cannot slip through.
-    from vispy_canvas import CLASS_SYMBOLS, DEFAULT_CLASS_SYMBOL
+    # The symbol regression that bit us was a glyph name vispy does not know, which
+    # raises only at marker construction. There is one symbol now, and it still
+    # has to be a name vispy accepts.
+    from vispy_canvas import DEFAULT_MARKER_SYMBOL
     from vispy.visuals.markers import symbol_shader_values as _SSV
-    allowed = set(_SSV)
-    class_names = [n for n, _ in DEFAULT_CLASSES]
-    unmapped = [n for n in class_names if n not in CLASS_SYMBOLS]
-    unknown_syms = sorted(
-        s for s in list(CLASS_SYMBOLS.values()) + [DEFAULT_CLASS_SYMBOL]
-        if allowed and s not in allowed)
-    ck("every class maps to a symbol vispy actually accepts",
-       not unmapped and not unknown_syms,
-       "classes=%d unmapped=%s unknown-symbols=%s valid-set=%d"
-       % (len(class_names), unmapped, unknown_syms, len(allowed)))
+    ck("the marker symbol is one vispy actually accepts",
+       DEFAULT_MARKER_SYMBOL in set(_SSV),
+       "symbol=%r valid-set=%d" % (DEFAULT_MARKER_SYMBOL, len(_SSV)))
 
     # The colour ramp is a pure function of Omega, so it needs no GL.
     from vispy_canvas import omega_color_table as _OCT
@@ -706,12 +731,11 @@ def run(engine, data):
        % (_PEW, rim_ok, ",".join(n for _, n in _PSS), _PSI, px[_PSI]))
 
     # ---- the three bugs the UI actually showed -------------------------
-    # Narrow to one class first, so the fibre is the only thing that can change
-    # the count. With every class ticked the union is the whole carrier and a
-    # stale fibre mask would hide behind a correct total.
-    for _n, _f in engine._classes:
-        engine.visible[_n] = (_n == "Semiprimes")
-    sp = engine.masks["Semiprimes"]
+    # Narrow by rule first, so the fibre is the only thing that can change the
+    # count. An unfiltered focus is the whole carrier and a stale fibre mask
+    # would hide behind a correct total.
+    engine.set_rule_text("semiprime()")
+    sp = engine.evaluate_rule("semiprime()")
 
     # 1. The rule cache was keyed on the expression text, and in_fiber() /
     #    in_series('x') are calls: two different fibres produce the identical
@@ -719,10 +743,13 @@ def run(engine, data):
     #    Clear on a fibre then showed a handful of stale points. The cache is
     #    now keyed on (text, epoch), and the epoch moves with the fibre.
     if engine.set_fiber(2):
-        fib2 = int((sp | engine.fiber_mask).sum())
+        fib2 = int((sp & engine.fiber_mask).sum())
     got2 = engine.set_fiber(31861)
     fib31 = int(engine.focus_mask().sum())
-    truth31 = int((sp | engine.fiber_mask).sum())
+    # The fibre ANDs with the rule: focus is `in_fiber() and <the rule>`, so the
+    # truth is the intersection. It used to be a union here only because the
+    # ticked class was itself one of the OR'd point sets.
+    truth31 = int((sp & engine.fiber_mask).sum())
     ck("a new fibre is not served the previous fibre's cached mask",
        got2 and fib31 == truth31 and fib2 != fib31,
        "fibre(2)=%d fibre(31861)=%d truth=%d" % (fib2, fib31, truth31))
@@ -1104,14 +1131,19 @@ def run(engine, data):
     ck("the help's function table lists every callable a rule can reach",
        not fn_missing, "callable=%d missing=%s"
        % (len(function_names(engine)), fn_missing or "none"))
-    # Each class must be reachable by its generated identifier, and the help
-    # must quote that same identifier rather than the display name.
-    from filter_engine import class_var
-    class_missing = [class_var(nm) for nm, _f in engine._classes
-                     if ("<code>%s</code>" % class_var(nm)) not in html]
-    ck("every class is listed under the identifier a rule uses",
-       not class_missing, "classes=%d missing=%s"
-       % (len(engine._classes), class_missing or "none"))
+    # Each macro must be listed with its call syntax, and the help must quote the
+    # same expansion the evaluator uses rather than a description of it.
+    from html import escape as _esc
+    macro_missing = [nm for nm, body in engine.macros.items()
+                     if ("<code>%s()</code>" % _esc(nm)) not in html
+                     # The body is compared ESCAPED: the help writes it through
+                     # esc(), so `sigma > 2 * n` is in the HTML as
+                     # `sigma &gt; 2 * n` and a raw comparison would report two
+                     # working macros as missing.
+                     or ("<code>%s</code>" % _esc(body)) not in html]
+    ck("every macro is listed with its call syntax and its body",
+       not macro_missing, "macros=%d missing=%s"
+       % (len(engine.macros), macro_missing or "none"))
     # Examples are the part that rots. Each must evaluate, and -- the stronger
     # claim -- must select something, because an example that matches nothing
     # teaches the reader that the rule is wrong when the rule is right.
@@ -1383,17 +1415,11 @@ def run(engine, data):
     # Every count here is DIFFERENTIAL: the rule field's contribution measured
     # against the same engine with the field empty. An absolute count would be a
     # claim about the carrier, not about the field, and it moves whenever an
-    # earlier check in this suite leaves the class tickboxes somewhere else --
-    # which is exactly what happened while this was being written. The suite had
-    # already narrowed the focus to the Semiprimes alone, so "n % 2 == 0 selects
-    # 50000" was passing for 5132 rows and would have passed for any number.
-    _save = (engine.visible.copy(), engine.omega_layers, engine.omega_sub_layers,
-             engine.mod_m, engine.mod_a, engine.div_d, engine.rule_text)
-    for _nm, _fn in engine._classes:
-        engine.visible[_nm] = True
-    engine.set_omega_layers(set(range(1, engine.omega_range + 1)))
-    engine.set_omega_sub_layers(set(range(1, engine.w_max + 1)))
-    engine.set_divisibility(0, 0, 0)
+    # earlier check in this suite leaves the rule text somewhere else -- which is
+    # exactly what happened while this was being written. The suite had already
+    # narrowed the focus to the Semiprimes alone, so "n % 2 == 0 selects 50000"
+    # was passing for 5132 rows and would have passed for any number.
+    _save = engine.rule_text
     engine.set_rule_text("")
     _unfiltered = int(engine.focus_mask().sum())
     _all_rows = int(len(engine.n))
@@ -1488,7 +1514,7 @@ def run(engine, data):
     no_hl = engine.highlight_mask()
     engine.set_rule_text("highlight()")
     bad_arity = engine.split_rule_text()[2]
-    engine.set_rule_text(_save[6])
+    engine.set_rule_text(_save)
     ck("no highlight is absent, not empty, and a bare wrapper is refused",
        no_hl is None and bad_arity is not None
        and "exactly one" in bad_arity,
@@ -1509,7 +1535,7 @@ def run(engine, data):
     # An `or` INSIDE one wrapper is fine, and must keep working.
     engine.set_rule_text("filter(A or B)")
     inner_or = engine.split_rule_text()[2]
-    engine.set_rule_text(_save[6])
+    engine.set_rule_text(_save)
     ck("`or` across the two searches is refused, `or` inside one is not",
        or_err is not None and "`or` cannot join" in or_err
        and and_ok is None and nest_err is not None
@@ -1546,12 +1572,7 @@ def run(engine, data):
           "None" if u_f is None else "set",
           0 if ok_f is None else int(ok_f.sum()), _want_focus))
 
-    for _nm, _fn in engine._classes:
-        engine.visible[_nm] = _save[0][_nm]
-    engine.set_omega_layers(_save[1])
-    engine.set_omega_sub_layers(_save[2])
-    engine.set_divisibility(_save[3], _save[4], _save[5])
-    engine.set_rule_text(_save[6])
+    engine.set_rule_text(_save)
 
     # ---- named filters (macros) -----------------------------------------
     # A macro is a call, and the parentheses are the disambiguation: nothing
@@ -1561,43 +1582,49 @@ def run(engine, data):
     # column.
     from filter_engine import DEFAULT_MACROS
 
-    # Seven of the eight reproduce a removed class exactly. `squarefree()` is
-    # the exception ON PURPOSE: it is the flag (60793, primes included) and the
-    # class excluded the primes (51201). The difference is asserted to be exactly
-    # the primes, and the composite-only form is asserted to be one line of rule
-    # rather than a named filter -- so the asymmetry is pinned instead of
-    # smoothed over.
-    _cls_pairs = (("prime", "Primes"), ("prime_power", "Prime Powers"),
-                  ("semiprime", "Semiprimes"), ("perfect", "Perfect Numbers"),
-                  ("abundant", "Abundant Numbers"),
-                  ("deficient", "Deficient Numbers"),
-                  ("general_composite", "General Composites"))
+    # Each macro is checked against the truth it stands for. `squarefree()` is the
+    # exception ON PURPOSE: it is the flag (60,793, primes included), and the
+    # composite-only set (51,201) is one line of rule rather than a ninth named
+    # filter -- so the asymmetry is pinned instead of smoothed over.
+    # The classes are gone, so each macro is checked against the LOADER FLAG it
+    # reproduces -- the carrier's own arithmetic, not another layer of engine.
+    # That is the stronger direction anyway: a macro and a class mask computed
+    # from the same table could agree while both were wrong, whereas these are
+    # two independent derivations of the same claim.
+    _flag = np.asarray
+    _expected = {
+        "prime": _flag(engine.data["is_prime"]),
+        "prime_power": (~_flag(engine.data["is_prime"])
+                        & _flag(engine.data["is_prime_power"])),
+        "semiprime": _flag(engine.data["is_semiprime"]),
+        "perfect": _flag(engine.data["is_perfect"]),
+        "abundant": _flag(engine.data["is_abundant"]),
+        "deficient": _flag(engine.data["is_deficient"]),
+        "general_composite": (~_flag(engine.data["is_prime"])
+                              & (_flag(engine.data["n"]) > 1)),
+    }
     _mismatch = []
-    for _m, _c in _cls_pairs:
-        _mask = engine.evaluate_rule("%s()" % _m)
-        if _mask is None or not np.array_equal(_mask, engine.masks[_c]):
-            _mismatch.append("%s/%s" % (_m, _c))
+    for _m, _want in _expected.items():
+        _got = engine.evaluate_rule("%s()" % _m)
+        if _got is None or not np.array_equal(_got, _want):
+            _mismatch.append(_m)
+    # squarefree() is the FLAG (60,793, primes included), not the composite-only
+    # set (51,201). There is no squarefree_composite() macro: the composite-only
+    # form is one line of rule. Both claims are pinned so neither can drift into
+    # the other unnoticed.
     sq = engine.evaluate_rule("squarefree()")
-    sq_only_composites = engine.evaluate_rule("(omega == Omega) and (K != 0)")
-    sq_extra_is_primes = (
-        sq is not None
-        and np.array_equal(sq & ~engine.masks["Square-free Composites"],
-                           np.asarray(engine.data["is_prime"], dtype=bool)))
+    sq_composites = engine.evaluate_rule("squarefree() and not prime()")
+    _sq_flag = _flag(engine.data["is_squarefree"])
+    _is_prime = _flag(engine.data["is_prime"])
     ck("each default macro is exactly the truth it stands for",
        not _mismatch and len(DEFAULT_MACROS) == 8
-       # squarefree() is the flag, so it is the FLAG it must equal, not the class.
-       and sq is not None
-       and np.array_equal(sq, np.asarray(engine.data["is_squarefree"]))
-       and sq_extra_is_primes
-       # ...and the class is one line of rule away, which is why there is no
-       # squarefree_composite() macro.
-       and sq_only_composites is not None
-       and np.array_equal(sq_only_composites, engine.masks["Square-free Composites"]),
-       "macros=%d mismatched=%s | squarefree=%d (flag) vs class %d, "
-       "difference-is-primes=%s"
+       and sq is not None and np.array_equal(sq, _sq_flag)
+       and sq_composites is not None
+       and np.array_equal(sq_composites, _sq_flag & ~_is_prime),
+       "macros=%d mismatched=%s | squarefree=%d flag vs %d composite-only"
        % (len(DEFAULT_MACROS), _mismatch or "none",
           0 if sq is None else int(sq.sum()),
-          int(engine.masks["Square-free Composites"].sum()), sq_extra_is_primes))
+          0 if sq_composites is None else int(sq_composites.sum())))
 
     # The body is expanded as a TREE, not pasted as text, so precedence comes
     # from the rule the user wrote.
@@ -1658,21 +1685,29 @@ def run(engine, data):
        nested is None and flat is not None and int(flat.sum()) > 0,
        "nested=%s flat=%s" % (nested, None if flat is None else int(flat.sum())))
 
-    # One reserved-name list, and it must refuse a column, a function and a
-    # class alike. Shadowing is refused rather than resolved because the failure
-    # is silent: a shadowed `K` still answers, and answers plausibly.
+    # One reserved-name list, and it must refuse a column and a function alike.
+    # Shadowing is refused rather than resolved because the failure is silent: a
+    # shadowed `K` still answers, and answers plausibly. The class half of the
+    # list went with the classes; `class_Primes` is now an ordinary unused
+    # identifier, and a macro may take it.
     reserved = engine.reserved_rule_names()
     refused = []
     for _nm in ("K", "Omega", "n", "isin", "rank_in", "in_series",
-                "class_Primes", "len", "abs"):
+                "len", "abs"):
         try:
             engine.define_macro(_nm, "n > 1")
         except ValueError:
             refused.append(_nm)
-    ck("no macro may take a column, a function or a class name",
-       len(refused) == 9 and all(x in reserved for x in refused)
-       and not engine.macros.get("K"),
-       "refused=%d/%d reserved=%d" % (len(refused), 9, len(reserved)))
+    _freed = engine.define_macro("class_Primes", "n > 1")
+    engine.remove_macro("class_Primes")
+    ck("no macro may take a column or a function name",
+       len(refused) == 8 and all(x in reserved for x in refused)
+       and not engine.macros.get("K")
+       # The freed-up identifier really is free now, so the list is derived
+       # rather than padded.
+       and _freed is not None,
+       "refused=%d/%d reserved=%d class_Primes-free=%s"
+       % (len(refused), 8, len(reserved), _freed is not None))
 
     # A bad body is a registration error, not a rule that fails later.
     bad_body = 0

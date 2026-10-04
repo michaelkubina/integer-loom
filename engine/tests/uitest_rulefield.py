@@ -30,10 +30,14 @@ def run(ctx):
     win.rule_edit.setText("")
     win._apply_rule()
     neutral = win.rule_status.text()
-    ck_empty = ("all 15 classes" in neutral
+    # "no filter", not "all 15 classes" -- the classes are gone. The claim is the
+    # one that matters: an empty field is not a filter, so the whole carrier is
+    # selected and the status line says so in those words.
+    ck_empty = ("no filter" in neutral
                 and str(len(win.engine.n)) in neutral
-                and win.engine.focus_mask().sum() == len(win.engine.n))
-    chk("an empty rule shows the neutral filter and the whole carrier",
+                and int(win.engine.focus_mask().sum()) == len(win.engine.n)
+                and win.engine.focus_expression() is None)
+    chk("an empty rule shows no filter and the whole carrier",
         ck_empty, "status=%r" % neutral)
 
     primes = int(win.engine.evaluate_rule("is_prime").sum())

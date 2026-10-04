@@ -178,21 +178,27 @@ rather than answered; the functions stay and their semantics are untouched.
 
 ## Phase 4 — Straighter UI
 
-The reduction. Only once 1–3 ship, so no capability is lost in the gap.
+The reduction. **Done** — 6ebc1e2 and 749e6de.
 
-1. **Inventory each control against the language.** For every one, write the
-   expression that reproduces it, or record that it cannot. A control with no
-   expression is a capability the language lacks, and that is a finding, not an
-   argument for keeping it.
-2. **Fold the level pickers and the divisibility dials** into the rule field as
-   editable terms, keeping the composed expression readable.
-3. **A dataset picker** for user-defined datasets, and a filter list for the
-   registry.
-4. **Leave the snap cluster and the rule field's validity reporting alone.** Both
-   earn their place; see `UI_RULES.md`.
+Every removed control, against the expression that reproduces it, all checked on
+the 100k carrier:
 
-The `Filter` / `Highlight` toggle is no longer in this list: it is a highlighting
-mode, and phase 3 kept it.
+| removed | reproduces it | rows, both ways |
+| --- | --- | --- |
+| Classes, 15 checkboxes | `prime()`, `semiprime()`, `squarefree()`, … | 8 of 15 exactly; the other 7 are one line of rule |
+| Omega Layers | `Omega in {2, 3}` | same mask |
+| omega Sub-layers | `omega in {1, 4, 5}` | same mask |
+| Divisibility `n = a (mod m)` | `n % 4 == 1` | same mask |
+| Divisibility `d \| n` | `n % 13 == 0` | same mask |
+
+So the inventory found no capability the language lacked, which is why nothing
+had to be built before anything could be removed. The bar keeps two popovers.
+
+The `Filter` / `Highlight` toggle went in phase 3, replaced by Focus / Context.
+
+Still open in this phase: a dataset picker for user-defined datasets, and a
+filter list for the registry. The snap cluster and the rule field's validity
+reporting stay; both earn their place, see `UI_RULES.md`.
 
 ## Risks
 

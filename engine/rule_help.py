@@ -10,8 +10,6 @@ below is rendered as UNDOCUMENTED, which fails a test.
 
 Three sections are generated rather than listed, for the same reason:
 
-* the classes, from the engine's own class table, with their ``class_`` prefix
-  computed by ``class_var`` rather than retyped;
 * the series and fibre sets, which are whatever this session has open, so the
   help cannot quote a name that was deleted;
 * the "not reachable" list, which is the carrier's columns minus the namespace's,
@@ -22,7 +20,9 @@ The debounce interval is quoted from the engine's own UI constant, so the help
 cannot claim a number the field does not use.
 """
 
-from filter_engine import RULE_NAMESPACE, class_var
+import ast
+
+from filter_engine import RULE_NAMESPACE
 
 # What each queryable name means, and how it reads in a rule. Keys are the names
 # in FilterEngine.rule_namespace(), so a column added there without a line here
@@ -210,12 +210,7 @@ def rule_visible_names(engine):
     ns = engine.rule_namespace()
     out = []
     for name in sorted(ns):
-        if name.startswith("class_"):
-            kind = "flag"
-        elif callable(ns[name]):
-            kind = "function"
-        else:
-            kind = kind_of(ns[name])
+        kind = "function" if callable(ns[name]) else kind_of(ns[name])
         out.append((name, kind))
     return out
 
@@ -257,11 +252,23 @@ def undocumented_names(engine):
     return sorted(
         name for name in ns
         if name not in COLUMN_DOCS
-        and not name.startswith("class_")
         and name not in skip
         and name not in engine.series
         and not callable(ns[name])
     )
+
+
+def _macro_subject(body):
+    """The COLUMN_DOCS key a macro body is about, for its help row.
+
+    The three abundance macros are relations on sigma, and COLUMN_DOCS describes
+    sigma rather than each relation, so they share one entry. A body naming no
+    documented column gets None and the row reads as a generic named filter.
+    """
+    for node in ast.walk(ast.parse(body, mode="eval")):
+        if isinstance(node, ast.Name) and node.id in COLUMN_DOCS:
+            return node.id
+    return None
 
 
 def unreachable_columns(engine):
@@ -291,28 +298,25 @@ def build_html(engine, debounce_ms=250):
         "a half-typed rule is not evaluated on every keystroke.</p>"
         % debounce_ms)
     add("<p>Read the status line to the right rather than the field. It shows "
-        "the <b>composed</b> query -- your rule together with every panel, "
-        "checkbox and level picker -- and how many rows that selects. A rule "
+        "the <b>composed</b> query -- your rule together with every fibre set "
+        "and series you have defined -- and how many rows that selects. A rule "
         "that does not parse says <i>invalid rule</i> and leaves the last good "
         "filter on screen, so a typo narrows nothing instead of blanking the "
         "view.</p>")
 
     add("<h3>How it combines with the rest of the window</h3>")
-    add("<p>The whole filter is one expression and the bar is one term of it. "
-        "Two kinds of term, and they combine differently:</p><ul>")
-    add("<li><b>OR</b> with the ticked classes, fibre sets and series, and the "
-        "isocline. These answer <i>which integers</i>, and they are alternatives "
-        "to each other. The classes genuinely overlap, so asking for two of them "
-        "at once is usually empty -- which is an answer, not a mistake. If you "
-        "want the intersection, write it: "
-        "<code>class_Semiprimes and class_Square_free_Composites</code>.</li>")
-    add("<li><b>AND</b> with the Omega and omega level pickers and the two "
-        "divisibility boxes. These answer <i>which integers qualify</i>, and a "
-        "row has to satisfy all of them.</li></ul>")
+    add("<p>The whole filter is one expression, and there are two kinds of "
+        "term. They combine differently:</p><ul>")
+    add("<li><b>OR</b> with the fibre sets, series and the isocline. These "
+        "answer <i>which integers</i>, and they are alternatives to each "
+        "other.</li>")
+    add("<li><b>AND</b> with the field itself, which answers <i>which integers "
+        "qualify</i>. A row has to satisfy both.</li></ul>")
     add("<p>So a rule can only narrow a selection, never widen one, and the "
-        "status line is the authoritative statement of what was asked for. "
-        "Unticking every class <i>and</i> clearing the field selects nothing: an "
-        "empty selection is empty, not unfiltered.</p>")
+        "status line is the authoritative statement of what was asked for. An "
+        "empty field with no set defined is <i>no filter</i> and selects "
+        "everything; a selection with nothing in it is still reachable, by "
+        "writing a rule that matches nothing.</p>")
 
     add("<h2>The language</h2>")
     add("<p>A rule is a Python expression evaluated once over the whole column "
@@ -380,27 +384,25 @@ def build_html(engine, debounce_ms=250):
                [("<code>%s</code>" % esc(n),
                  esc(k), COLUMN_DOCS.get(n, "UNDOCUMENTED"))
                 for n, k in rule_visible_names(engine)
-                if not n.startswith("class_") and k != "function"
-                and n not in engine.series]))
+                if k != "function" and n not in engine.series]))
     gaps = undocumented_names(engine)
     if gaps:
         add("<p><b>Undocumented:</b> %s are usable but undescribed. That is a "
             "documentation gap, not a broken feature.</p>"
             % ", ".join("<code>%s</code>" % esc(g) for g in gaps))
 
-    add("<h2>Classes</h2>")
-    add("<p>Class names contain spaces, so each has a rule identifier: "
-        "<code>class_</code> prefixed, with every non-word character replaced by "
-        "an underscore. Use the identifier, not the display name.</p>")
-    add(_table([("width='34%'", "Identifier"), ("width='32%'", "Class"),
-                ("", "Rows here")],
-               [("<code>%s</code>" % esc(class_var(nm)), esc(nm),
-                 "%d" % int(engine.masks[nm].sum()))
-                for nm, _fn in engine._classes]))
-    add("<p>The counts add up to more than the number of rows, because these "
-        "are overlapping kinds of number and not a partition. That is also why "
-        "<code>and</code> between two classes is usually empty, and why the "
-        "class pickers union rather than intersect.</p>")
+    add("<h2>Named filters</h2>")
+    add("<p>Called with parentheses. The parentheses are the whole "
+        "disambiguation: <code>prime()</code> is this filter, and "
+        "<code>prime</code> is not a name at all.</p>")
+    add(_table([("width='34%'", "Name"), ("width='32%'", "Expands to"),
+                ("", "About")],
+               [("<code>%s()</code>" % esc(nm), "<code>%s</code>" % esc(body),
+                 esc(COLUMN_DOCS.get(_macro_subject(body), "a named filter")))
+                for nm, body in sorted(engine.macros.items())]))
+    add("<p>A body may not call another named filter, and a name may not shadow "
+        "a column or a function. A default can be redefined but not removed, so "
+        "the field cannot be left with nothing to say.</p>")
 
     add("<h2>Series, fibre sets and the isocline</h2>")
     if engine.series:

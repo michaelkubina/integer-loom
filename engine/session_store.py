@@ -95,9 +95,6 @@ def save_session(engine, extra=None, path=None):
         "preset_idx": int(engine.preset_idx),
         "color_count": engine.color_count_key(),
         "highlight": bool(engine.highlight_mode),
-        "divisibility": [int(engine.mod_m), int(engine.mod_a), int(engine.div_d)],
-        "omega_layers": sorted(int(z) for z in engine.omega_layers),
-        "omega_sub_layers": sorted(int(w) for w in engine.omega_sub_layers),
     }
     if extra:
         doc.update({k: v for k, v in extra.items() if k != "dataset"})

@@ -9,38 +9,10 @@ expression filters are evaluated lazily and cached per text input.
 from __future__ import annotations
 
 import ast
-import re
-
 import numpy as np
 
 
-def _int_list(values):
-    """Ascending, comma-separated integers, for a literal in a rule.
 
-    The trailing comma on a one-element list is load-bearing, not style: `in (3)`
-    parses as a parenthesised integer, so the AST carries a Constant rather than
-    a Tuple, `3 in 3` is evaluated verbatim and raises "argument of type 'int' is
-    not iterable". `in (3,)` is a real one-tuple and the rewrite to `isin` fires.
-    """
-    got = sorted(int(v) for v in values)
-    return ", ".join(str(v) for v in got) + ("," if len(got) == 1 else "")
-
-
-def _plain_list(values):
-    """Ascending, comma-separated integers, for display only."""
-    return ", ".join(str(int(v)) for v in sorted(values))
-
-
-def class_var(name):
-    """A safe Python identifier for a class name, usable inside a rule.
-
-    The 15 class names are display strings ("Square-free Composites"), so they
-    cannot go into the rule namespace verbatim. Prefixing rather than sanitising
-    alone keeps them from colliding with the column names a user can already
-    type -- K, n, Omega, omega, sigma and the rest are all bare identifiers, and
-    a class called "General Composites" must not shadow one of them.
-    """
-    return "class_" + re.sub(r"\W+", "_", name).strip("_")
 
 
 def _wraps_a_search(node):
@@ -103,23 +75,21 @@ RESERVED_RULE_NAMES = frozenset((
     "len", "abs", "min", "max", "sum", "float", "int",
 ))
 
-DEFAULT_CLASSES = [
-    ("Primes", lambda d: d["is_prime"]),
-    ("Prime Powers", lambda d: (~d["is_prime"]) & d["is_prime_power"]),
-    ("Semiprimes", lambda d: d["is_semiprime"]),
-    ("Square-free Composites", lambda d: d["is_squarefree"] & (~d["is_prime"])),
-    ("Carmichael Numbers", lambda d: d["is_carmichael"]),
-    ("Lucas PRPs", lambda d: d["is_lucas_prp"]),
-    ("Perfect Numbers", lambda d: d["is_perfect"]),
-    ("Abundant Numbers", lambda d: d["is_abundant"]),
-    ("Deficient Numbers", lambda d: d["is_deficient"]),
-    ("Twin Primes", lambda d: d["is_twin_prime"]),
-    ("Cousin Primes", lambda d: d["is_cousin_prime"]),
-    ("Sexy Primes", lambda d: d["is_sexy_prime"]),
-    ("Fibonacci Numbers", lambda d: d["is_fibonacci"]),
-    ("Lucas Numbers", lambda d: d["is_lucas"]),
-    ("General Composites", lambda d: (~d["is_prime"]) & (d["n"] > 1)),
-]
+# The 15 arithmetic classes are gone. They were checkboxes, not a selection: a
+# point is in 2.9 of them on average, so unticking one usually left its points
+# selected by another, and what it changed reliably was their colour.
+#
+# The eight anyone reached for are DEFAULT_MACROS above, as call syntax, and each
+# one was checked against the class it stood in for on the 100k carrier. The
+# remaining seven need no replacement: their loader flags (is_carmichael,
+# is_lucas_prp, is_lucas, is_fibonacci, is_twin_prime, is_cousin_prime,
+# is_sexy_prime) are ordinary rule columns, so `is_carmichael` is a filter the
+# user types rather than a box they untick.
+#
+# What is lost, and was never worth keeping: the `class_` rule identifiers and
+# the per-class colour table. `class_Primes` said `is_prime` in a longer form,
+# and a colour per class was invisible anyway -- the Omega ramp is the scheme in
+# both presets, so a class channel was drawn in the ramp colour regardless.
 
 RULE_NAMESPACE = {
     "__builtins__": {
@@ -194,7 +164,7 @@ PRESETS = [
     # control. That is why the key is just "K".
     (("M1", "K", "M2"), ("M1", "K(n)", "M2"),
      {"name": "Moment-Fibre", "intrinsic": True,
-      "color": "omega", "symbol": "class"}),
+      "color": "omega"}),
     (("log_n", "K", "Omega"), ("ln n", "K(n)", "Omega"),
      {"name": "Separation"}),
 ]
@@ -324,16 +294,9 @@ def _gcd(a, b):
 
 
 class FilterEngine:
-    def __init__(self, data, classes=None):
+    def __init__(self, data):
         self.data = data
         self.n = data["n"]
-        self._classes = list(classes if classes is not None else DEFAULT_CLASSES)
-        self.masks = {}
-        self.visible = {}
-        self.colors = {}
-        for name, fn in self._classes:
-            self.masks[name] = np.asarray(fn(data), dtype=bool)
-            self.visible[name] = True
         self.series = {}
         self.series_colors = {}
         self.series_visible = {}
@@ -350,14 +313,6 @@ class FilterEngine:
         self.n_max = int(self.n.max())
         self.omega_range = int(data["Z"].max())
         self.w_max = int(data["omega"].max())
-        self.omega_layers = set(range(1, self.omega_range + 1))
-        # Small-omega (distinct prime factors) sub-layers. Same shape and
-        # semantics as omega_layers but keyed on data["omega"], so the two are
-        # independent: hiding Omega=7 does not hide every omega=3 point.
-        self.omega_sub_layers = set(range(1, self.w_max + 1))
-        self.mod_m = 0
-        self.mod_a = 0
-        self.div_d = 0
         self.fiber_mask = None
         self._expr_cache = {}
         # Bumped by anything the rule *text* cannot express. `in_fiber()` and
@@ -377,17 +332,6 @@ class FilterEngine:
         # a short list of specific integers, so isin over the whole carrier is
         # both slower and less clear than a dict lookup per term.
         self._n_index = {int(v): i for i, v in enumerate(self.n)}
-
-    def set_omega_layers(self, layers):
-        self.omega_layers = set(int(z) for z in layers)
-
-    def set_omega_sub_layers(self, layers):
-        self.omega_sub_layers = set(int(w) for w in layers)
-
-    def set_divisibility(self, mod_m=0, mod_a=0, div_d=0):
-        self.mod_m = int(mod_m)
-        self.mod_a = int(mod_a)
-        self.div_d = int(div_d)
 
     def clear_fiber(self):
         self.fiber_mask = None
@@ -424,17 +368,10 @@ class FilterEngine:
         self.data["n_rows"] = len(self.data["n"])
         self.n = self.data["n"]
         self._n_index = {int(v): i for i, v in enumerate(self.n)}
-        self._rebuild_masks()
         self.n_min = int(self.n.min())
         self.n_max = int(self.n.max())
-        new_max = int(self.data["Z"].max())
-        if new_max > self.omega_range:
-            self.omega_layers |= set(range(self.omega_range + 1, new_max + 1))
-            self.omega_range = new_max
-        prev_w = self.w_max
+        self.omega_range = int(self.data["Z"].max())
         self.w_max = int(self.data["omega"].max())
-        if self.w_max > prev_w:
-            self.omega_sub_layers |= set(range(prev_w + 1, self.w_max + 1))
         # Both are keyed on the factorization list, which just changed shape.
         self._forget_carrier_caches()
         if self.fiber_mask is not None:
@@ -457,11 +394,6 @@ class FilterEngine:
         self._moment_cache = None
         self._fibre_cache = None
         self._extremes_cache = None
-
-    def _rebuild_masks(self):
-        for name, fn in self._classes:
-            self.masks[name] = np.asarray(fn(self.data), dtype=bool)
-        self._bump_rule_epoch()
 
     def _normalise_series(self, name, values):
         name = str(name).strip()
@@ -751,10 +683,6 @@ class FilterEngine:
                 rec["size"] = len(members)
         self._bump_rule_epoch()
 
-    def toggle(self, name):
-        if name in self.visible:
-            self.visible[name] = not self.visible[name]
-
     def set_highlight_mode(self, on):
         self.highlight_mode = bool(on)
 
@@ -855,9 +783,7 @@ class FilterEngine:
         something else still answers, and answers plausibly, so nothing reports
         the collision except this check.
         """
-        return (RESERVED_RULE_NAMES
-                | {class_var(nm) for nm, _fn in self._classes}
-                | set(self.rule_namespace()))
+        return RESERVED_RULE_NAMES | set(self.rule_namespace())
 
     def define_macro(self, name, body):
         """Register a named filter. Raises ValueError on a reserved or bad name.
@@ -910,49 +836,37 @@ class FilterEngine:
     def focus_expression(self):
         """The entire filter state as one evaluable boolean expression.
 
-        Everything the UI can filter by is a term here, so there is a single
-        mask, a single cache key, and a single string a user can read, copy or
-        save. The dedicated controls are not separate filters that happen to
-        agree with this language -- they are fragments of it, which is why the
-        language could always express them (``Omega == 2``,
-        ``n % 4 in (1, 3)``, ``is_carmichael``, ``in_series('giuga')``) and why
-        keeping six controls for it was duplication rather than convenience.
+        The rule field and the named sets, and nothing else. There is no second
+        control that filters, which is what this method used to have to reconcile:
+        the classes, the level pickers and the divisibility spin boxes were each
+        fragments of this expression, and every one of them was expressible here
+        already (``Omega == 2``, ``n % 4 in (1, 3)``, ``is_carmichael``,
+        ``in_series('giuga')``). Six controls for one expression was duplication,
+        not convenience.
 
         Two kinds of term, and the split is forced rather than stylistic:
 
-        * *Which integers* -- classes, series, the K-fibre -- union together.
-          The 15 classes overlap (mean 2.9 per point, up to 7), so ANDing any
-          two of them would usually be the empty set. Classes and series are
-          alternative answers to "which integers", so they are alternatives.
-        * *Which integers qualify* -- the Omega and omega level pickers,
-          divisibility, and the free-text field -- AND together. These are
-          predicates on n, and a point must satisfy all of them.
+        * *Which integers* -- series, fibre sets, the K-fibre -- union together.
+          These name sets, and alternative answers to "which integers" are
+          alternatives.
+        * *Which integers qualify* -- the free-text field -- ANDs with them.
+          This is a predicate on n, and a point must satisfy all of them.
 
-        Two different things are called "empty" here, and they mean opposite
-        things, because they are different kinds of widget:
+        An empty rule with no named set is NO filter, and it returns None to say so.
+        None here means "no query", which is not the same as "a query that
+        matched nothing" and is not an error; focus_mask() turns it into the
+        whole carrier.
 
-        * A *group* with nothing ticked -- no class, no level -- contributes no
-          term. Untick a level and you have stopped filtering on it. Ticking
-          every level of every group is the neutral state and is what the UI
-          opens in.
-        * Nothing ticked *anywhere*, and nothing typed, is an empty selection,
-          and an empty selection selects nothing. It is written as a real
-          expression, `isin(n, ())`, so it goes through the same evaluator as
-          everything else rather than as a special case in the mask.
-
-        The distinction matters because "untick everything" has to mean
-        "show me nothing", not "show me everything": a checkbox you unticked is
-        a thing you removed from the selection, and a selection with nothing in
-        it has nothing to show. Treating it as "no filter" instead made the
-        None button show the entire cloud.
-
-        Returns None only when the whole expression is absent, which cannot
-        happen now -- see above -- so callers always get a real expression.
+        This was decided, not inherited. While the 15 class checkboxes existed,
+        an empty rule still showed the whole carrier -- the union of all 15
+        ticked classes is every n -- so "empty means everything" was what the
+        window actually did, and it was only half true: unticking a class was a
+        removal, and removing everything gave `isin(n, ())`. With one rule field
+        there is no tick state left to remove, so a rule that asks for nothing
+        asks for no narrowing. An empty selection is still reachable, by typing
+        a rule that matches nothing.
         """
         point = []
-        for name, _fn in self._classes:
-            if self.visible.get(name, False):
-                point.append(class_var(name))
         if self.fiber_mask is not None:
             point.append("in_fiber()")
         for name in self.fibres:
@@ -968,18 +882,6 @@ class FilterEngine:
         if point:
             parts.append("(" + " or ".join(point) + ")")
 
-        # A level picker with every level ticked is not a filter, so it adds no
-        # term: the composed expression then shows only what was narrowed.
-        all_omega = set(range(1, self.omega_range + 1))
-        if self.omega_layers and self.omega_layers != all_omega:
-            parts.append("Omega in (%s)" % _int_list(self.omega_layers))
-        all_sub = set(range(1, self.w_max + 1))
-        if self.omega_sub_layers and self.omega_sub_layers != all_sub:
-            parts.append("omega in (%s)" % _int_list(self.omega_sub_layers))
-        if self.mod_m >= 2:
-            parts.append("(n %% %d == %d)" % (self.mod_m, self.mod_a))
-        if self.div_d >= 2:
-            parts.append("(n %% %d == 0)" % self.div_d)
         # Only the FILTER half composes here. The highlight half is a second
         # mask and must not reach this expression: ANDing it in would delete
         # every point it failed to mark, which is the opposite of marking them.
@@ -988,15 +890,16 @@ class FilterEngine:
             parts.append("(" + rule_filter + ")")
 
         if not parts:
-            return "isin(n, ())"
+            return None
         return " and ".join(parts)
 
     def focus_mask(self):
-        """The one mask every consumer should use, or None if the rule is bad.
+        """The one mask every consumer should use.
 
-        None means the free text did not parse. The window then keeps the last
-        good focus on screen and says "invalid rule" rather than blanking the
-        view, which is what it did when only the rule bar existed.
+        No expression means no query, which is the whole carrier. An expression
+        that does not evaluate means the free text is bad, and that returns None:
+        the window then keeps the last good focus on screen and says "invalid
+        rule" rather than blanking the view.
         """
         expr = self.focus_expression()
         if expr is None:
@@ -1023,22 +926,13 @@ class FilterEngine:
         needs. Eliding the rule out of the middle would lose it exactly when
         the filter was most composed, which is when it is most worth reading.
 
-        The canonical expression lists every ticked class by name, which at the
-        neutral state is all fifteen and is unreadable in a status line. This
-        collapses the untouched case to a count and leaves the parts the user
-        actually changed spelled out, so what is on screen can be read without
-        counting identifiers. It is a description, not a second source of truth:
+        The named sets are the only generated part left: the fibre sets, the
+        series and the K-fibre, listed by name because there are as many of them
+        as the user made. It is a description, not a second source of truth:
         focus_expression() remains the thing that is evaluated and saved.
         """
         groups = []
-        on = [n for n, _ in self._classes if self.visible.get(n, False)]
-        all_on = len(on) == len(self._classes)
         sets = []
-        if all_on:
-            sets.append("all %d classes" % len(on))
-        elif on:
-            shown = ", ".join(on[:4]) + (", +%d" % (len(on) - 4) if len(on) > 4 else "")
-            sets.append("{%s}" % shown)
         if self.fiber_mask is not None:
             sets.append("K-fibre")
         for name in self.fibres:
@@ -1050,23 +944,9 @@ class FilterEngine:
         if sets:
             groups.append(" ∪ ".join(sets) if len(sets) > 1 else sets[0])
 
-        all_omega = set(range(1, self.omega_range + 1))
-        if self.omega_layers and self.omega_layers != all_omega:
-            got = sorted(self.omega_layers)
-            groups.append("Omega in {%s}" % (_plain_list(got) if len(got) <= 6
-                                             else "%s..%s" % (got[0], got[-1])))
-        all_sub = set(range(1, self.w_max + 1))
-        if self.omega_sub_layers and self.omega_sub_layers != all_sub:
-            got = sorted(self.omega_sub_layers)
-            groups.append("omega in {%s}" % (_plain_list(got) if len(got) <= 6
-                                             else "%s..%d" % (got[0], got[-1])))
-        if self.mod_m >= 2:
-            groups.append("n = %d mod %d" % (self.mod_a, self.mod_m))
-        if self.div_d >= 2:
-            groups.append("%d | n" % self.div_d)
         rule = self.rule_text
         if not groups and not rule:
-            return "nothing selected", ""
+            return "no filter", ""
         return "  and  ".join(groups), rule
 
     def focus_channels(self, focus):
@@ -1076,15 +956,14 @@ class FilterEngine:
         is drawn once, in one colour, at one size. The priority is deliberate,
         most specific claim first:
 
-        1. the K-fibre -- a collision set is a specific claim about these n;
-        2. a series -- a set the user named and supplied;
-        3. a class -- the ambient arithmetic identity of the point;
-        4. neutral -- matched by conditions alone, e.g. a bare free-text query.
+        1. a fibre set -- a rule the user named;
+        2. the K-fibre -- a collision set, a specific claim about these n;
+        3. a series -- a set the user named and supplied;
+        4. neutral -- matched by the rule alone.
 
         Conditions never earn a channel. Every focused point has satisfied the
         free text by construction, so treating the free text as a channel would
-        make typing any rule flatten every class colour to one -- which is
-        precisely the ambient map the class colours exist to carry.
+        make typing any rule flatten every colour to one.
         """
         ids = np.zeros(len(self.n), dtype=np.int32)
         unassigned = np.asarray(focus, dtype=bool).copy()
@@ -1108,9 +987,6 @@ class FilterEngine:
             if self.series_visible.get(name, True):
                 claim(np.isin(self.n, self.series[name]),
                       "series:%s" % name, name)
-        for name, _fn in self._classes:
-            if self.visible.get(name, False):
-                claim(self.masks[name], "class:%s" % name, name)
         claim(unassigned, "neutral", "")
 
         return ids, descs
@@ -1388,10 +1264,6 @@ class FilterEngine:
         ):
             if key in d:
                 ns[key] = d[key]
-        # Every class is a rule identifier, so the composed expression can
-        # select classes by name and the class checkboxes need no side channel.
-        for name, _fn in self._classes:
-            ns[class_var(name)] = self.masks[name]
         ns["in_series"] = lambda series_name: np.isin(
             d["n"], self.series[series_name]
         )
@@ -1493,13 +1365,12 @@ class FilterEngine:
         return bool(self.preset_options().get("intrinsic"))
 
     def preset_color_scheme(self):
-        """How points are coloured: the Omega ramp, or the per-class colours.
+        """How points are coloured: the Omega ramp.
 
-        The Omega ramp is the base scheme, for both presets. It reads as one
-        thing across the whole cloud rather than as 15 unrelated accents, and
-        it was already in force in the default view, so it is the scheme the
-        eye was trained on. A preset can still ask for "class", which is what
-        keeps the per-class colours reachable instead of deleted.
+        The only scheme. It reads as one thing across the whole cloud, and it is
+        what was already on screen in both presets: a class channel was drawn in
+        the ramp colour regardless, because the ramp is applied per channel in
+        _sync_channel_markers. The "class" option existed and could never win.
         """
         return self.preset_options().get("color", "omega")
 
@@ -1552,10 +1423,6 @@ class FilterEngine:
         other = "omega" if self.color_count == "Omega" else "Omega"
         self.set_color_count(other)
         return other
-
-    def preset_symbol_scheme(self):
-        """How points are symbol-coded: "class" or a single symbol."""
-        return self.preset_options().get("symbol", "none")
 
     def _parse_fibres(self):
         """Flatten every factorization into (row, prime, exponent) triples.

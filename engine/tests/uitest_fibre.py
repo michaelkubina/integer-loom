@@ -44,13 +44,6 @@ def run(ctx):
             win._remove_series(name)
         win.engine.set_rule_text("")
         win.rule_edit.setText("")
-        win.engine.set_divisibility(0, 0, 0)
-        win.engine.set_omega_layers(
-            set(range(1, win.engine.omega_range + 1)))
-        win.engine.set_omega_sub_layers(
-            set(range(1, win.engine.w_max + 1)))
-        for _n, _f in win.engine._classes:
-            win.engine.visible[_n] = True
         win._refresh_focus()
         series_store.SERIES_DIR = real_dir
         series_store.MANIFEST_PATH = real_mf
@@ -305,12 +298,13 @@ def _picker(win, chk):
         [6, 28, 1722, 66198],
         "stray rows=%s series=%s"
         % (_stray[:8], sorted(e2.series.get("uitest-carry-series", []))))
-    chk("the switched carrier is rectangular, and the level pickers were clamped",
+    chk("the switched carrier is rectangular, and Omega was re-ranged",
         all(len(v) == len(e2.n) for k, v in e2.data.items()
             if hasattr(v, "__len__") and not isinstance(v, (str, bytes)))
-        and e2.omega_layers <= set(range(1, e2.omega_range + 1)),
-        "rows=%d omega=%s of 1..%d"
-        % (len(e2.n), sorted(e2.omega_layers), e2.omega_range))
+        and int(e2.data["Z"].max()) == e2.omega_range
+        and int(e2.data["omega"].max()) == e2.w_max,
+        "rows=%d omega_range=%d w_max=%d"
+        % (len(e2.n), e2.omega_range, e2.w_max))
     chk("the status line describes the filter that is now on screen",
         "is_semiprime" in win.rule_status.text(),
         "status=%r" % win.rule_status.text()[:64])

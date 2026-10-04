@@ -105,11 +105,18 @@ def run(ctx):
            len(txt), txt.count("\n")))
 
     sections = ["The search bar", "The language", "Numbers you can query",
-                "Classes", "Series, fibre sets and the isocline",
+                "Named filters", "Series, fibre sets and the isocline",
                 "Worked examples", "What a rule cannot reach"]
     missing = [s for s in sections if s not in txt]
     chk("every section is present in the rendered text, not just the HTML",
         not missing, "sections=%d missing=%s" % (len(sections), missing or "none"))
+    # The Classes section has to be GONE, and this is the half that check.
+    # "Every expected section is present" passes just as happily on a help that
+    # also documents a class table with nothing behind it -- verified by
+    # mutation, and the only check that could see it.
+    chk("the help documents no classes, and no class_ identifier",
+        "Classes" not in txt,
+        "stray Classes section=%s" % ("Classes" in txt))
 
     # ---- it is dark --------------------------------------------------------
     # The check that has to exist: a dialog inherits no stylesheet from the main
@@ -125,7 +132,6 @@ def run(ctx):
     # ---- it describes this session, not the one it was written for ---------
     from rule_help import (COLUMN_DOCS, build_html, function_names,
                            unreachable_columns)
-    from filter_engine import class_var
     html = build_html(win.engine)
     engine_ns = win.engine.rule_namespace()
     not_in_html = [n for n in COLUMN_DOCS
@@ -135,13 +141,13 @@ def run(ctx):
         "columns=%d missing=%s" % (len(COLUMN_DOCS), not_in_html[:4] or "none"))
     fn_missing = [f for f in function_names(win.engine)
                   if ("<code>%s</code>" % f) not in html]
-    cls_missing = [class_var(nm) for nm, _f in win.engine._classes
-                   if ("<code>%s</code>" % class_var(nm)) not in html]
-    chk("the help lists every function and every class identifier",
-        not fn_missing and not cls_missing,
-        "functions=%d missing=%s classes=%d missing=%s"
+    macro_missing = [nm for nm, body in win.engine.macros.items()
+                   if ("<code>%s()</code>" % nm) not in html]
+    chk("the help lists every function and every named filter",
+        not fn_missing and not macro_missing,
+        "functions=%d missing=%s macros=%d missing=%s"
         % (len(function_names(win.engine)), fn_missing or "none",
-           len(win.engine._classes), cls_missing or "none"))
+           len(win.engine.macros), macro_missing or "none"))
     hidden = unreachable_columns(win.engine)
     chk("the help names the columns a rule cannot reach, and they are real",
         hidden and all(("<code>%s</code>" % h) in html for h in hidden),

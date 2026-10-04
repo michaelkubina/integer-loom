@@ -296,15 +296,9 @@ def run(ctx):
     # asserted here: the face colour is RGBA, and every focused point is placed
     # exactly once.
     # This suite runs last, so it inherits whatever filter the earlier ones left
-    # (the popover suite unticks a class, the rule-field suite types rules). Put
-    # the filter back to its neutral state first, or this measures their state
-    # rather than the render path.
-    for _n, _f in win.engine._classes:
-        win.engine.visible[_n] = True
-    win.engine.set_divisibility(0, 0, 0)
+    # (the rule-field suite types rules). Put the filter back to its neutral
+    # state first, or this measures their state rather than the render path.
     win.engine.clear_fiber()
-    win.engine.set_omega_layers(set(range(1, win.engine.omega_range + 1)))
-    win.engine.set_omega_sub_layers(set(range(1, win.engine.w_max + 1)))
     win.rule_edit.setText("")
     win.engine.set_rule_text("")
 

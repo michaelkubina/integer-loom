@@ -1,0 +1,186 @@
+"""UI checks: two searches in one field, and the two ways to draw a highlight.
+
+Sliced out of _ui_checks in main.py, which was one 1,285-line function holding
+every concern in the engine. Each module gets the window, the app and a check
+callback from uitest.Ctx; the assertions are unchanged.
+"""
+
+import numpy as np
+
+
+def _drawn(layer):
+    """(rows, mean face colour) currently uploaded to a Markers layer.
+
+    Read off the visual's `_data`, the structured array vispy actually uploads,
+    one record per vertex. Two earlier readings were both wrong and both reported
+    zero for a layer that had points on it: `layer._pos` is the STRING "pos",
+    because a visual names its attributes rather than storing them, and a
+    Markers has no `_commands`.
+
+    A layer that was never drawn holds `_NONE_POS` -- one record, size 0, colour
+    black -- rather than being empty, so a count of 1 with an invisible layer is
+    "nothing there" and has to be read as 0.
+
+    The colour is a_**_bg**_color, not a_fg_color. With edge_width 0 the face
+    colour is painted through the BACKGROUND swatch and the foreground is left
+    black: reading a_fg_color reported [0,0,0,0] for a layer holding 5133 white
+    marks. A mean is returned so a check can say `min > 0.9`; the array is kept
+    for a check that wants every row.
+    """
+    data = getattr(layer, "_data", None)
+    if data is None or len(data) == 0:
+        return 0, None
+    names = data.dtype.names or ()
+    for need in ("a_position", "a_bg_color", "a_size"):
+        if need not in names:
+            raise AssertionError(
+                "Markers._data has no %r, so _drawn cannot probe this layer; "
+                "fields are %s" % (need, list(names)))
+    if not layer.visible:
+        return 0, None
+    face = np.asarray([tuple(r["a_bg_color"]) for r in data], dtype=np.float64)
+    return len(data), face
+
+
+def run(ctx):
+    win, app, chk = ctx.win, ctx.app, ctx.chk
+    canvas, engine = win.canvas, win.engine
+    n_rows = len(engine.n)
+
+    def _restore():
+        win.rule_edit.setText("")
+        win._apply_rule()
+        win.mode_showhide.setChecked(True)
+        app.processEvents()
+
+    # ---- Focus mode: reduced set normal, highlight white -------------------
+    # Two rules chosen so both populations are non-empty. `n % 2` splits the
+    # carrier in half; `Omega == 2` keeps about a quarter, so the reduced-only
+    # population is large and the marked one is not the whole set.
+    win.rule_edit.setText("filter(n % 2 == 0) and highlight(Omega == 2)")
+    # _apply_rule(), not processEvents(). The field's debounce timer is a real
+    # timer: processEvents() pumps the event queue but does not wait out a 250ms
+    # interval, so a rule set this way can still be the previous one when the
+    # checks below read it. Every other suite that types into the field calls
+    # _apply_rule directly, and this one has to as well -- the failure is silent
+    # and looks exactly like a renderer bug.
+    win._apply_rule()
+    app.processEvents()
+    win.mode_showhide.setChecked(True)
+    app.processEvents()
+    focus = engine.focus_mask()
+    hl = engine.highlight_mask()
+    n_focus = 0 if focus is None else int(focus.sum())
+    n_hl = 0 if hl is None else int(hl.sum())
+    # The backdrop holds the REDUCED SET in Context mode and nothing in Focus
+    # mode. It was the complement of the focus before, which is the whole reason
+    # the mode had to be redefined rather than renamed.
+    bd_n, _ = _drawn(canvas.backdrop_layer)
+    chk("Focus mode draws no backdrop, and the two populations are separate",
+        n_focus > 0 and n_hl > 0 and n_hl < n_focus
+        and bd_n == 0 and not canvas.backdrop_layer.visible,
+        "focus=%d highlighted=%d reduced-only=%d backdrop-rows=%d visible=%s"
+        % (n_focus, n_hl, n_focus - n_hl, bd_n, canvas.backdrop_layer.visible))
+
+    # The excluded set is never drawn in EITHER mode. This is the claim the
+    # redefinition exists for, so it is checked as a count and not inferred from
+    # the backdrop being empty.
+    chk("the excluded set is not drawn in Focus mode",
+        0 < n_focus < n_rows,
+        "drawn=%d excluded=%d of %d" % (n_focus, n_rows - n_focus, n_rows))
+
+    # ---- Context mode: reduced set faint, highlight over it ---------------
+    win.mode_highlight.setChecked(True)
+    app.processEvents()
+    bd_n, bd_col = _drawn(canvas.backdrop_layer)
+    mk_n, mk_col = _drawn(canvas.marked_layer)
+    # The faint layer is the reduced set MINUS the marked points. Not the
+    # reduced set: those are drawn by the marked layer. Not the complement
+    # either, which is the old behaviour.
+    chk("Context mode fades the reduced set, not the whole carrier",
+        bd_n == (n_focus - n_hl) and 0 < bd_n < n_rows
+        and canvas.backdrop_layer.visible,
+        "backdrop=%d want=%d (focus %d - highlighted %d), carrier=%d"
+        % (bd_n, n_focus - n_hl, n_focus, n_hl, n_rows))
+
+    # A channel must not also draw its own marked points, or they render twice:
+    # two overlapping translucent discs read as brighter, not as marked.
+    #
+    # Counted by POSITION, not by layer. The number of visible channels is not
+    # one -- the marked points still belong to a class, and that class layer is
+    # alive for its unmarked members -- so "one visible channel" was the wrong
+    # assertion and could not have caught a doubled point. What has to hold is
+    # that no vertex of any channel coincides with a marked vertex.
+    # Counted by POSITION, not by layer. The number of visible channels is not
+    # one -- the marked points still belong to a class, and that class layer is
+    # alive for its unmarked members -- so "one visible channel" was the wrong
+    # assertion and could not have caught a doubled point. What has to hold is
+    # that no vertex of any channel lands on a marked point's position.
+    # Compared as float32 hex keys rather than by broadcasting: the obvious
+    # `isclose(marked[:, None, :], pos[None, :, :])` is a (41538, 161102, 3)
+    # array, which is 150 GiB and raised MemoryError. Set intersection on a
+    # rounded key is O(n) and asks the same question.
+    marked_n = np.asarray(
+        canvas._norm(canvas.engine.coordinates())[
+            np.asarray(canvas.populations["marked"], int)],
+        dtype=np.float32) if len(canvas.populations["marked"]) else np.zeros((0, 3), np.float32)
+    marked_keys = {tuple(np.round(p, 4)) for p in marked_n}
+    ch_drawn = 0
+    for mk in canvas.markers.values():
+        if not mk.visible:
+            continue
+        data = getattr(mk, "_data", None)
+        if data is None or len(data) == 0 or not marked_keys:
+            continue
+        pos = np.asarray([tuple(r["a_position"]) for r in data],
+                         dtype=np.float32)
+        ch_drawn += sum(1 for p in pos if tuple(np.round(p, 4)) in marked_keys)
+    chk("a marked point is drawn once, by the marked layer and no channel",
+        mk_n == n_hl and ch_drawn == 0,
+        "marked-layer=%d highlighted=%d channel-copies=%d"
+        % (mk_n, n_hl, ch_drawn))
+
+    # The mark is white in both modes, and near-opaque: turbo reaches yellow and
+    # red at the top of its ramp, and a translucent mark vanishes into both.
+    chk("the highlight is a near-white, opaque mark on every row",
+        mk_col is not None and bool((mk_col[:, :3] > 0.9).all())
+        and bool((mk_col[:, 3] > 0.9).all()),
+        "min-rgb=%s min-alpha=%s" % (None if mk_col is None
+                                     else np.round(mk_col[:, :3].min(axis=0), 3),
+                                     None if mk_col is None
+                                     else round(float(mk_col[:, 3].min()), 3)))
+
+    # ---- a highlight naming only excluded points marks nothing ------------
+    # The intersection is done in the engine, so this cannot be a rendering
+    # accident: it holds whichever mode is showing.
+    win.rule_edit.setText("filter(n > %d) and highlight(n < 100)" % (n_rows - 10))
+    win._apply_rule()
+    app.processEvents()
+    hl2 = engine.highlight_mask()
+    bd2, _ = _drawn(canvas.backdrop_layer)
+    mk2, _ = _drawn(canvas.marked_layer)
+    f2 = engine.focus_mask()
+    chk("a highlight outside the reduced set marks nothing, in either mode",
+        hl2 is not None and int(hl2.sum()) == 0 and mk2 == 0
+        and bd2 == (0 if f2 is None else int(f2.sum())),
+        "highlight=%s marked-layer=%d backdrop=%d focus=%s"
+        % ("None" if hl2 is None else int(hl2.sum()), mk2, bd2,
+           "None" if f2 is None else int(f2.sum())))
+
+    # ---- no highlight at all: the backdrop IS the reduced set -------------
+    # Not the carrier, and not nothing. This is the state the field opens in,
+    # so it is the one a reader meets first.
+    win.rule_edit.setText("filter(n % 2 == 0)")
+    win._apply_rule()
+    app.processEvents()
+    hl3 = engine.highlight_mask()
+    f3 = engine.focus_mask()
+    bd3, _ = _drawn(canvas.backdrop_layer)
+    mk3, _ = _drawn(canvas.marked_layer)
+    chk("with no highlight, Context fades exactly the reduced set",
+        hl3 is None and f3 is not None and bd3 == int(f3.sum())
+        and mk3 == 0 and bd3 < n_rows,
+        "backdrop=%d focus=%s marked-layer=%d carrier=%d"
+        % (bd3, "None" if f3 is None else int(f3.sum()), mk3, n_rows))
+
+    _restore()

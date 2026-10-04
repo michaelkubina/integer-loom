@@ -136,54 +136,53 @@ Decided: clip to the carrier; refuse name collisions.
 
 ## Phase 3 — Two searches
 
-One filter, one highlight. The visual half exists; the second mask does not.
+One filter, one highlight. The visual half existed; the second mask did not.
 
-1. **Add `highlight_expression()`**, mirroring `focus_expression()`. Returns
-   `None` when the highlight is off, so an empty highlight means "no
-   highlighting", not "highlight nothing" — the same distinction
-   `focus_expression` already draws between an unticked group and an empty
-   selection.
-2. **Evaluate it against the filtered set**, not the whole carrier:
-   `focus & highlight`.
-3. **A third render layer.** Focus-only points, then focus ∩ highlight over a
-   backdrop of the rest of the focus. `backdrop_layer` is the existing precedent.
-4. **Invalidate both masks** through the same epoch.
+1. **One field, two wrappers.** `filter(X)` reduces the available points and
+   `highlight(X)` marks points inside that reduced set. The split is at the top
+   level only, and a bare term is a filter term, so every rule that predates the
+   wrappers keeps filtering unchanged. Done.
+2. **`highlight_expression()` and `highlight_mask()`.** `None` when no highlight
+   was asked for, which is not the same as an empty one. The mask is intersected
+   with the focus **in the engine**, so "a highlight can never reach an excluded
+   point" holds by construction. Done.
+3. **Three populations, and the excluded set is never drawn.** `focus`,
+   `focus & highlight`, `focus & ~highlight`. `~focus` is not drawn in either
+   mode. Done.
+4. **Two ways to show the highlight.** `Focus`: the reduced set drawn normally,
+   the highlighted points near-white. `Context`: the reduced set faint, the
+   highlighted points shining over it. The backdrop is the reduced set *minus*
+   the marked points — never its complement. That is why the old toggle could
+   not simply be re-labelled: it used to draw what the filter had **rejected**,
+   so the faint layer grew as the filter narrowed. The toggle is now a
+   highlighting mode and nothing else; what is selected comes from the field.
+   Done.
+5. **Refuse what has no reading.** `or` across the two searches (both sides are
+   filters; nothing says which set the union belongs to), a wrapper inside a
+   wrapper, a wrapper with other than one argument. Each with its reason in the
+   status line rather than a silent guess. Done.
 
-The point of the split is that the two searches have two purposes: **filter**
-decides what exists, **highlight** decides what is marked inside it.
-
-Watch: picking currently follows the focus, and the backdrop is deliberately not
-pickable. A highlight layer must decide whether it is pickable, and the answer
-should be written down rather than inherited.
-
-### Parked
-
-`rank_in`, `local_max`, `local_min` and `next_gap` are documented as reading the
-current focus, so a second search would silently change what a rank means. They
-are unused so far, so the question is deferred rather than answered — the
-functions stay, and the two-search work does not touch their semantics.
-
-### Idea pool
-
-- **What the comparative functions compare against** once there are two searches.
-- **Highlight pickability**, if the answer in step 4 turns out to be wrong.
+Parked: `rank_in`, `local_max`, `local_min`, `next_gap`. Unused so far, so the
+question of what they compare against once there are two searches is deferred
+rather than answered; the functions stay and their semantics are untouched.
 
 ## Phase 4 — Straighter UI
 
 The reduction. Only once 1–3 ship, so no capability is lost in the gap.
 
 1. **Inventory each control against the language.** For every one, write the
-   expression that reproduces it, or record that it cannot be. A control with no
+   expression that reproduces it, or record that it cannot. A control with no
    expression is a capability the language lacks, and that is a finding, not an
    argument for keeping it.
 2. **Fold the level pickers and the divisibility dials** into the rule field as
    editable terms, keeping the composed expression readable.
-3. **Keep the mode toggle** (`Filter` / `Highlight`) — it becomes the switch
-   between the two searches rather than a rendering choice.
-4. **A dataset picker** for user-defined datasets, and a filter list for the
+3. **A dataset picker** for user-defined datasets, and a filter list for the
    registry.
-5. **Leave the snap cluster and the rule field's validity reporting alone.** Both
+4. **Leave the snap cluster and the rule field's validity reporting alone.** Both
    earn their place; see `UI_RULES.md`.
+
+The `Filter` / `Highlight` toggle is no longer in this list: it is a highlighting
+mode, and phase 3 kept it.
 
 ## Risks
 
@@ -195,6 +194,13 @@ The reduction. Only once 1–3 ship, so no capability is lost in the gap.
 | A macro name shadows a column or function | refused at registration, from one list (phase 1, step 5) |
 | UI reduced before replacements exist | phase 4 is last and gated on 1–3 |
 | Two searches blur into one purpose | stated at the top of phase 3: filter decides what exists, highlight decides what is marked |
+| A rejected rule blanks the view | the engine keeps the last good *rule*, not just the last good focus; `uitest_rulefield.py` holds it |
+
+## Known
+
+- A `GL_INVALID_VALUE` on draw during `uitest_popover`, once per run. It is
+  **pre-existing**: it reproduces on `vispy_canvas.py` as committed in `4a066ac`,
+  with none of this work applied. Not diagnosed.
 
 ## Out of scope
 

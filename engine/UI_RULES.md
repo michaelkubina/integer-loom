@@ -198,6 +198,23 @@ The table reads in the camera-travelling sense: **`Right` is `+x` and `Up` is `-
   *and* the tooltip per mode. `_sync_mode_label` reads the canvas's `is_fly`, not the
   button's check state, so the canvas is the single authority. Its width is measured
   across both labels from the font actually installed, like the view cluster's.
+- **The display toggle is a highlighting mode: `Focus` or `Context`.** What is
+  *selected* comes from the rule field, by `filter()` and `highlight()`; the toggle
+  chooses only how the marked points read. `Focus` draws the reduced set normally and
+  the highlighted points near-white; `Context` fades the reduced set and lets them
+  shine. The faint layer is `focus & ~highlight` — the reduced set minus the marked
+  points — and **never `~focus`**: the excluded set is not drawn in either mode. It
+  used to be the complement, which meant the faint layer *grew* as the filter narrowed,
+  and is why the pair was renamed rather than re-labelled. A marked point is drawn by
+  `marked_layer` alone, so a class colour never shows through it and a marked Semiprime
+  still reads as a Semiprime everywhere else.
+- **A rejected rule leaves the engine holding the last good RULE, not just the last
+  good focus.** `refresh()` is the only thing that sets `engine.rule_text`, and a
+  rejected rule never reaches it. Asking the splitter about a candidate therefore has to
+  go through a string — `_split_preview` saves and restores `rule_text` — because
+  setting it first would replace the good rule along with the good focus, and the next
+  `focus_mask()` would return `None`: the view would blank one repaint after a typo
+  instead of holding steady.
 - **The inspector shows the same thing in every view mode.** The payload is built once,
   with no branch, and the factors appear exactly once, as `fibre F(n)`.
 - **The free-fly hint** is a small overlay, bottom-left, shown only while Free-Fly is

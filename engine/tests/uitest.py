@@ -270,6 +270,7 @@ import uitest_rulefield    # noqa: E402
 import uitest_session       # noqa: E402
 import uitest_sizer        # noqa: E402
 import uitest_style        # noqa: E402
+import uitest_twosearch    # noqa: E402
 
 SUITES = (
     uitest_bar,
@@ -285,4 +286,5 @@ SUITES = (
     uitest_rulefield,
     uitest_inspector,
     uitest_style,
+    uitest_twosearch,
 )

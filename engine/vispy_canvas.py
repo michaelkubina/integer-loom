@@ -44,6 +44,11 @@ FIBER_COLOR = np.array([0.0, 1.0, 1.0])
 DEFAULT_MARKER_COLOR = np.array([0.75, 0.75, 0.75])
 BACKDROP_COLOR = np.array([0.55, 0.58, 0.62])
 BACKDROP_ALPHA = 0.16
+# Near-white and opaque, so a marked point reads as lit against every class
+# colour and both ends of the turbo ramp, which reaches yellow and red. A
+# mid-grey mark disappears into both. Not UI_TEXT_STRONG: this is a mark on a
+# dark panel, not type on it, and the panel tint would grey it.
+MARKED_COLOR = np.array([0.96, 0.97, 1.0])
 
 # Point size is a named scale, not a continuous knob: five steps, in pixels,
 # so a saved view means the same thing to everyone who opens it.
@@ -651,6 +656,17 @@ class VolumeCanvas(SceneCanvas):
         # focused point exactly one channel, so a point is drawn once.
         self.markers = {}
         self.channel_keys = ()
+        # Row indices of the three drawn populations, rewritten by every
+        # refresh(). Empty until the first one.
+        self.populations = {"focus": np.zeros(0, int),
+                            "marked": np.zeros(0, int),
+                            "plain": np.zeros(0, int)}
+
+        # The marked population gets its own layer above the channels. See
+        # _sync_channel_markers for why it is not simply another channel.
+        self.marked_layer = visuals.Markers(parent=self.view.scene, scaling=False)
+        self.marked_layer.set_gl_state("translucent", depth_test=False)
+        self.marked_layer.visible = False
 
         self.grid_quads = []
         self.grid_texts = []
@@ -777,14 +793,20 @@ class VolumeCanvas(SceneCanvas):
         return np.asarray(self.colors.get(name, DEFAULT_MARKER_COLOR),
                           dtype=float), 0.0
 
-    def _sync_channel_markers(self, npos, ids, descs, omega_colors):
-        """One Markers per live channel; drop the ones no longer in use.
+    def _sync_channel_markers(self, npos, ids, descs, omega_colors, marked):
+        """One Markers per live channel, plus one for the marked population.
+
+        `marked` is the highlight. It is subtracted from every channel so a
+        marked point is drawn once, by the marked layer: a point in both would
+        render as two overlapping discs, which reads as brighter rather than as
+        marked, and the class colour would show through a white mark.
 
         Replaces the old per-class visuals. The previous code kept a visual per
         class name and let them stack, which drew every point about 2.9 times
         over; here ids gives each focused point exactly one channel, so the
         number of overlapping translucent copies of a point is exactly one.
         """
+        marked = np.asarray(marked, dtype=bool)
         live = {key for key, _label in descs}
         for key in list(self.markers):
             if key not in live:
@@ -796,7 +818,7 @@ class VolumeCanvas(SceneCanvas):
                 mk = visuals.Markers(parent=self.view.scene, scaling=False)
                 mk.set_gl_state("translucent", depth_test=False)
                 self.markers[key] = mk
-            rows = np.flatnonzero(ids == i)
+            rows = np.flatnonzero((ids == i) & ~marked)
             colour, boost = self._channel_look(key)
             if omega_colors is not None and len(rows):
                 # The table is already RGBA, one row per count value: passing it
@@ -818,7 +840,34 @@ class VolumeCanvas(SceneCanvas):
             mpos, msize, mcolor = self._marker_args(
                 npos[rows], rgba, self.point_size + boost)
             self._set_markers(mk, mpos, msize, mcolor)
+            # An all-marked channel draws nothing, and that leaves an empty
+            # Markers holding a one-element position buffer at size 0 -- which
+            # vispy accepts at set_data and then rejects at draw with
+            # GL_INVALID_VALUE. It used to be unreachable: a channel was only
+            # ever empty when the whole carrier was unfocused, and that case is
+            # settled before we get here. So the layer is hidden and its buffer
+            # emptied, rather than merely told to draw nothing.
             mk.visible = len(rows) > 0
+            if not len(rows):
+                self._set_markers(mk, _NONE_POS, _NONE_SIZE, _NONE_COLOR,
+                                  edge_width=0.0)
+
+        # The marked population, drawn once, in one colour, whatever channel or
+        # Omega level those points belong to. Their own layer rather than
+        # another channel: a highlight is not an arithmetic identity, so it must
+        # not be given a class colour, and a marked Semiprime has to keep reading
+        # as a Semiprime everywhere else.
+        rows = np.flatnonzero(marked)
+        if len(rows):
+            mpos, msize, mcolor = self._marker_args(
+                npos[rows], np.append(MARKED_COLOR, 1.0), self.point_size)
+            self._set_markers(self.marked_layer, mpos, msize, mcolor,
+                              edge_width=0.0)
+            self.marked_layer.visible = True
+        else:
+            self._set_markers(self.marked_layer, _NONE_POS, _NONE_SIZE,
+                              _NONE_COLOR, edge_width=0.0)
+            self.marked_layer.visible = False
 
     def rebind(self, engine):
         """Point the canvas at a different carrier, keeping the camera.
@@ -905,27 +954,51 @@ class VolumeCanvas(SceneCanvas):
             self._spn = spans
         npos = self._norm(pos)
 
-        # The whole filter is one mask. Filter mode draws it; Highlight mode
-        # draws it over a faint backdrop of everything it did not select. That
-        # single difference is the entire meaning of the mode toggle -- it used
-        # to decide which mask each control wrote into, which is why the same
-        # checkbox behaved differently either side of it.
+        # Two searches, three populations, and the excluded set is never drawn:
+        #
+        #   focus                 the reduced set -- what filter() kept
+        #   focus & highlight     marked within it
+        #   focus & ~highlight    the reduced set, unmarked
+        #   ~focus                excluded -- not drawn, in EITHER mode
+        #
+        # The backdrop is the THIRD of these, not the complement of the first. The
+        # old Highlight mode drew everything the filter had *rejected* behind the
+        # selection, so the faint layer grew as the filter narrowed -- the
+        # opposite of a reduced set, which is why the toggle could not simply be
+        # re-labelled and had to be redefined as a highlighting mode.
         focus = self.engine.focus_mask()
         if focus is None:
             # A rule that does not parse. refresh() is not called in that case
             # (the window holds the last good focus), so this is a guard.
             focus = np.zeros(len(self.engine.n), dtype=bool)
+        hl = self.engine.highlight_mask()
+        # No highlight asked for: every reduced point is unmarked, so the faint
+        # layer is the whole reduced set rather than the whole carrier.
+        marked = (np.zeros(len(self.engine.n), dtype=bool) if hl is None
+                  else np.asarray(hl, dtype=bool) & focus)
+        plain = focus & ~marked
+
+        # The channels describe the reduced set as a whole; which population a
+        # point is in is decided by the masks below, not by the channel.
         ids, descs = self.engine.focus_channels(focus)
+        # The three populations, as row indices, kept for the next refresh and
+        # for the checks: a renderer that decides what to draw from three masks
+        # is not much use to anyone reading the screen state afterwards.
+        self.populations = {
+            "focus": np.flatnonzero(focus),
+            "marked": np.flatnonzero(marked),
+            "plain": np.flatnonzero(plain),
+        }
 
         if self.engine.highlight_mode:
             bpos, bsize, bcolor = self._marker_args(
-                npos[~focus],
+                npos[plain],
                 np.append(BACKDROP_COLOR, BACKDROP_ALPHA),
                 max(1.0, self.point_size * 0.5),
             )
             self._set_markers(self.backdrop_layer, bpos, bsize, bcolor,
                               edge_width=0.0)
-            self.backdrop_layer.visible = True
+            self.backdrop_layer.visible = bool(plain.any())
         else:
             self._set_markers(
                 self.backdrop_layer, _NONE_POS, _NONE_SIZE, _NONE_COLOR,
@@ -942,7 +1015,7 @@ class VolumeCanvas(SceneCanvas):
                 self._color_key = key
                 self._color_max = self.engine.color_count_max()
             omega_colors = omega_color_table(self._color_max)
-        self._sync_channel_markers(npos, ids, descs, omega_colors)
+        self._sync_channel_markers(npos, ids, descs, omega_colors, marked)
 
         # Picking is the focus, and in Highlight mode the backdrop is
         # deliberately NOT pickable.

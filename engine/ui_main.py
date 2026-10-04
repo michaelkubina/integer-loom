@@ -697,25 +697,25 @@ class VolumeWindow(QMainWindow):
         # filter itself is the same in both -- it is the engine's composed
         # expression -- so a control cannot mean one thing here and another
         # there, which is what the old Show/Highlight pair actually did.
-        self.mode_showhide = QRadioButton("Filter")
+        self.mode_showhide = QRadioButton("Focus")
         self.mode_showhide.setToolTip(
-            "Filter mode: draw only the points the query selects. This is the "
-            "same query Highlight emphasises, so the mode never changes what a "
-            "control filters on.")
+            "Focus mode: the reduced set is drawn normally and the highlighted "
+            "points turn white. Points the filter excluded are not drawn.")
         self.mode_showhide.setChecked(True)
-        self.mode_highlight = QRadioButton("Highlight")
+        self.mode_highlight = QRadioButton("Context")
         self.mode_highlight.setToolTip(
-            "Highlight mode: keep every point visible as a faint backdrop and "
-            "draw the query's selection in front of it.")
+            "Context mode: the reduced set goes faint and the highlighted "
+            "points shine over it. The faint layer is the reduced set, never "
+            "the whole carrier.")
         display_group = QButtonGroup(self)
         display_group.addButton(self.mode_showhide)
         display_group.addButton(self.mode_highlight)
         self.display_cluster = self._add_bar_cluster(
             [self.mode_showhide, self.mode_highlight],
-            "One filter, two renderings. Filter shows the selection alone; "
-            "Highlight keeps the rest as context behind it. The selection is "
-            "the engine's composed query, shown live at the bottom of the "
-            "window.")
+            "How the highlight is drawn. Focus shows the reduced set normally "
+            "and turns the highlighted points white; Context fades the reduced "
+            "set and lets them shine. What is selected comes from the rule "
+            "field: filter() reduces, highlight() marks within the reduced set.")
         self.mode_showhide.toggled.connect(self._on_display_mode)
         self.mode_highlight.toggled.connect(self._on_display_mode)
 
@@ -2881,6 +2881,25 @@ class VolumeWindow(QMainWindow):
     def _schedule_rule(self, *_):
         self._rule_timer.start()
 
+    def _split_preview(self, text):
+        """split_rule_text over a candidate, without disturbing the engine.
+
+        filter_engine.split_rule_text reads self.rule_text, and setting that to a
+        rejected rule would replace the last good rule along with the last good
+        focus. The window has to try a rule before it accepts one, so the question
+        is asked of a string here rather than of engine state.
+        """
+        saved = self.engine.rule_text
+        self.engine.set_rule_text(text)
+        try:
+            return self.engine.split_rule_text()
+        finally:
+            self.engine.set_rule_text(saved)
+
+    def _rule_evaluates(self, filter_text):
+        """True when the filter half of a candidate rule is a real mask."""
+        return self.engine.evaluate_rule(filter_text) is not None
+
     def _apply_rule(self):
         self._rule_timer.stop()
         text = self.rule_edit.text()
@@ -2888,11 +2907,22 @@ class VolumeWindow(QMainWindow):
             self.canvas.refresh("")
             self._set_focus_status()
             return
-        if self.engine.evaluate_rule(text) is None:
-            # Bad expression: keep whatever was selected before rather than
-            # clearing it, and say so, rather than failing silently.
-            self._set_rule_status("invalid rule", False)
+        # The splitter's complaint first, and separately from the evaluator's.
+        # They are different faults and only one is a typo: `A or highlight(B)`
+        # parses and evaluates perfectly, so without this the rule would be
+        # accepted and drawn as a single mask where two searches were asked for.
+        _filt, _hl, split_err = self._split_preview(text)
+        if split_err or (_filt and not self._rule_evaluates(_filt)):
+            self._set_rule_status(split_err or "invalid rule", False)
             return
+        # refresh() sets the engine's rule text, and only refresh() does. The
+        # early return above deliberately leaves the previous text in place, so
+        # that the last good focus survives -- which means the engine still holds
+        # the last good RULE too. Every other reader of focus_mask() (the status
+        # line, an export, a later repaint) therefore sees the accepted rule and
+        # not the rejected one. Setting it here instead would leave a rejected
+        # rule on the engine, and the next focus_mask() would return None: the
+        # view then blanks one repaint after a typo rather than holding steady.
         self.canvas.refresh(text)
         self._set_focus_status()
 

@@ -53,15 +53,25 @@ Macros for the rule language. Ships alone; changes no existing behaviour.
    `series/`. Ship with defaults the engine already agrees with — each one
    checked against the class it replaces, on the 100k carrier:
 
-   | macro | body | rows | equals the engine class |
+   | macro | body | rows | equalled the engine class |
    | --- | --- | --- | --- |
    | `prime()` | `K == 0` | 9,592 | `Primes`, exactly |
-   | `squarefree()` | `omega == Omega` | 60,793 | the flag, not the class — see below |
+   | `prime_power()` | `omega == 1 and K != 0` | 108 | `Prime Powers`, exactly |
    | `semiprime()` | `Omega == 2` | 23,378 | `Semiprimes`, exactly |
+   | `squarefree()` | `omega == Omega` | 60,793 | the flag, not the class — see below |
+   | `perfect()` | `sigma == 2 * n` | 4 | `Perfect Numbers`, exactly |
+   | `abundant()` | `sigma > 2 * n` | 24,795 | `Abundant Numbers`, exactly |
+   | `deficient()` | `sigma < 2 * n` | 75,200 | `Deficient Numbers`, exactly |
+   | `general_composite()` | `K != 0` | 90,407 | `General Composites`, exactly |
 
-   `squarefree()` returns the whole squarefree set, 60,793 rows, while the
-   engine's *Square-free Composites* class is 51,201. Both are correct; they
-   answer different questions, and the macro is the more fundamental one.
+   The three abundance macros are relations on `sigma`, not reads of
+   `is_perfect` and friends. The relation is the claim; the column is one
+   spelling of it. `squarefree()` returns the whole squarefree set, 60,793
+   rows, while the engine's *Square-free Composites* class is 51,201. Both are
+   correct; they answer different questions, and the macro is the more
+   fundamental one. There is no `squarefree_composite()`:
+   `squarefree() and not prime()` says it in one line, and a named filter for
+   it would be a checkbox with extra syntax.
 3. **Expand at the AST, not the string.** Expand the call into the parsed tree
    of its body, so `squarefree() and n % 3 == 0` gets precedence right for
    free. `_transform` already rewrites nodes in place.

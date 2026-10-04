@@ -267,12 +267,17 @@ def run(ctx):
                                   "pop=%s" % pop.geometry()))
         pop._trigger.click()
         app.processEvents()
+    # The floor is a coverage claim, not a taste: it says the check looked at a
+    # meaningful number of controls rather than passing on two widgets. It fell
+    # with the four removed popovers, from 40+ to 7, which is what makes it
+    # worth keeping the lower number explicit -- the two that remain are Fibre
+    # and Datasets/Series, and 7 is all the on-screen inputs they hold.
     chk("every on-screen control inside a popover is inside its hit test",
-        hit_tested >= 40 and not misjudged,
+        hit_tested >= 7 and not misjudged,
         "controls-hit-tested=%d misjudged=%s" % (hit_tested, misjudged[:4]))
 
     chk("every popover's hosted widgets use the same font",
-        pop_seen == 6 and pop_sampled > 0 and not pop_offenders,
+        pop_seen == 2 and pop_sampled > 0 and not pop_offenders,
         "popovers=%d widgets-sampled=%d engine=%r offenders=%s"
         % (pop_seen, pop_sampled, resolved, pop_offenders[:4]))
 

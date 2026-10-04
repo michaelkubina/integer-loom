@@ -14,8 +14,8 @@ def run(ctx):
     from PySide6.QtWidgets import QGroupBox, QHBoxLayout, QLabel, QPushButton, QScrollArea, QWidget
     from ui_main import POPOVER_MAX_H
     # --- popovers: three groups moved off the sidebar into the bar ---------
-    chk("six popovers registered",
-        len(win._popovers) == 6, "popovers=%d" % len(win._popovers))
+    chk("two popovers registered",
+        len(win._popovers) == 2, "popovers=%d" % len(win._popovers))
     chk("all popovers start hidden",
         all(not p.isVisible() for p in win._popovers))
     tools = win.bar_tools
@@ -26,10 +26,7 @@ def run(ctx):
 
     # A moved group must exist exactly once: a copy left behind in the sidebar
     # would double-connect every signal and silently apply each toggle twice.
-    for title in ("Classes", "Divisibility", "Fibre",
-                     "Omega Layers (visible levels)",
-                     "omega Sub-layers (visible levels)",
-                     "Datasets / Series"):
+    for title in ("Fibre", "Datasets / Series"):
         found = [g for g in win.findChildren(QGroupBox) if g.title() == title]
         chk("exactly one %r group exists" % title,
             len(found) == 1, "copies=%d" % len(found))
@@ -57,12 +54,23 @@ def run(ctx):
     # The cap has to actually engage, not merely not be exceeded: the tall host
     # must have been wrapped in a scroll area, or the bound is just slack.
     lay_host = next(g for g in win.findChildren(QGroupBox)
-                    if g.title() == "Classes")
+                    if g.title() == "Datasets / Series")
     node = lay_host.parentWidget()
     while node is not None and not isinstance(node, QScrollArea):
         node = node.parentWidget()
     chk("a tall host is wrapped in a scroll area", node is not None,
         "wrapped=%s" % (node is not None))
+
+    # The four removed groups must be GONE, not merely un-tickable: a leftover
+    # Classes box would carry 15 checkboxes wired to a filter nothing can set,
+    # and a leftover Divisibility box would restore a congruence from the
+    # session that no control on screen shows or can clear.
+    gone = [g.title() for g in win.findChildren(QGroupBox)
+            if g.title() in ("Classes", "Divisibility",
+                             "Omega Layers (visible levels)",
+                             "omega Sub-layers (visible levels)")]
+    chk("the four removed filter groups are gone", not gone,
+        "still present=%s" % (gone or "none"))
 
     # Clamping is only observable for a panel wide enough to overrun the cell:
     # squeezing the window cannot do it, because the fixed sidebar floors the
@@ -116,60 +124,72 @@ def run(ctx):
     app.processEvents()
 
     # --- opening, exclusivity, dismissal -----------------------------------
-    lay_pop, div_pop, fib_pop = win._popovers[0], win._popovers[1], win._popovers[2]
-    lay_pop._trigger.click()
+    first_pop, second_pop = win._popovers[0], win._popovers[1]
+    first_pop._trigger.click()
     app.processEvents()
     chk("trigger opens its popover",
-        lay_pop.isVisible() and lay_pop._trigger.isChecked()
-        and win._open_popover is lay_pop)
-    gl = lay_pop.mapToGlobal(QPoint(0, 0))
-    trig_gl = lay_pop._trigger.mapToGlobal(QPoint(0, lay_pop._trigger.height()))
+        first_pop.isVisible() and first_pop._trigger.isChecked()
+        and win._open_popover is first_pop)
+    gl = first_pop.mapToGlobal(QPoint(0, 0))
+    trig_gl = first_pop._trigger.mapToGlobal(QPoint(0, first_pop._trigger.height()))
     chk("popover drops directly below its trigger",
         abs(gl.y() - trig_gl.y()) <= 2 and abs(gl.x() - trig_gl.x()) <= 2,
         "pop=(%d,%d) below-trigger=(%d,%d)"
         % (gl.x(), gl.y(), trig_gl.x(), trig_gl.y()))
     chk("popover stays inside the canvas cell",
-        lay_pop.geometry().right() <= cell.width()
-        and lay_pop.geometry().bottom() <= cell.height(),
-        "geom=%s cell=%dx%d" % (lay_pop.geometry(), cell.width(), cell.height()))
+        first_pop.geometry().right() <= cell.width()
+        and first_pop.geometry().bottom() <= cell.height(),
+        "geom=%s cell=%dx%d" % (first_pop.geometry(), cell.width(), cell.height()))
 
-    div_pop._trigger.click()
+    second_pop._trigger.click()
     app.processEvents()
     chk("opening a second popover closes the first",
-        div_pop.isVisible() and not lay_pop.isVisible()
-        and not lay_pop._trigger.isChecked()
-        and win._open_popover is div_pop)
+        second_pop.isVisible() and not first_pop.isVisible()
+        and not first_pop._trigger.isChecked()
+        and win._open_popover is second_pop)
 
-    div_pop._trigger.click()
+    second_pop._trigger.click()
     app.processEvents()
     chk("clicking the same trigger again closes it",
-        not div_pop.isVisible() and win._open_popover is None)
+        not second_pop.isVisible() and win._open_popover is None)
 
+    fib_pop = first_pop
     fib_pop._trigger.click()
     app.processEvents()
     chk("Escape dismisses the open popover",
         _press_escape(win) and not fib_pop.isVisible()
         and win._open_popover is None and not fib_pop._trigger.isChecked())
 
-    lay_pop._trigger.click()
+    first_pop._trigger.click()
     app.processEvents()
     chk("a click outside dismisses the open popover",
-        lay_pop.isVisible()
-        and _click_outside(win) and not lay_pop.isVisible()
+        first_pop.isVisible()
+        and _click_outside(win) and not first_pop.isVisible()
         and win._open_popover is None)
 
     # --- signals must survive the reparent ---------------------------------
-    lay_pop._trigger.click()
+    # The isocline spin box and its Show button, because the Classes checkboxes
+    # that used to serve this check are gone. Show is the half that matters: it
+    # is the click that has to reach an engine behind the reparent.
+    first_pop._trigger.click()
     app.processEvents()
-    lname = next(iter(win.layer_checks))
-    cb = win.layer_checks[lname]
-    was = win.engine.visible[lname]
-    cb.setChecked(not was)
+    host = next(g for g in win.findChildren(QGroupBox) if g.title() == "Fibre")
+    show = next(b for b in host.findChildren(QPushButton)
+                if b.text() == "Show")
+    probe_n = int(win.engine.n[3])
+    win.fiber_spin.setValue(probe_n)
+    show.click()
     app.processEvents()
-    chk("a checkbox inside a popover still drives the engine",
-        win.engine.visible[lname] == (not was),
-        "%s: %s -> %s (engine=%s)"
-        % (lname, was, cb.isChecked(), win.engine.visible[lname]))
-    cb.setChecked(was)
+    chk("a control inside a popover still drives the engine",
+        win.engine.fiber_mask is not None
+        and int(win.engine.fiber_n) == probe_n,
+        "n=%d engine=%s mask=%s"
+        % (probe_n, getattr(win.engine, "fiber_n", None),
+           None if win.engine.fiber_mask is None
+           else int(win.engine.fiber_mask.sum())))
+    win.fiber_spin.setValue(0)
+    show.click()
     app.processEvents()
+    chk("clearing it clears the engine again", win.engine.fiber_mask is None,
+        "fiber_n=%s" % getattr(win.engine, "fiber_n", None))
     win._close_popover()

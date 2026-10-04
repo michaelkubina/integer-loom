@@ -3,10 +3,11 @@
 One pane: the VisPy VolumeCanvas with every control floating on top of it.
 A full-width action bar across the top carries the view mode, the K-axis, the
 display mode, the Regular/Free-Fly mode toggle, the point size and the camera
-snaps; six trigger buttons open popovers for the groups that are too big for a
-strip (Layers, Divisibility, Omega, omega, K-Fiber, Datasets). The custom rule
-field sits bottom-centre like a search bar and the point inspector
-bottom-right. Hover picking drives the inspector in real time, and the
+snaps; two trigger buttons open popovers for the groups that are too big for a
+strip (K-Fiber, Datasets). Every filter is the rule field: the Classes, Divisibility
+and Omega/omega level pickers were checkboxes that set one query between them, and
+the rule field says the same query directly. The rule field sits bottom-centre
+like a search bar and the point inspector bottom-right. Hover picking drives the inspector in real time, and the
 inspector reads the same way in both view modes: one payload, no per-mode
 branch. The four overlays share one grid cell, so they stack by the order they
 were added, and the inspector is raised explicitly to stay above the rule bar.
@@ -624,44 +625,13 @@ class VolumeWindow(QMainWindow):
         self.insp.raise_()
         root.addWidget(view_area, 1)
 
-        layers_box = QGroupBox("Classes")
-        layers_box.setToolTip(
-            "The 15 arithmetic classes, as parts of one filter.\n\n"
-            "They are NOT disjoint: a point is in 2.9 of them on average, up to "
-            "7, so ticking a class adds its points to the query and unticking "
-            "it drops that class's contribution. Because of the overlap, "
-            "unticking one class often leaves its points selected by another -- "
-            "what it changes reliably is their colour, since a point is drawn "
-            "once, in the colour of the most specific thing that claimed it "
-            "(K-fibre > series > class).\n\n"
-            "'All' is the neutral state: the union of all 15 is every n."
-        )
-        layers_layout = QVBoxLayout(layers_box)
-        layers_btns = QHBoxLayout()
-        for label, slot in (("All", self._layers_all), ("None", self._layers_none)):
-            b = QPushButton(label)
-            b.clicked.connect(slot)
-            layers_btns.addWidget(b)
-        layers_layout.addLayout(layers_btns)
-        self.color_buttons = {}
-        self.layer_checks = {}
-        for name in self.canvas.colors:
-            row = QHBoxLayout()
-            btn = QPushButton("\u25a0")
-            btn.setFixedSize(26, 22)
-            btn.setStyleSheet(
-                "QPushButton{ border:none; color:%s; font-weight:bold; %s}"
-                % (_qcolor(self.canvas.colors[name]), UI_FONT)
-            )
-            btn.clicked.connect(lambda _=False, n=name: self._pick_color(n))
-            cbox = QCheckBox(name)
-            cbox.setChecked(True)
-            cbox.toggled.connect(lambda on, n=name: self._toggle_layer(n, on))
-            self.color_buttons[name] = btn
-            self.layer_checks[name] = cbox
-            row.addWidget(btn)
-            row.addWidget(cbox, 1)
-            layers_layout.addLayout(row)
+# The 15 class checkboxes are gone. They were not disjoint -- a point is
+        # in 2.9 of them on average -- so unticking one usually left its points
+        # selected by another, and what it changed reliably was their COLOUR
+        # rather than the selection. The eight that anyone reached for are named
+        # filters now (prime(), semiprime(), squarefree(), ...), the rest are
+        # one line of rule away, and the rule field expresses all of them. The
+        # Omega ramp is the colour scheme and does not depend on them.
 
         # View Mode goes straight into the bar as a segmented control, and each
         # button carries the coordinate system's own name rather than an index:
@@ -690,6 +660,29 @@ class VolumeWindow(QMainWindow):
             "View mode: the three coordinates each mode plots. Also switch live "
             "with the number keys 1-%d." % len(names))
 
+        # Which count the colour ramp encodes. It was a checkbox above the Omega level
+        # picker and it is the one thing from that popover that survives: it
+        # paints and does not filter, so there is no rule that replaces it. It
+        # sits with the display modes below, which are the other two painting
+        # decisions, so it is built before the cluster that holds all three.
+        self.color_count_cb = QCheckBox("Colour by distinct primes (omega)")
+        self.color_count_cb.setToolTip(
+            "Which prime-factor count the colour ramp encodes.\n\n"
+            "Unchecked (the default) colours by Omega, the total number of prime "
+            "factors counting repeats: 8 = 2^3, 12 = 2^2*3 and 30 = 2*3*5 are all "
+            "Omega 3 and share one colour, and so do any three factors however "
+            "they are arranged.\n\n"
+            "Checked colours by omega, the number of distinct primes, which "
+            "separates those three into 1, 2 and 3 -- at the cost of collapsing "
+            "8 = 2^3 and 4 = 2^2 onto one colour instead, since both have a "
+            "single distinct prime.\n\n"
+            "It changes the painting only: the rule field and the z axis are "
+            "untouched. In the Separation view the z axis is Omega, so height "
+            "and colour can show different counts there."
+        )
+        self.color_count_cb.setChecked(False)
+        self.color_count_cb.toggled.connect(self._on_color_count)
+
         # Display Mode. There are exactly two renderings of ONE filter now, so
         # these radios say what each one does with it rather than naming an
         # interaction: Filter draws the selected points and nothing else,
@@ -711,105 +704,13 @@ class VolumeWindow(QMainWindow):
         display_group.addButton(self.mode_showhide)
         display_group.addButton(self.mode_highlight)
         self.display_cluster = self._add_bar_cluster(
-            [self.mode_showhide, self.mode_highlight],
-            "How the highlight is drawn. Focus shows the reduced set normally "
+            [self.mode_showhide, self.mode_highlight, self.color_count_cb],
+            "How the points are painted. Focus shows the reduced set normally "
             "and turns the highlighted points white; Context fades the reduced "
             "set and lets them shine. What is selected comes from the rule "
             "field: filter() reduces, highlight() marks within the reduced set.")
         self.mode_showhide.toggled.connect(self._on_display_mode)
         self.mode_highlight.toggled.connect(self._on_display_mode)
-
-        div_box = QGroupBox("Divisibility")
-        div_grid = QGridLayout(div_box)
-        div_grid.addWidget(QLabel("n = a (mod m):"), 0, 0)
-        self.mod_m = QSpinBox()
-        self.mod_m.setRange(0, 1000000)
-        self.mod_m.setValue(0)
-        self.mod_m.setToolTip("m >= 2 to filter n mod m == a  (0: off)")
-        self.mod_m.valueChanged.connect(self._on_mod_m_change)
-        self.mod_a = QSpinBox()
-        self.mod_a.setRange(0, 1000000)
-        self.mod_a.setValue(0)
-        self.mod_a.valueChanged.connect(self._on_filter_change)
-        div_grid.addWidget(self.mod_m, 0, 1)
-        div_grid.addWidget(self.mod_a, 0, 2)
-        div_grid.addWidget(QLabel("d | n:"), 1, 0)
-        self.div_d = QSpinBox()
-        self.div_d.setRange(0, 1000000)
-        self.div_d.setValue(0)
-        self.div_d.setToolTip("d >= 2 to filter n divisible by d  (0: off)")
-        self.div_d.valueChanged.connect(self._on_filter_change)
-        div_grid.addWidget(self.div_d, 1, 1)
-
-        om_box = QGroupBox("Omega Layers (visible levels)")
-        om_box.setToolTip(
-            "Filter on the total number of prime factors, Omega = sum of "
-            "exponents. Ticked levels go into the query as 'Omega in {...}'; "
-            "ticking all of them is no filter at all, and unticking all of them "
-            "drops the Omega condition rather than blanking the view. "
-            "The composed query is shown in the status line at the bottom."
-        )
-        self.om_layout = QGridLayout(om_box)
-        # Which count the colour ramp encodes, above the level pickers that
-        # filter on the same two quantities. It lives here rather than beside
-        # either picker alone because it is a choice between them, and the
-        # omega picker is a separate popover, so the Omega one is where a user
-        # whose points are coloured by Omega will be looking.
-        self.color_count_cb = QCheckBox("Colour by distinct primes (omega)")
-        self.color_count_cb.setToolTip(
-            "Which prime-factor count the colour ramp encodes.\n\n"
-            "Unchecked (the default) colours by Omega, the total number of prime "
-            "factors counting repeats: 8 = 2^3, 12 = 2^2*3 and 30 = 2*3*5 are all "
-            "Omega 3 and share one colour, and so do any three factors however "
-            "they are arranged.\n\n"
-            "Checked colours by omega, the number of distinct primes, which "
-            "separates those three into 1, 2 and 3 -- at the cost of collapsing "
-            "8 = 2^3 and 4 = 2^2 onto one colour instead, since both have a "
-            "single distinct prime.\n\n"
-            "It changes the painting only: the filter, the two level pickers and "
-            "the z axis are untouched. In the Separation view the z axis is "
-            "Omega, so height and colour can show different counts there."
-        )
-        self.color_count_cb.setChecked(False)
-        self.color_count_cb.toggled.connect(self._on_color_count)
-        self.om_layout.addWidget(self.color_count_cb, 0, 0, 1, 8)
-        buttons = QHBoxLayout()
-        for label, slot in (("All", self._omega_all), ("None", self._omega_none)):
-            b = QPushButton(label)
-            b.clicked.connect(slot)
-            buttons.addWidget(b)
-        self.om_layout.addLayout(buttons, 1, 0, 1, 8)
-        self._populate_omega_checks()
-        self._omega_timer = QTimer(self)
-        self._omega_timer.setSingleShot(True)
-        self._omega_timer.setInterval(120)
-        self._omega_timer.timeout.connect(self._on_omega_change)
-
-        # Small-omega sub-layers, keyed on the number of distinct prime
-        # factors. Independent of the big-Omega layers above, so you can hide
-        # e.g. every squarefree-ish omega=6 sheet while keeping all of Omega=7.
-        w_box = QGroupBox("omega Sub-layers (visible levels)")
-        w_box.setToolTip(
-            "Filter on the number of distinct prime factors, omega = 1..%d. "
-            "Independent of the big-Omega layers above: a squarefree-ish "
-            "omega=6 sheet can be excluded while every Omega=7 point stays. "
-            "Ticked levels go into the query as 'omega in {...}'; ticking all "
-            "of them is no filter. Shown in the status line at the bottom."
-            % self.engine.w_max
-        )
-        self.omsub_layout = QGridLayout(w_box)
-        w_buttons = QHBoxLayout()
-        for label, slot in (("All", self._omega_sub_all),
-                            ("None", self._omega_sub_none)):
-            b = QPushButton(label)
-            b.clicked.connect(slot)
-            w_buttons.addWidget(b)
-        self.omsub_layout.addLayout(w_buttons, 0, 0, 1, 8)
-        self._populate_omega_sub_checks()
-        self._omega_sub_timer = QTimer(self)
-        self._omega_sub_timer.setSingleShot(True)
-        self._omega_sub_timer.setInterval(120)
-        self._omega_sub_timer.timeout.connect(self._on_omega_sub_change)
 
         # Navigation: one control, the mode toggle between Regular and
         # Free-Fly. Pan and Reset used to sit beside it and both are gone, for
@@ -1051,14 +952,10 @@ class VolumeWindow(QMainWindow):
         # cell's default layout, not copied: the group boxes are built
         # unattached above, so this only decides their parent.
         POPOVER_LABELS = {
-            "Classes": "Class",
-            "Divisibility": "Div",
-            "Omega Layers (visible levels)": "Omega",
-            "omega Sub-layers (visible levels)": "omega",
             "Fibre": "Fibre",
             "Datasets / Series": "Data",
         }
-        all_groups = (layers_box, div_box, om_box, w_box, fiber_box, ds_box)
+        all_groups = (fiber_box, ds_box)
         for group in all_groups:
             label = POPOVER_LABELS.get(group.title())
             if label is None:
@@ -1351,9 +1248,6 @@ class VolumeWindow(QMainWindow):
                 engine.set_preset(int(doc["preset_idx"]))
             if doc.get("highlight"):
                 engine.set_highlight_mode(True)
-            div = doc.get("divisibility")
-            if div and len(div) == 3:
-                engine.set_divisibility(*[int(v) for v in div])
             text = doc.get("rule_text") or ""
             if text and engine.evaluate_rule(text) is None:
                 return False       # a stale rule: do not half-restore
@@ -1902,52 +1796,10 @@ class VolumeWindow(QMainWindow):
                                    int(PICK_RADIUS_PX), PICK_CYCLE_KEY_HELP))
         self.insp_label.setText("\n".join(lines))
 
-    def _pick_color(self, name):
-        cur = self.canvas.colors[name]
-        cur = np.asarray(cur, dtype=float)
-        cur_rgb = np.clip(cur[:3] * 255.0, 0, 255)
-        cur_alpha = int(cur[3] * 255) if cur.size > 3 else 255
-        q = QColorDialog.getColor(
-            QColor(int(cur_rgb[0]), int(cur_rgb[1]), int(cur_rgb[2]), cur_alpha),
-            self,
-            name,
-        )
-        if not q.isValid():
-            return
-        rgb = np.array([q.red(), q.green(), q.blue()], dtype=float) / 255.0
-        alpha = q.alpha() / 255.0
-        self.canvas.colors[name] = np.append(rgb, alpha)
-        self.color_buttons[name].setStyleSheet(
-            "QPushButton{ border:none; color:%s; font-weight:bold; %s}"
-            % (_qcolor(np.append(rgb, alpha)), UI_FONT)
-        )
-        self._refresh_focus()
-
-    def _toggle_layer(self, name, on):
-        self.engine.visible[name] = on
-        self._refresh_focus()
-
-    def _layers_all(self):
-        for cb in self.layer_checks.values():
-            cb.setChecked(True)
-
-    def _layers_none(self):
-        for cb in self.layer_checks.values():
-            cb.setChecked(False)
-
     def _on_display_mode(self, *_):
         self.engine.set_highlight_mode(self.mode_highlight.isChecked())
         self._refresh_focus()
         self.canvas.reset_view()
-
-    def _on_filter_change(self, *_):
-        self.engine.set_divisibility(self.mod_m.value(), self.mod_a.value(), self.div_d.value())
-        self._refresh_focus()
-        self.canvas.reset_view()
-
-    def _on_mod_m_change(self, value):
-        self.mod_a.setMaximum(max(0, value - 1))
-        self._on_filter_change()
 
     def _apply_fiber(self):
         n_val = self.fiber_spin.value()
@@ -2123,57 +1975,6 @@ class VolumeWindow(QMainWindow):
                 "QPushButton{ border:none; color:%s; font-weight:bold; %s}"
                 % (_qcolor(self.engine.fibre_colors[name]), UI_FONT))
         self._refresh_focus()
-    def _populate_omega_checks(self):
-        """(Re)build the Omega level checkboxes for the current omega_range.
-
-        The old boxes are reparented to None, not just deleteLater()ed.
-        deleteLater defers to the event loop, so between the call and the next
-        processEvents the previous generation is still a child of the popover
-        and still reports isVisible() -- with geometry from a layout that no
-        longer applies. That doubled the popover's checkbox count on every
-        rebuild and put stale boxes at the same point, where the popover
-        hit-test check found them outside their own panel. It only became
-        reachable once a dataset switch could trigger a rebuild mid-session.
-        """
-        for z, cb in list(getattr(self, "omega_checks", {}).items()):
-            self.om_layout.removeWidget(cb)
-            cb.setParent(None)
-            cb.deleteLater()
-        self.omega_checks = {}
-        for z in range(1, self.engine.omega_range + 1):
-            cb = QCheckBox(str(z))
-            cb.setChecked(z in self.engine.omega_layers)
-            cb.setFixedWidth(40)
-            cb.toggled.connect(self._schedule_omega)
-            self.omega_checks[z] = cb
-        r, c = 2, 0
-        for z in sorted(self.omega_checks):
-            self.om_layout.addWidget(self.omega_checks[z], r, c)
-            c += 1
-            if c >= 8:
-                r += 1
-                c = 0
-
-    def _populate_omega_sub_checks(self):
-        """(Re)build the small-omega sub-layer checkboxes for the current w_max."""
-        for w, cb in list(getattr(self, "omega_sub_checks", {}).items()):
-            self.omsub_layout.removeWidget(cb)
-            cb.setParent(None)
-            cb.deleteLater()
-        self.omega_sub_checks = {}
-        for w in range(1, self.engine.w_max + 1):
-            cb = QCheckBox(str(w))
-            cb.setChecked(w in self.engine.omega_sub_layers)
-            cb.setFixedWidth(40)
-            cb.toggled.connect(self._schedule_omega_sub)
-            self.omega_sub_checks[w] = cb
-        r, c = 1, 0
-        for w in sorted(self.omega_sub_checks):
-            self.omsub_layout.addWidget(self.omega_sub_checks[w], r, c)
-            c += 1
-            if c >= 8:
-                r += 1
-                c = 0
 
     @staticmethod
     def _parse_ints(text):
@@ -2593,8 +2394,6 @@ class VolumeWindow(QMainWindow):
         # The fibre sets and series need their *definitions* carried, not just
         # their visibility: a new FilterEngine has neither, and carrying the tick
         # state alone left "six" silently gone after a switch.
-        vis = {name: bool(old.visible.get(name, True))
-               for name, _ in old._classes}
         fib_defs = {name: (rec["text"], rec["mode"],
                             old.fibre_colors.get(name),
                             old.fibre_visible.get(name, True))
@@ -2603,9 +2402,6 @@ class VolumeWindow(QMainWindow):
                            old.series_colors.get(name),
                            old.series_visible.get(name, True))
                     for name, vals in old.series.items()}
-        om = set(old.omega_layers)
-        omw = set(old.omega_sub_layers)
-        div = (old.mod_m, old.mod_a, old.div_d)
         fib_n = getattr(old, "fiber_n", None)
         rule_text = old.rule_text
         highlight = old.highlight_mode
@@ -2615,9 +2411,6 @@ class VolumeWindow(QMainWindow):
         self.engine = engine
         self.canvas.rebind(engine)
 
-        for name, on in vis.items():
-            if name in engine.visible:
-                engine.visible[name] = on
         # series first, and through carry_series rather than add_dataset: a
         # series is carried as a *selection*, and add_dataset would re-append
         # every member that lies beyond the new carrier's range.  Going from the
@@ -2636,9 +2429,6 @@ class VolumeWindow(QMainWindow):
                 print("rebind: fibre set %r not carried: %s" % (name, exc))
                 continue
             engine.fibre_visible[name] = on
-        engine.set_divisibility(*div)
-        engine.set_omega_layers(om & set(range(1, engine.omega_range + 1)))
-        engine.set_omega_sub_layers(omw & set(range(1, engine.w_max + 1)))
         # a fibre set's membership is a property of the carrier, so it is
         # recomputed from the carried text against the new one
         engine.rebind_fibres()
@@ -2661,24 +2451,7 @@ class VolumeWindow(QMainWindow):
                 % (engine.fiber_n, engine.fiber_size,
                    ", ".join(str(x) for x in engine.fiber_members[:30])))
 
-        # widgets that mirror engine state.
-        #
-        # The spin boxes come first, and before _refresh_bounds, because the
-        # spin boxes are the authority: _on_filter_change calls
-        # set_divisibility from them, and _refresh_bounds ends by calling
-        # _on_filter_change. Syncing after it meant the rebind set the engine
-        # to the carried congruence, _refresh_bounds read 0 out of the widgets
-        # and wrote that back, and the congruence was gone. Signals are blocked
-        # so the three intermediate refreshes do not fire.
-        for w, v in ((self.mod_m, engine.mod_m),
-                     (self.mod_a, engine.mod_a),
-                     (self.div_d, engine.div_d)):
-            w.blockSignals(True)
-            w.setValue(int(v))
-            w.blockSignals(False)
         self._refresh_bounds()
-        self._populate_omega_checks()
-        self._populate_omega_sub_checks()
         for name in list(self.engine.fibres):
             self._add_fibre_row(name)
         self._refresh_fibre_rows()
@@ -2712,19 +2485,13 @@ class VolumeWindow(QMainWindow):
         # here would silently turn a cleared fibre box back into a preselected
         # n_min every time the carrier grows.
         self.fiber_spin.setRange(0, min(hi, 2_147_483_647))
-        old_om = len(self.omega_checks)
-        if old_om != self.engine.omega_range:
-            self._populate_omega_checks()
-        old_omw = len(self.omega_sub_checks)
-        if old_omw != self.engine.w_max:
-            self._populate_omega_sub_checks()
         for name in list(self.engine.series):
             self._add_series_row(name)
             rows = self.series_rows.get(name)
             if rows:
                 rows["count"].setText("%d" % int(self.engine.series[name].size))
         self._update_base_label()
-        self._on_filter_change()
+        self._refresh_focus()
 
     def _update_base_label(self):
         self.base_label.setText(
@@ -2771,23 +2538,6 @@ class VolumeWindow(QMainWindow):
         except Exception as exc:
             self.ds_status.setText("Reload failed: %s" % exc)
 
-    def _omega_all(self):
-        for cb in self.omega_checks.values():
-            cb.setChecked(True)
-
-    def _omega_none(self):
-        for cb in self.omega_checks.values():
-            cb.setChecked(False)
-
-    def _schedule_omega(self, _=None):
-        self._omega_timer.start()
-
-    def _on_omega_change(self):
-        layers = {z for z, cb in self.omega_checks.items() if cb.isChecked()}
-        self.engine.set_omega_layers(layers)
-        self._refresh_focus()
-        self.canvas.reset_view()
-
     def _on_color_count(self, on):
         """Repaint with the other prime-factor count.
 
@@ -2800,23 +2550,6 @@ class VolumeWindow(QMainWindow):
         """
         self.engine.set_color_count("omega" if on else "Omega")
         self.canvas.repaint_colors(self.rule_edit.text())
-
-    def _omega_sub_all(self):
-        for cb in self.omega_sub_checks.values():
-            cb.setChecked(True)
-
-    def _omega_sub_none(self):
-        for cb in self.omega_sub_checks.values():
-            cb.setChecked(False)
-
-    def _schedule_omega_sub(self, _=None):
-        self._omega_sub_timer.start()
-
-    def _on_omega_sub_change(self):
-        layers = {w for w, cb in self.omega_sub_checks.items() if cb.isChecked()}
-        self.engine.set_omega_sub_layers(layers)
-        self._refresh_focus()
-        self.canvas.reset_view()
 
     def _apply_preset(self, idx):
         """Switch to a view preset, ignoring out-of-range indices."""

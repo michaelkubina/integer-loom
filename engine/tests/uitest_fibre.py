@@ -265,12 +265,13 @@ def _picker(win, chk):
     # --- the switch carries the filter across -----------------------------
     e = win.engine
     e.set_rule_text("is_semiprime")
-    e.set_divisibility(4, 1, 0)
-    e.set_omega_layers({2, 3})
     e.set_fibre("uitest-carry", "{2^3, 3^3}", mode="starts")
     e.add_dataset("uitest-carry-series", [6, 28, 1722, 66198])
-    before = dict(rule=e.rule_text, div=(e.mod_m, e.mod_a, e.div_d),
-                  om=sorted(e.omega_layers), rows=len(e.n),
+    # The carried keys are the ones that still have a control: the rule, the
+    # fibre set and the series. Divisibility and the Omega level pickers used to
+    # be here and are gone, so they are no longer part of "the whole filter" --
+    # what is left is all of it.
+    before = dict(rule=e.rule_text, rows=len(e.n),
                   fib="uitest-carry" in e.fibres, ser="uitest-carry-series" in e.series)
     # Switch to the SMALLEST other loadable set -- the hard direction, and the one
     # that caught the carried-series leak.  This used to pick the largest set so
@@ -288,15 +289,14 @@ def _picker(win, chk):
         return
     ok = win._load_dataset(str(other["path"]))
     e2 = win.engine
-    after = dict(rule=e2.rule_text, div=(e2.mod_m, e2.mod_a, e2.div_d),
-                 om=sorted(e2.omega_layers), rows=len(e2.n),
+    after = dict(rule=e2.rule_text, rows=len(e2.n),
                  fib="uitest-carry" in e2.fibres,
                  ser="uitest-carry-series" in e2.series)
     chk("a dataset switch carries the whole filter across",
-        ok and all(before[k] == after[k] for k in ("rule", "div", "om", "fib", "ser"))
+        ok and all(before[k] == after[k] for k in ("rule", "fib", "ser"))
         and after["rows"] == other["rows"],
-        "%s -> %s" % ({k: before[k] for k in ("rule", "div", "om", "fib", "ser")},
-                      {k: after[k] for k in ("rule", "div", "om", "fib", "ser")}))
+        "%s -> %s" % ({k: before[k] for k in ("rule", "fib", "ser")},
+                      {k: after[k] for k in ("rule", "fib", "ser")}))
     # The row count alone is not enough: a leak that happened to land inside the
     # new carrier would satisfy it.  Assert no row lies outside the new base.
     _stray = sorted(set(int(v) for v in e2.n) - set(range(2, 2 + other["rows"])))

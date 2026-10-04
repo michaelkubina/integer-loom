@@ -29,8 +29,8 @@ prime-factor distribution and alias; $K$ reads the distribution's
 lopsidedness and does not.
 
 - **3-D volume** — mode 0 plots $M_1$, mode 1 plots $M_2$
-- **Filters** — fifteen default classes from the loader flags, plus lazily
-  cached custom expressions, composable in layers
+- **Filters** — one rule field, `filter()` and `highlight()`, over the loader
+  columns and the eight named filters (`prime()`, `semiprime()`, …)
 - **Named sets** — series and fibre stores for integers and fibre text
 - **Metrics** — on-demand rows for integers beyond the loaded carrier
 - **Sessions** — persisted state

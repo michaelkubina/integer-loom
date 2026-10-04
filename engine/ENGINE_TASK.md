@@ -1,0 +1,204 @@
+# Engine tasks
+
+Planned work, in phases. Each phase is independently shippable and ends with both
+suites green. Nothing here is built; this file records the order and the reason.
+
+Scope: `engine/`. The dataset schema is a separate question, tracked in
+`DATASET_SCHEMA_DRAFT.md`.
+
+## The four ideas
+
+1. **Dynamic dataset expansion** — a user drops in a CSV of extra fields keyed by
+   `n`, and those columns become searchable.
+2. **A named filter registry** — reusable filters as names: `squarefree` expands to
+   an expression, so a rule reads `squarefree and n % 3 == 0`.
+3. **Two searches** — one narrows the visible set, one highlights within it.
+4. **A straighter UI** — fewer controls, because the search language already
+   expresses what the controls duplicate.
+
+Order: 2 → 1 → 3 → 4. The registry is pure addition and unlocks the rest; the UI
+reduction comes last so nothing is removed before a replacement exists.
+
+## What already exists
+
+Established by reading the code, not assumed:
+
+| need | already there | where |
+| --- | --- | --- |
+| append rows + recompute metrics | `add_dataset(name, values)` | `filter_engine.py:425` |
+| register a set without appending rows | `carry_series(name, values)` | `filter_engine.py:437` |
+| a set as a rule-language callable | `in_series('name')` | `filter_engine.py:1169` |
+| one composed expression for all filtering | `focus_expression()` | `filter_engine.py:713` |
+| the mask every consumer uses | `focus_mask()` | `filter_engine.py:793` |
+| expression caching, invalidated by epoch | `(text, self._rule_epoch)` | `filter_engine.py:1196` |
+| AST-level rewrite, not string substitution | `_transform(tree)` | `filter_engine.py:920` |
+| a second *visual* layer | `backdrop_layer` | `vispy_canvas.py:920` |
+| on-demand metrics for rows not in the file | `metrics_for(values)` | `metrics.py` |
+
+Two of these are closer to the target than they look. `focus_expression()` already
+returns the whole filter state as one readable string, so a filter is fully
+expressible as text today. And `in_series` already *is* a tagged custom field —
+a series is a one-column dataset with a name.
+
+## Phase 1 — Named filter registry
+
+Macros for the rule language. Ships alone; changes no existing behaviour.
+
+1. **Call syntax.** A macro is written with parentheses: `prime()`,
+   `semiprime()`. The parentheses are the signal, and they cost nothing: the
+   evaluator already parses `prime()` today and returns `None` for it, so the
+   call namespace is entirely unoccupied. A bare `prime` is a column reference
+   and stays one.
+2. **Store.** A registry of `name -> expression`, persisted as text beside
+   `series/`. Ship with defaults the engine already agrees with — each one
+   checked against the class it replaces, on the 100k carrier:
+
+   | macro | body | rows | equals the engine class |
+   | --- | --- | --- | --- |
+   | `prime()` | `K == 0` | 9,592 | `Primes`, exactly |
+   | `squarefree()` | `omega == Omega` | 60,793 | the flag, not the class — see below |
+   | `semiprime()` | `Omega == 2` | 23,378 | `Semiprimes`, exactly |
+
+   `squarefree()` returns the whole squarefree set, 60,793 rows, while the
+   engine's *Square-free Composites* class is 51,201. Both are correct; they
+   answer different questions, and the macro is the more fundamental one.
+3. **Expand at the AST, not the string.** Expand the call into the parsed tree
+   of its body, so `squarefree() and n % 3 == 0` gets precedence right for
+   free. `_transform` already rewrites nodes in place.
+4. **No nesting.** A macro body may not call another macro. Not enforced by
+   refusing — simply not offered. Deferred; see the idea pool.
+5. **One forbidden-name list.** A macro name may not collide with a column, a
+   class identifier, or a function the language already provides. The functions
+   are a short, fixed set: `isin`, `in_series`, `in_fibre`, `in_fiber`,
+   `rank_in`, `local_max`, `local_min`, `next_gap`, and the builtins `len`,
+   `abs`, `min`, `max`, `sum`, `float`, `int`. One list, checked on registration.
+6. **Expose to the namespace.** So `help`, `rule_visible_names` and the rule
+   editor's completion all see macros the way they see classes today.
+7. **Document them in the help screen.** They belong in `LANGUAGE_NOTES`, beside
+   the existing warnings, with their expansions shown.
+8. **Bump the epoch when the registry changes**, so a redefinition cannot be
+   served from `_expr_cache`.
+
+Decided:
+
+- No nested macros, from day one. Deferred, not forbidden.
+- No shadowing. One forbidden-name list, covering columns, classes and
+  functions.
+
+Open only on ordering: whether macro names live in the help screen's function
+table (alongside `isin`) or in their own section beside `LANGUAGE_NOTES`.
+
+### Idea pool
+
+Deferred deliberately, recorded so they are not relitigated:
+
+- **Nested macros.** `squarefree()` calling another macro. Safe once a cycle
+  guard exists, but it makes expansion order part of the contract.
+- **Parameterised macros** — `divides(3)`, `is_between(100, 200)`. Genuinely
+  useful and a much larger job than a fixed registry: the body is no longer a
+  constant, so it has to be a function evaluated per row rather than a mask
+  computed once.
+- **Macro shadowing a column**, if it is ever wanted, as an explicit opt-in
+  rather than a default.
+
+## Phase 2 — Dynamic dataset expansion
+
+User-supplied columns, searchable. The series case becomes a special case of this.
+
+1. **Load and align.** Read a CSV keyed by `n`, align it onto the carrier, and
+   inject each column into the rule namespace under its own name.
+2. **Clip to the carrier.** A user dataset naming integers outside `2..N` is
+   clipped to the carrier, and the dialog says how many were dropped. Clipping is
+   enough for now; `carry_series`'s docstring records what extending cost once —
+   re-materialising carried members left 20666 rows where the 1k carrier has 999,
+   with the previous dataset still on screen. Extending, or asking per load, is
+   deferred to the idea pool.
+3. **Name collisions are refused, at load.** A custom column may be named `n` or
+   nothing else: no default-dataset column, no class identifier, no rule
+   function, no macro. The same forbidden-name list as phase 1, reused. A
+   collision is a load-time error naming both sides, never a silent override.
+4. **Missing keys are not zero.** A field absent for some `n` must be *missing*,
+   not `False`. A silent `False` reads as "the filter found nothing" instead of
+   "the data is not there".
+5. **Persist like a series.** Same store shape, so a user dataset reloads on
+   launch and round-trips through a session.
+6. **Reuse the loader's alias resolution**, so a user CSV may spell a column the
+   way the engine already accepts.
+
+Decided: clip to the carrier; refuse name collisions.
+
+### Idea pool
+
+- **Extending the carrier** rather than clipping, or asking per load. Clipping is
+  enough for now; the failure that motivates the alternative is recorded in
+  `carry_series`.
+- **A user dataset that replaces the carrier** rather than extending it.
+
+## Phase 3 — Two searches
+
+One filter, one highlight. The visual half exists; the second mask does not.
+
+1. **Add `highlight_expression()`**, mirroring `focus_expression()`. Returns
+   `None` when the highlight is off, so an empty highlight means "no
+   highlighting", not "highlight nothing" — the same distinction
+   `focus_expression` already draws between an unticked group and an empty
+   selection.
+2. **Evaluate it against the filtered set**, not the whole carrier:
+   `focus & highlight`.
+3. **A third render layer.** Focus-only points, then focus ∩ highlight over a
+   backdrop of the rest of the focus. `backdrop_layer` is the existing precedent.
+4. **Invalidate both masks** through the same epoch.
+
+The point of the split is that the two searches have two purposes: **filter**
+decides what exists, **highlight** decides what is marked inside it.
+
+Watch: picking currently follows the focus, and the backdrop is deliberately not
+pickable. A highlight layer must decide whether it is pickable, and the answer
+should be written down rather than inherited.
+
+### Parked
+
+`rank_in`, `local_max`, `local_min` and `next_gap` are documented as reading the
+current focus, so a second search would silently change what a rank means. They
+are unused so far, so the question is deferred rather than answered — the
+functions stay, and the two-search work does not touch their semantics.
+
+### Idea pool
+
+- **What the comparative functions compare against** once there are two searches.
+- **Highlight pickability**, if the answer in step 4 turns out to be wrong.
+
+## Phase 4 — Straighter UI
+
+The reduction. Only once 1–3 ship, so no capability is lost in the gap.
+
+1. **Inventory each control against the language.** For every one, write the
+   expression that reproduces it, or record that it cannot be. A control with no
+   expression is a capability the language lacks, and that is a finding, not an
+   argument for keeping it.
+2. **Fold the level pickers and the divisibility dials** into the rule field as
+   editable terms, keeping the composed expression readable.
+3. **Keep the mode toggle** (`Filter` / `Highlight`) — it becomes the switch
+   between the two searches rather than a rendering choice.
+4. **A dataset picker** for user-defined datasets, and a filter list for the
+   registry.
+5. **Leave the snap cluster and the rule field's validity reporting alone.** Both
+   earn their place; see `UI_RULES.md`.
+
+## Risks
+
+| risk | mitigation |
+| --- | --- |
+| A user column shadows a canonical one | refused at load, naming both sides (phase 2, step 3) |
+| A missing key reads as `False` | missing stays missing (phase 2, step 4) |
+| Clipping silently loses rows | the dialog reports how many were dropped |
+| A macro name shadows a column or function | refused at registration, from one list (phase 1, step 5) |
+| UI reduced before replacements exist | phase 4 is last and gated on 1–3 |
+| Two searches blur into one purpose | stated at the top of phase 3: filter decides what exists, highlight decides what is marked |
+
+## Out of scope
+
+The dataset schema itself — which fields the default datasets carry — is a
+separate question in `DATASET_SCHEMA_DRAFT.md`. The idea that a numeric field
+should be dropped when the language can derive it (`is_squarefree` from
+`omega == Omega`) belongs there, not here.

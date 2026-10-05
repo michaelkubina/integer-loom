@@ -956,6 +956,7 @@ class VolumeWindow(QMainWindow):
             "Datasets / Series": "Data",
         }
         all_groups = (fiber_box, ds_box)
+        self._build_userdata_section(ds_box)
         for group in all_groups:
             label = POPOVER_LABELS.get(group.title())
             if label is None:
@@ -1304,24 +1305,49 @@ class VolumeWindow(QMainWindow):
                 engine.set_preset(int(doc["preset_idx"]))
             if doc.get("highlight"):
                 engine.set_highlight_mode(True)
-            text = doc.get("rule_text") or ""
-            if text and engine.evaluate_rule(text) is None:
-                return False       # a stale rule: do not half-restore
-            if text:
-                self.rule_edit.setText(text)
         except Exception:
             return False
         for i, btn in enumerate(self.mode_buttons):
             btn.setChecked(i == engine.preset_idx)
         self.mode_highlight.setChecked(engine.highlight_mode)
+        # The rule is checked against the engine BEFORE the user datasets go
+        # back in, so a session that names a field from a file which has since
+        # been deleted is refused whole rather than restored as a rule that
+        # cannot parse. Re-apply the files, then re-check the rule: the two
+        # orderings are not equivalent, and only the second one is correct.
+        self._apply_session_userdata(doc.get("userdata") or [])
+        text = doc.get("rule_text") or ""
+        if text and engine.evaluate_rule(text) is None:
+            self._set_rule_status("invalid rule", False)
+            return False
+        if text:
+            self.rule_edit.setText(text)
         self._refresh_focus()
         return True
+
+    def _apply_session_userdata(self, names):
+        """Re-apply the user datasets the last session had applied.
+
+        Tick the row rather than calling set_user_columns, so the folder is read
+        the same way either way and a file that has since been deleted un-ticks
+        itself instead of raising.
+        """
+        wanted = {str(n) for n in names}
+        for name, row in list(self.ud_rows.items()):
+            row["cbox"].setChecked(name in wanted)
 
     def _save_session(self):
         """Record the query and view state. Never raises; a session is a nicety."""
         try:
             from session_store import save_session
-            save_session(self.engine, {"dataset": self.dataset_path or ""})
+            save_session(self.engine, {
+                "dataset": self.dataset_path or "",
+                # Which user datasets were applied. The files are found by
+                # scanning the folder, so without this a session that had three
+                # columns loaded came back with none -- the same loss a series
+                # used to suffer.
+                "userdata": list(self.engine.user_dataset_names()),
+            })
         except Exception:
             pass
 
@@ -2186,6 +2212,122 @@ class VolumeWindow(QMainWindow):
     # hung. On failure the current carrier is kept -- a half-loaded one would
     # be worse than a refused switch, and the user has to be able to keep
     # working with what they had.
+
+    def _build_userdata_section(self, host):
+        """The user-dataset section, above the dataset picker.
+
+        A separate section rather than more rows in the picker: the picker asks
+        "which carrier?", this asks "which of my own columns?", and a user file
+        in a carrier row would be loaded as a carrier and fail on a missing K.
+
+        The FILE is the store. There is no save here and no dialog to build one
+        -- you write the CSV, drop it in engine/userdata/, and tick it. So the
+        only controls are Read folder and the checkbox per file, and a refusal
+        says what was wrong with the file rather than offering to fix it.
+        """
+        from dataset_loader import USERDATA_DIR
+
+        title = QLabel("Your datasets  —  n plus your own fields")
+        title.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
+        host.layout().insertWidget(host.layout().count(), title)
+        row = QHBoxLayout()
+        read = QPushButton("Read folder")
+        read.setToolTip(
+            "Rescan engine/userdata/ for .csv files. A file needs `n` and at "
+            "least one field of your own; it is matched to the carrier by n, "
+            "and an n the carrier does not carry is left out rather than "
+            "computed. Nothing is loaded by this.")
+        read.clicked.connect(self._read_userdata)
+        row.addWidget(read)
+        row.addStretch(1)
+        self._ud_layout = QVBoxLayout()
+        host.layout().addLayout(row)
+        host.layout().addLayout(self._ud_layout)
+        self.ud_rows = {}
+        self.ud_status = QLabel("")
+        self.ud_status.setWordWrap(True)
+        self.ud_status.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
+        host.layout().addWidget(self.ud_status)
+        self.ud_dir = USERDATA_DIR
+        self._read_userdata()
+
+    def _read_userdata(self):
+        """Rescan engine/userdata/ and rebuild the checkbox rows."""
+        from dataset_loader import list_userdata
+        for row in self.ud_rows.values():
+            self._destroy_row(self._ud_layout, row["row"])
+        self.ud_rows = {}
+        try:
+            found = list_userdata(self.ud_dir)
+        except Exception as exc:
+            self.ud_status.setText("Could not read the folder: %s" % exc)
+            return 0
+        applied = set(self.engine.user_dataset_names())
+        for info in found:
+            self._add_userdata_row(info, info["name"] in applied)
+        if not found:
+            self.ud_status.setText(
+                "No .csv in engine/userdata/. A file is `n` plus one or more "
+                "fields of your own; each row is matched to the carrier by n.")
+        else:
+            self.ud_status.setText(
+                "%d file(s), %d applied." % (len(found), len(applied)))
+        return len(found)
+
+    def _add_userdata_row(self, info, applied):
+        name = info["name"]
+        if name in self.ud_rows:
+            return
+        row = QHBoxLayout()
+        fields = ", ".join(info["columns"])
+        label = name if info["ok"] else "%s   not usable" % name
+        cbox = QCheckBox(label)
+        cbox.setToolTip(info["reason"] or (
+            "%s\nfields: %s\n\neach row is matched to the carrier by n"
+            % (info["path"], fields or "none")))
+        cbox.setEnabled(bool(info["ok"]))
+        cbox.setChecked(bool(applied) and bool(info["ok"]))
+        cbox.toggled.connect(
+            lambda on, p=info["path"]: self._toggle_userdata(p, on))
+        row.addWidget(cbox, 1)
+        self._ud_layout.addLayout(row)
+        self.ud_rows[name] = {"row": row, "cbox": cbox, "info": info}
+
+    def _toggle_userdata(self, path, on):
+        """Apply or drop a user dataset, and say what the alignment cost.
+
+        The report is the point. A user file that names 50,000 integers and the
+        carrier carries 999 leaves 999 values and drops 49,001, and a filter over
+        the field would quietly select far fewer rows than the file suggests. So
+        the count is stated rather than left to be discovered by a rule returning
+        nothing.
+        """
+        from dataset_loader import load_userdata, UserDataError
+
+        name = Path(path).stem
+        try:
+            if on:
+                res = load_userdata(path, carrier_n=self.engine.n,
+                                    reserved=self.engine.reserved_rule_names())
+                # The loader reads; the engine aligns, because it holds the
+                # carrier and re-derives on every carrier change.
+                self.engine.set_user_columns(name, res["n"], res["columns"])
+                dropped = len(res["skipped"])
+                self.ud_status.setText(
+                    "%s: %d field(s), %d value(s) placed%s"
+                    % (name, res["n_fields"], len(res["placed"]),
+                       "" if not dropped else
+                       ", %d n not in the carrier and left out" % dropped))
+            else:
+                self.engine.remove_user_dataset(name)
+                self.ud_status.setText("%s dropped." % name)
+        except UserDataError as exc:
+            self.ud_rows[name]["cbox"].blockSignals(True)
+            self.ud_rows[name]["cbox"].setChecked(False)
+            self.ud_rows[name]["cbox"].blockSignals(False)
+            self.ud_status.setText(str(exc))
+            return
+        self._refresh_focus()
 
     def _read_datasets(self):
         """Rescan the dataset folder, validate each file, apply the name rule."""

@@ -226,6 +226,96 @@ def _catalog(win, chk):
         "series=%s" % list(win.engine.series))
 
 
+def _userdata(win, chk):
+    """The user-dataset section: listed, ticked, queryable, and undone.
+
+    The folder is redirected to a temp dir for the duration and every row is
+    unticked afterwards, so this cannot leave a column behind in the real
+    userdata/ -- the same rule the series section follows.
+    """
+    import pandas as pd
+    import numpy as np
+
+    tmp = Path(tempfile.mkdtemp(prefix="uitest-userdata-"))
+    real_dir = win.ud_dir
+    try:
+        pd.DataFrame({"n": [6, 28, 561, 1722],
+                      "udelta": [1.5, 2.5, 3.5, 4.5],
+                      "ulab": list("wxyz")}).to_csv(tmp / "probe.csv", index=False)
+        pd.DataFrame({"n": [6]}).to_csv(tmp / "nofields.csv", index=False)
+        win.ud_dir = tmp
+        win._read_userdata()
+        app = win._app if hasattr(win, "_app") else None
+
+        chk("the userdata folder is listed, with the unusable one marked",
+            set(win.ud_rows) == {"probe", "nofields"}
+            and win.ud_rows["probe"]["cbox"].isEnabled()
+            and not win.ud_rows["nofields"]["cbox"].isEnabled(),
+            "rows=%s enabled=%s"
+            % (sorted(win.ud_rows),
+               {k: v["cbox"].isEnabled() for k, v in win.ud_rows.items()}))
+
+        win.ud_rows["probe"]["cbox"].setChecked(True)
+        m = win.engine.evaluate_rule("udelta > 0")
+        # Two halves, and the second is the one that matters. udelta > 0 passes
+        # even with the mask dropped, because the absent rows carry 0.0 and so
+        # fail the test anyway. The negation is what tells them apart: absent
+        # must not satisfy it, and a dropped mask makes all 99,999 select.
+        _le = win.engine.evaluate_rule("udelta <= 0")
+        chk("ticking a user dataset makes its fields queryable at once",
+            m is not None and int(m.sum()) == 4
+            and int(win.engine.evaluate_rule("ulab == 'w'").sum()) == 1
+            # absent rows must not satisfy the negation of the test
+            and _le is not None and int(_le.sum()) == 0
+            and "placed" in win.ud_status.text(),
+            "udelta=%s udelta<=0=%s status=%r"
+            % ("None" if m is None else int(m.sum()),
+               "None" if _le is None else int(_le.sum()),
+               win.ud_status.text()))
+
+        # The report is the claim: a user file naming 10^12 says so rather than
+        # silently dropping it.
+        pd.DataFrame({"n": [6, 10 ** 12], "far": [1.0, 2.0]}).to_csv(
+            tmp / "far.csv", index=False)
+        win._read_userdata()
+        win.ud_rows["far"]["cbox"].setChecked(True)
+        chk("an n the carrier lacks is reported, not silently dropped",
+            "not in the carrier" in win.ud_status.text()
+            and int(win.engine.evaluate_rule("far > 0").sum()) == 1,
+            "status=%r rows=%s"
+            % (win.ud_status.text(),
+               "None" if win.engine.evaluate_rule("far > 0") is None
+               else int(win.engine.evaluate_rule("far > 0").sum())))
+
+        # A file that cannot be used un-ticks itself and says why, rather than
+        # leaving a checked box for something that did not load.
+        pd.DataFrame({"n": [6, 7], "sigma": [1.0, 2.0]}).to_csv(
+            tmp / "collide.csv", index=False)
+        win._read_userdata()
+        win.ud_rows["collide"]["cbox"].setChecked(True)
+        chk("a file that collides is refused, un-ticked, and says why",
+            not win.ud_rows["collide"]["cbox"].isChecked()
+            and "sigma" in win.ud_status.text() and "Rename" in win.ud_status.text()
+            and "collide" not in win.engine.user_dataset_names(),
+            "checked=%s status=%r datasets=%s"
+            % (win.ud_rows["collide"]["cbox"].isChecked(),
+               win.ud_status.text(), win.engine.user_dataset_names()))
+
+        for name in list(win.ud_rows):
+            win.ud_rows[name]["cbox"].setChecked(False)
+        chk("unticking takes the fields back out",
+            win.engine.user_dataset_names() == []
+            and win.engine.evaluate_rule("udelta > 0") is None,
+            "datasets=%s status=%r"
+            % (win.engine.user_dataset_names(), win.ud_status.text()))
+    finally:
+        win.ud_dir = real_dir
+        for name in list(win.engine.user_dataset_names()):
+            win.engine.remove_user_dataset(name)
+        win._read_userdata()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def _picker(win, chk):
     from dataset_loader import list_datasets, sanitize_name
 
@@ -254,6 +344,8 @@ def _picker(win, chk):
         sanitize_name("My 100k Set") == "My-100k-Set"
         and " " not in sanitize_name("carmichael numbers"),
         "sanitize=%r" % sanitize_name("carmichael numbers"))
+
+    _userdata(win, chk)
 
     # --- the switch carries the filter across -----------------------------
     e = win.engine

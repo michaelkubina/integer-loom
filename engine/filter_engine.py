@@ -287,6 +287,22 @@ class FilterEngine:
         self.highlight_mode = False
         self.preset_idx = 0
         self.color_count = "Omega"
+        # Columns from a user dataset, {field: MaskedArray over the carrier},
+        # masked where the file said nothing. Separate from self.data on purpose:
+        # nothing here may ever overwrite a canonical column, and the refusal at
+        # load is what guarantees that. A mask, not NaN, because a missing value
+        # must read as absent -- NaN compares False under `>` but True under
+        # `!=`, so a negated rule would select every row that has no data.
+        self.user_columns = {}
+        # The sparse truth: {field: (n_values, raw_values)} as the file gave
+        # them. The dense masked column is DERIVED from this and the carrier's n,
+        # never the other way round, so every carrier change re-derives it by
+        # lookup and cannot leave a column at the old length. That failure is not
+        # hypothetical: _append_rows loops over the keys metrics_for returned,
+        # so a column added by hand kept 99,999 rows while n grew to 100,001,
+        # and every rule naming it then compared mismatched arrays and answered
+        # None -- which reads as "invalid rule" rather than as a broken column.
+        self.user_data = {}
         # Named filters live in macros/macros.json, loaded here. The kind is not
         # decoration: a default is immutable, so the registry has to know which
         # is which on every call rather than only at load time.
@@ -336,6 +352,7 @@ class FilterEngine:
         self.n_max = int(self.n.max())
         self.omega_range = int(self.data["Z"].max())
         self.w_max = int(self.data["omega"].max())
+        self._realign_user_columns()
         # Both are keyed on the factorization list, which just changed shape.
         self._forget_carrier_caches()
         if self.fiber_mask is not None:
@@ -615,6 +632,75 @@ class FilterEngine:
             self.fibre_visible[name] = (not self.fibre_visible[name]
                                         if on is None else bool(on))
             self._bump_rule_epoch()
+
+    def set_user_columns(self, name, n_values, columns):
+        """Register a user dataset's columns, keyed by the n they describe.
+
+        `n_values` is the file's own key column and `columns` is {field: values}
+        in the same order. The dense per-carrier arrays are derived from these,
+        so storing them is cheap and switching carrier cannot desynchronise them.
+        Refuses a field name a rule already uses: a canonical column, a macro or
+        a rule function. Refusing rather than overwriting is the point -- a user
+        dataset never replaces a canonical field.
+        """
+        n_values = np.asarray(n_values, dtype=np.int64)
+        others = {f for other, (_n, fs) in self.user_data.items() if other != str(name)
+                  for f in fs}
+        for field in columns:
+            if field in self.reserved_rule_names() or field in self.macros:
+                raise ValueError(
+                    "%r is already a name a rule can use. Rename the field; a "
+                    "user dataset never replaces a canonical one." % field)
+            if field in others:
+                # user_columns is keyed by field name alone, so two datasets
+                # offering the same field would silently share one column, and
+                # dropping either would take the other's field with it.
+                raise ValueError(
+                    "%r is already a field of another user dataset. Rename it; "
+                    "two datasets cannot both provide %r." % (field, field))
+        self.user_data[str(name)] = (n_values,
+                                     {f: np.asarray(v) for f, v in columns.items()})
+        self._realign_user_columns()
+        return len(columns)
+
+    def remove_user_dataset(self, name):
+        """Drop a user dataset. Its columns leave the namespace with it."""
+        if str(name) in self.user_data:
+            del self.user_data[str(name)]
+            self._realign_user_columns()
+            return True
+        return False
+
+    def user_dataset_names(self):
+        return sorted(self.user_data)
+
+    def _realign_user_columns(self):
+        """Re-derive every dense user column against the current carrier.
+
+        A lookup, never an append: an n the carrier does not carry gets no value
+        and is counted, because materialising it through metrics_for would be an
+        expensive, unrequested computation for a point nobody is looking at.
+        Called after every carrier change, so a column can never be left at the
+        previous carrier's length.
+        """
+        cols = {}
+        for _name, (n_values, fields) in self.user_data.items():
+            # user n -> the user's own row. The carrier is walked below, so the
+            # lookup has to be keyed by the FILE's key, not the carrier's: keyed
+            # the other way round every carrier row matches and the user's array
+            # gets indexed with a carrier position.
+            at = {int(v): i for i, v in enumerate(n_values)}
+            for field, raw in fields.items():
+                col = np.ma.masked_array(
+                    np.zeros(len(self.n), dtype=raw.dtype),
+                    mask=np.ones(len(self.n), dtype=bool))
+                for row, value in enumerate(self.n):
+                    src = at.get(int(value))
+                    if src is not None:
+                        col[row] = raw[src]
+                cols[field] = col
+        self.user_columns = cols
+        self._bump_rule_epoch()
 
     def rebind_fibres(self):
         """Recompute every fibre set's members against the current carrier.
@@ -1294,9 +1380,8 @@ class FilterEngine:
         ns["local_max"] = lambda v, p: self.local_extremum(v, p, want_max=True)
         ns["local_min"] = lambda v, p: self.local_extremum(v, p, want_max=False)
         ns["next_gap"] = self.next_gap
-        for series_name, series_arr in self.series.items():
-            if series_name.isidentifier() and series_name not in ns:
-                ns[series_name] = np.isin(d["n"], series_arr)
+        for name, col in self.user_columns.items():
+            ns[name] = col
         return ns
 
     def evaluate_rule(self, text):
@@ -1316,7 +1401,12 @@ class FilterEngine:
             result = eval(compile(tree, "<rule>", "eval"), dict(RULE_NAMESPACE), ns)
         except Exception:
             return None
-        arr = np.asarray(result)
+        # filled(False) before asarray, because asarray on a MaskedArray DROPS
+        # the mask and hands back the underlying data -- every absent row would
+        # then read as whatever filler the column carried. Filling False is the
+        # only safe default: an absent value satisfies no condition, including
+        # the negation of one.
+        arr = np.asarray(np.ma.filled(result, False))
         if arr.dtype == bool:
             mask = arr
         elif np.issubdtype(arr.dtype, np.number):

@@ -317,6 +317,18 @@ def build_html(engine, debounce_ms=250):
         "empty field with no set defined is <i>no filter</i> and selects "
         "everything; a selection with nothing in it is still reachable, by "
         "writing a rule that matches nothing.</p>")
+    add("<p>Three kinds of thing are named here, and the shape tells them "
+        "apart. <code>delta</code> is a field, <code>delta()</code> is a named "
+        "filter, and <code>in_series('delta')</code> is a series. A series and "
+        "a field may therefore share a name: each shape finds its own.</p>")
+    if engine.user_dataset_names():
+        add("<p>Your own fields, from the user datasets applied: %s. A field "
+            "covers only the <i>n</i> its file names; every other row is "
+            "missing, and a missing value satisfies nothing -- not even the "
+            "negation of a test, so <code>not (field &gt; 1)</code> will not "
+            "select a row you have no data for.</p>"
+            % ", ".join("<code>%s</code>" % esc(c)
+                        for c in sorted(engine.user_columns)))
 
     add("<h2>The language</h2>")
     add("<p>A rule is a Python expression evaluated once over the whole column "
@@ -408,19 +420,13 @@ def build_html(engine, debounce_ms=250):
     if engine.series:
         rows = []
         for name in sorted(engine.series):
-            if name.isidentifier():
-                call = ("<code>%s</code>, or <code>in_series('%s')</code>"
-                        % (esc(name), esc(name)))
-            else:
-                call = "<code>in_series('%s')</code>" % esc(name)
-            rows.append((esc(name), call,
+            rows.append((esc(name), "<code>in_series('%s')</code>" % esc(name),
                          "%d" % int(engine.series_mask(name).sum())))
         add(_table([("width='26%'", "Series"), ("width='46%'", "Call"),
                     ("", "Rows")], rows))
     else:
-        add("<p>No series open. A pasted set of integers becomes one, and if the "
-            "name is a valid Python identifier it can be used bare as well as "
-            "through <code>in_series</code>.</p>")
+        add("<p>No series open. A pasted set of integers becomes one, and is "
+            "reached through <code>in_series</code>.</p>")
     if engine.fibres:
         add(_table([("width='22%'", "Fibre set"), ("width='16%'", "Mode"),
                     ("width='34%'", "Call"), ("", "Rows")],

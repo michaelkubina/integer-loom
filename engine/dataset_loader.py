@@ -294,6 +294,118 @@ def list_datasets(directory=None):
     return [probe(p) for p in sorted(d.glob("*.csv")) if p.is_file()]
 
 
+class UserDataError(RuntimeError):
+    pass
+
+
+# The folder user datasets are read from. Separate from DATASETS_DIR on purpose:
+# probe() demands the whole carrier schema and would refuse an `n,field` file
+# outright, so one folder cannot hold both shapes without teaching probe() to
+# tell them apart. Split by location instead of by guessing from a header.
+USERDATA_DIR = Path(__file__).resolve().parent / "userdata"
+
+
+def list_userdata(directory=None):
+    """Every .csv in the userdata folder, described but not loaded.
+
+    Cheap: header and dtypes only, so a folder of large files can be listed.
+    """
+    d = Path(directory) if directory is not None else USERDATA_DIR
+    if not d.is_dir():
+        return []
+    return [probe_userdata(p) for p in sorted(d.glob("*.csv")) if p.is_file()]
+
+
+def probe_userdata(path):
+    """Describe a candidate user dataset WITHOUT loading its values.
+
+    Returns {name, path, ok, missing, columns, reason}. `ok` needs only `n` and
+    one more column -- the opposite of probe(), which demands the whole carrier
+    schema and would refuse a user file outright.
+
+    Cheap on purpose: header and dtypes only, no row read. The userdata folder is
+    scanned on every reload, and reading every row of every file to list it is the
+    thing this exists to avoid.
+    """
+    p = Path(path)
+    out = {"name": p.stem, "path": p, "ok": False, "missing": [],
+           "columns": [], "reason": None}
+    try:
+        head = pd.read_csv(p, nrows=0)
+    except Exception as exc:
+        out["reason"] = "unreadable: %s: %s" % (type(exc).__name__, exc)
+        return out
+    cols = [c for c in head.columns if c != "n"]
+    out["columns"] = cols
+    if "n" not in head.columns:
+        out["missing"] = ["n"]
+    if not cols:
+        out["missing"] = out["missing"] + ["(at least one field)"]
+    out["ok"] = not out["missing"]
+    return out
+
+
+def load_userdata(path, carrier_n=None, reserved=()):
+    """Read a user dataset into masked columns aligned onto the carrier.
+
+    A user dataset is `n` plus one or more fields of any dtype pandas infers. It
+    is keyed by `n`, and it is NOT a carrier: it may cover a sparse subset, and
+    it may name integers the carrier does not carry.
+
+    Alignment is a LOOKUP, never an append. An `n` the carrier lacks gets no
+    value and is counted in `skipped`; it is never materialised through
+    metrics_for, because computing K(n) for a ten-digit integer is expensive and
+    the user asked for a filter column, not for new points. This is the whole
+    reason user data cannot be `add_dataset`.
+
+    Every column comes back as a MaskedArray over the carrier's rows, masked
+    where the file said nothing. Missing must stay missing: a `False` reads as
+    "the filter found nothing" rather than "the data is not there", and NaN
+    fails differently under `!=` than a mask does.
+
+    Refuses: no `n`; no field beyond it; a duplicate `n`; a field name that is
+    reserved (a canonical column, a rule function or a macro). Each with its
+    reason, because the alternative is a column that loads and then cannot be
+    used.
+    """
+    p = Path(path)
+    head = probe_userdata(p)
+    if not head["ok"]:
+        raise UserDataError("%s: needs %s" % (p.name, " and ".join(head["missing"])))
+    df = pd.read_csv(p)
+    n = df["n"].to_numpy(dtype=np.int64)
+
+    dup = pd.Index(n).duplicated()
+    if bool(dup.any()):
+        # First-wins would silently pick a value the user did not intend, and
+        # there is no way to tell afterwards which row was taken.
+        bad = sorted({int(v) for v in n[dup]})
+        raise UserDataError("%s: %d value(s) of n appear twice, e.g. %s. Each n "
+                            "may appear once." % (p.name, int(dup.sum()),
+                                                  bad[:5]))
+    collisions = [c for c in head["columns"] if c in set(reserved)]
+    if collisions:
+        raise UserDataError("%s: %s %s already a name a rule can use. Rename the "
+                            "field; a user dataset never replaces a canonical one."
+                            % (p.name, ", ".join(collisions[:5]),
+                               "are" if len(collisions) > 1 else "is"))
+
+    if carrier_n is None:
+        raise UserDataError("%s: no carrier to align onto" % p.name)
+    carrier_set = {int(v) for v in np.asarray(carrier_n, dtype=np.int64)}
+
+    # The FILE's n and values, untouched. Alignment belongs to the engine, which
+    # holds the carrier and re-derives the columns whenever it changes; doing it
+    # here too would mean two answers to the same question, and they would be
+    # computed against whatever carrier happened to be current at load time.
+    cols = {name: df[name].to_numpy() for name in head["columns"]}
+    placed = [int(v) for v in n if int(v) in carrier_set]
+    skipped = [int(v) for v in n if int(v) not in carrier_set]
+    return {"name": p.stem, "path": p, "columns": cols, "n": n,
+            "placed": placed, "skipped": skipped,
+            "n_fields": len(head["columns"])}
+
+
 def sanitize_name(name):
     """A dataset filename stem using the project's dash convention.
 

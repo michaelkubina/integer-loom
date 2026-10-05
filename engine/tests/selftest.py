@@ -1870,6 +1870,173 @@ def run(engine, data):
        (lambda r: r is not None and int(r.sum()) == 3)
        (engine.evaluate_rule("in_series('giuga') and n >= 1000")),
        "n>=1000 members: 1722, 66198, 8589869056")
+
+    # ---- user datasets -------------------------------------------------
+    # Three shapes must be disjoint, which is the whole reason a user field can
+    # share a name with a series: `delta` is a field, `prime()` a macro, and a
+    # series is only ever reached through a call. The bare-name series injection
+    # was the one thing that broke it, and a field/series name clash used to be
+    # decided by injection order -- silently.
+    from dataset_loader import load_userdata, UserDataError
+    import pandas as _pd
+    import tempfile as _tf
+    _ud = _tf.mkdtemp()
+    _path = _ud + "/probe.csv"
+    _udn = np.array([6, 28, 561, 1722])
+    _pd.DataFrame({"n": _udn,
+                   "delta": [1.5, 2.5, 3.5, 4.5],
+                   "mflag": [True, False, True, False],
+                   "mlab": list("wxyz")}).to_csv(_path, index=False)
+    _res = load_userdata(_path, carrier_n=engine.n,
+                         reserved=engine.reserved_rule_names())
+    engine.set_user_columns("probe", _res["n"], _res["columns"])
+    engine.add_dataset("delta", [6, 28, 1722])
+    _rows = np.flatnonzero(np.isin(engine.n, _udn))
+
+    def _carried(rule):
+        """Rows a rule selects, restricted to the user dataset's n."""
+        m = engine.evaluate_rule(rule)
+        return np.flatnonzero(m)[np.isin(np.flatnonzero(m), _rows)]
+    _spot = [(r, int(engine.n[r]), _want[int(engine.n[r])])
+             for r in _rows]
+    ck("a user field lands on the carrier rows its n names",
+       engine.evaluate_rule("delta > 0") is not None
+       and int(engine.evaluate_rule("delta > 0").sum()) == len(_udn)
+       # Sorted by n, the values must ascend with it. A reversed or shifted
+       # alignment would still select 4 rows and pass a bare count.
+       and list(_udn) == sorted(_udn)
+       and bool((np.diff(_carried("delta > 2")) > 0).all()),
+       "placed=%s skipped=%s carried=%s"
+       % (_res["placed"], _res["skipped"], _carried("delta > 2").tolist()))
+
+    # The three shapes, with a field and a series of the SAME name.
+    _by_field = engine.evaluate_rule("delta > 0")
+    _by_series = engine.evaluate_rule("in_series('delta')")
+    ck("a field and a series may share a name, and each shape finds its own",
+       _by_field is not None and _by_series is not None
+       and int(_by_field.sum()) == len(_udn)
+       and int(_by_series.sum()) == 3
+       and "delta" in engine.rule_namespace()
+       and int(np.asarray(_by_field).sum()) != int(np.asarray(_by_series).sum()),
+       "field=%s series=%s" % ("None" if _by_field is None else int(_by_field.sum()),
+                               "None" if _by_series is None else int(_by_series.sum())))
+
+    # An absent value must be absent, not False and not NaN. NaN fails the test
+    # here but passes `!=`, so a negated rule would select every row that has no
+    # data -- the exact inversion the mask exists to prevent.
+    _zero = np.array([0.0, 4.0, 5.0, 6.0])
+    engine.set_user_columns("zeroprobe", _udn, {"z": _zero})
+    _eq0 = engine.evaluate_rule("z == 0")
+    _ne0 = engine.evaluate_rule("z != 0")
+    ck("absent is absent: not selected by a test, nor by its negation",
+       _eq0 is not None and _ne0 is not None
+       # z==0 finds the one real zero and no absent row.
+       and int(_eq0.sum()) == 1 and int(np.flatnonzero(_eq0)[0]) == _rows[0]
+       # z!=0 finds the three present non-zero values and no absent row. NaN
+       # fails this: it compares False under == but True under !=.
+       and int(_ne0.sum()) == 3,
+       "z==0 -> %s, z!=0 -> %d (expect 1 and 3)"
+       % ("None" if _eq0 is None else int(_eq0.sum()),
+          -1 if _ne0 is None else int(_ne0.sum())))
+
+    # Every dtype the loader can produce has to be usable, because a field that
+    # loads and then cannot be asked anything is worse than a refusal.
+    _dtypes = engine.evaluate_rule("mlab == 'w'")
+    _flag = engine.evaluate_rule("mflag")
+    ck("int, float, bool and string fields are all usable in a rule",
+       _dtypes is not None and int(_dtypes.sum()) == 1
+       and _flag is not None and int(_flag.sum()) == 2,
+       "mlab=%s mflag=%s" % ("None" if _dtypes is None else int(_dtypes.sum()),
+                             "None" if _flag is None else int(_flag.sum())))
+
+    # The append case is checked at the very end of run(), because an append
+    # cannot be undone and the checks below count exactly how far the carrier
+    # has grown.
+
+    # An n the carrier does not carry is left out and counted, never computed.
+    _far = _ud + "/far.csv"
+    _pd.DataFrame({"n": [6, 10 ** 12], "big": [1.0, 2.0]}).to_csv(_far, index=False)
+    _fres = load_userdata(_far, carrier_n=engine.n,
+                          reserved=engine.reserved_rule_names())
+    _nmax = int(engine.n_max)
+    ck("an n outside the carrier is skipped and counted, never materialised",
+       _fres["placed"] == [6] and _fres["skipped"] == [10 ** 12]
+       and engine.n_max == _nmax,
+       "placed=%s skipped=%s n_max=%d" % (_fres["placed"], _fres["skipped"], _nmax))
+
+    # The three refusals, each naming its reason.
+    _refused = {}
+    for _label, _cols, _expect in (
+            ("no n", {"delta": [1.0]}, "n"),
+            ("no field", None, "field"),
+            ("duplicate n", None, "twice"),
+            ("reserved name", None, "never replaces")):
+        _bad = "%s/_bad.csv" % _ud
+        if _cols is None:
+            if _label == "no field":
+                _pd.DataFrame({"n": [6, 7]}).to_csv(_bad, index=False)
+            elif _label == "duplicate n":
+                _pd.DataFrame({"n": [6, 6, 7], "d": [1.0, 2.0, 3.0]}).to_csv(
+                    _bad, index=False)
+            else:
+                _pd.DataFrame({"n": [6, 7], "sigma": [1.0, 2.0]}).to_csv(
+                    _bad, index=False)
+        else:
+            _pd.DataFrame(_cols).to_csv(_bad, index=False)
+        try:
+            load_userdata(_bad, carrier_n=engine.n,
+                          reserved=engine.reserved_rule_names())
+            _refused[_label] = "ACCEPTED"
+        except UserDataError as exc:
+            _refused[_label] = "ok" if _expect in str(exc) else "wrong reason: %s" % exc
+    ck("every malformed user file is refused, each with its reason",
+       all(v == "ok" for v in _refused.values()),
+       "; ".join("%s=%s" % kv for kv in _refused.items()))
+
+    # Removal must take the columns with it, or a dropped dataset would keep
+    # filtering.
+    engine.remove_user_dataset("probe")
+    ck("dropping a user dataset takes its fields out of the namespace",
+       "probe" not in engine.user_dataset_names()
+       and engine.evaluate_rule("mlab == 'w'") is None
+       # delta survives as the SERIES of the same name; it is the FIELD that is
+       # gone, which is the whole claim: the two never shared storage.
+       and "delta" in engine.series
+       and engine.evaluate_rule("delta > 0") is None
+       and engine.evaluate_rule("in_series('delta')") is not None,
+       "datasets=%s mlab=%s bare-delta=%s in_series=%s"
+       % (engine.user_dataset_names(),
+          "None" if engine.evaluate_rule("mlab == 'w'") is None else "STILL THERE",
+          "None" if engine.evaluate_rule("delta > 0") is None else "STILL THERE",
+          "None" if engine.evaluate_rule("in_series('delta')") is None else "ok"))
+
+    # A canonical column and a macro may not be shadowed. A SERIES may be: that
+    # overlap is the point of the three shapes, and it is already asserted above
+    # for delta. Two user datasets offering the same field is a different case
+    # and is refused, because user_columns is keyed by field name alone.
+    _clash = {}
+    for _nm in ("sigma", "prime", "in_series"):
+        try:
+            engine.set_user_columns("clash", _res["n"], {_nm: np.ones(len(_udn))})
+            _clash[_nm] = "ACCEPTED"
+        except ValueError:
+            _clash[_nm] = "refused"
+    try:
+        # "z" is zeroprobe's field, still registered.
+        engine.set_user_columns("clash2", _res["n"], {"z": np.ones(len(_udn))})
+        _clash["another dataset's field"] = "ACCEPTED"
+    except ValueError:
+        _clash["another dataset's field"] = "refused"
+    ck("a canonical column, a macro or another dataset's field is refused",
+       all(v == "refused" for v in _clash.values())
+       and "clash" not in engine.user_dataset_names()
+       and "clash2" not in engine.user_dataset_names(),
+       "; ".join("%s=%s" % kv for kv in _clash.items()))
+
+    engine.remove_dataset("delta")
+    engine.remove_user_dataset("zeroprobe")
+    import shutil as _shutil
+    _shutil.rmtree(_ud, ignore_errors=True)
     ck("appended row metrics correct",
        _series_row_ok(engine, rows0),
        "rows=%d after grow" % (len(engine.n) - rows0))
@@ -1881,6 +2048,37 @@ def run(engine, data):
     ck("series removed",
        "giuga" not in engine.series and int(engine.series_mask("giuga").sum()) == 0)
     ck("carrier rows retained after remove", len(engine.n) == rows0 + 1)
+
+    # A user column has to survive an append. It did not, and not loudly:
+    # _append_rows loops over the keys metrics_for returned, so a column added by
+    # hand kept the old length while n grew, and every rule naming it then
+    # compared mismatched arrays and answered None -- which the status line
+    # reports as "invalid rule".
+    #
+    # Last, because an append cannot be undone and every check above counts rows.
+    _udn2 = np.array([6, 28, 561, 1722])
+    engine.set_user_columns("appendprobe", _udn2,
+                            {"adelta": np.array([1.5, 2.5, 3.5, 4.5])})
+    _len_before = len(engine.user_columns["adelta"])
+    engine.add_dataset("append-grow", [8589869057])
+    try:
+        # Guarded, because the failure this guards against is a broadcast error
+        # rather than a wrong number, and an exception here would abort the suite
+        # and lose every later check's result.
+        _after = engine.evaluate_rule("adelta > 0")
+    except Exception as _exc:
+        _after = None
+        print("     append probe raised %s: %s" % (type(_exc).__name__, _exc))
+    ck("a user column survives an append, which used to break it silently",
+       len(engine.user_columns["adelta"]) == len(engine.n)
+       and len(engine.user_columns["adelta"]) == _len_before + 1
+       and _after is not None and int(_after.sum()) == len(_udn2),
+       "n=%d column=%d before=%d rule=%s"
+       % (len(engine.n), len(engine.user_columns["adelta"]), _len_before,
+          "None" if _after is None else int(_after.sum())))
+    engine.remove_user_dataset("appendprobe")
+    engine.remove_dataset("append-grow")
+
     print("selftest %s" % ("OK" if not fails else "FAILED (%d)" % len(fails)))
     if fails:
         for name in fails:

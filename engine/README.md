@@ -35,16 +35,8 @@ lopsidedness and does not.
 - **Metrics** — on-demand rows for integers beyond the loaded carrier
 - **Sessions** — persisted state
 
-Planned, in [`ENGINE_TASK.md`](ENGINE_TASK.md), in four phases:
-
-- **Named filters** — reusable filters as call-syntax names: `semiprime()`
-  expands to `Omega == 2`. A user column cannot shadow a canonical name.
-- **Dynamic dataset expansion** — a user-supplied CSV keyed by $n$ contributes
-  searchable columns; a series is the one-column case of this.
-- **Two searches** — one filters, one highlights within the result.
-- **A straighter UI** — controls give way to the search language.
-
-None of it is built.
+Open work is in [`ENGINE_TASK.md`](ENGINE_TASK.md): macro persistence and a macro
+dialog, then dynamic dataset expansion, then a dataset picker and filter list.
 
 Two invariants the test suite pins, worth knowing before changing anything:
 the default preset is the moment-fibre projection $(M_1, K, M_2)$, and
@@ -64,7 +56,7 @@ $M_1 = \ln n$ so that $\exp(M_1) = n$ reconstructs the carrier.
 | `session_store.py` | session persistence |
 | `tests/selftest.py`, `tests/uitest.py`, `tests/uitest_*.py` | the headless suite, the UI test entry point, and its 13 per-area modules |
 | `datasets/` | the canonical carriers, symlinked as [`datasets/`](../datasets) |
-| `ENGINE_TASK.md` | planned work, in phases — not built |
+| `ENGINE_TASK.md` | open work, and why it is ordered that way |
 | `DATASET_SCHEMA_WIP.md` | schema inventory and open decisions — work in progress, not a specification |
 
 [`UI_RULES.md`](UI_RULES.md) covers the interface conventions.

@@ -390,6 +390,40 @@ def _picker(win, chk):
         [6, 28, 1722, 66198],
         "stray rows=%s series=%s"
         % (_stray[:8], sorted(e2.series.get("uitest-carry-series", []))))
+
+    # A user dataset must survive the switch too, or the columns a rule was
+    # written against vanish and the rule reads as "invalid rule". Carried as
+    # the sparse key, never the derived column: the derived column is the old
+    # carrier's length, which is the bug this closes.
+    from dataset_loader import load_userdata, load_dataset
+    from filter_engine import FilterEngine
+    import pandas as pd
+    _udb = tempfile.mkdtemp(prefix="uitest-carry-ud-")
+    _udpath = "%s/carry.csv" % _udb
+    _udn = [6, 28, 1722, 66198, 8589869056]
+    pd.DataFrame({"n": _udn, "cf": [1.0, 2.0, 3.0, 4.0, 5.0]}).to_csv(
+        _udpath, index=False)
+    _r = load_userdata(_udpath, carrier_n=win.engine.n,
+                       reserved=win.engine.reserved_rule_names())
+    # On the CURRENT engine: _load_dataset above replaced it, and rebind reads
+    # self.engine, not the `e` captured before the switch.
+    win.engine.set_user_columns("uitest-carry-ud", _r["n"], _r["columns"])
+    _before = int(win.engine.evaluate_rule("cf > 0").sum())
+    win.rebind(FilterEngine(load_dataset(str(other["path"]))))
+    _after = win.engine.evaluate_rule("cf > 0")
+    _new_n = {int(v) for v in win.engine.n}
+    _expect = sum(1 for v in _udn if v in _new_n)
+    chk("a user dataset is carried across a carrier switch, and re-aligned",
+        "uitest-carry-ud" in win.engine.user_dataset_names()
+        and len(win.engine.user_columns.get("cf", [])) == len(win.engine.n)
+        and _after is not None and int(_after.sum()) == _expect
+        and _expect <= _before
+        and "carried onto the new carrier" in win.ud_status.text(),
+        "before=%d after=%s expect=%d datasets=%s status=%r"
+        % (_before, "None" if _after is None else int(_after.sum()), _expect,
+           win.engine.user_dataset_names(), win.ud_status.text()[:60]))
+    win.engine.remove_user_dataset("uitest-carry-ud")
+    shutil.rmtree(_udb, ignore_errors=True)
     chk("the switched carrier is rectangular, and Omega was re-ranged",
         all(len(v) == len(e2.n) for k, v in e2.data.items()
             if hasattr(v, "__len__") and not isinstance(v, (str, bytes)))

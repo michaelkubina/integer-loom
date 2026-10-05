@@ -2408,10 +2408,10 @@ class VolumeWindow(QMainWindow):
         """Swap the carrier, on a worker thread. Returns True on success.
 
         Everything the filter is made of is carried across: the rule text, the
-        mode, the preset, the class selection, the level pickers, divisibility,
-        the isocline, the rays and the series. The level pickers are clamped
-        rather than trusted -- a level ticked on the 1M set may not exist on a
-        smaller one, and a smaller set has levels the larger one never had.
+        mode, the preset, the user datasets, the isocline, the rays and the
+        series. A user dataset is re-aligned by lookup rather than trusted --
+        a column may name integers the smaller carrier does not carry, and
+        those are dropped and reported rather than materialised.
         """
         from dataset_loader import load_dataset
         if getattr(self, "_loading", False):
@@ -2570,8 +2570,8 @@ class VolumeWindow(QMainWindow):
         """Adopt a different carrier, carrying the whole filter across.
 
         Everything the user has set is kept -- the rule text, the mode, the
-        preset, the point size, which classes are ticked, the level pickers,
-        divisibility, the isocline, the rays and the series -- because a
+        preset, the point size, which user datasets are applied, the isocline, the
+        rays and the series -- because a
         dataset switch is a comparison, and a comparison where the filter reset
         itself is not one.
 
@@ -2600,6 +2600,12 @@ class VolumeWindow(QMainWindow):
                            old.series_colors.get(name),
                            old.series_visible.get(name, True))
                     for name, vals in old.series.items()}
+        # The user datasets' sparse key and values, not their derived columns.
+        # Carrying the columns would carry the OLD carrier's length; the new
+        # engine re-derives them from this against its own n, which is the one
+        # thing a switch can do to them.
+        ud_defs = {name: (n_vals, fields)
+                   for name, (n_vals, fields) in old.user_data.items()}
         fib_n = getattr(old, "fiber_n", None)
         rule_text = old.rule_text
         highlight = old.highlight_mode
@@ -2630,6 +2636,26 @@ class VolumeWindow(QMainWindow):
         # a fibre set's membership is a property of the carrier, so it is
         # recomputed from the carried text against the new one
         engine.rebind_fibres()
+        # Same for a user dataset, and the count of what the new carrier does
+        # not carry is reported rather than left to be discovered by a rule
+        # matching nothing.
+        ud_carried, ud_dropped = [], []
+        for name, (n_vals, fields) in ud_defs.items():
+            try:
+                engine.set_user_columns(name, n_vals, fields)
+            except ValueError as exc:
+                print("rebind: user dataset %r not carried: %s" % (name, exc))
+                continue
+            carrier = {int(v) for v in engine.n}
+            ud_carried.append(name)
+            ud_dropped.append(sum(1 for v in n_vals if int(v) not in carrier))
+        if ud_carried:
+            self.ud_status.setText(
+                "%s carried onto the new carrier%s"
+                % (", ".join(ud_carried),
+                   "" if not any(ud_dropped) else
+                   "; %d value(s) the new carrier lacks were dropped"
+                   % sum(ud_dropped)))
         engine.set_highlight_mode(highlight)
         engine.set_preset(preset)
         engine.set_color_count(color_count)

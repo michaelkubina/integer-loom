@@ -109,9 +109,6 @@ Not to be relitigated without a reason:
 
 ## Idea pool
 
-- **Parameterised macros** — `divides(3)`, `is_between(100, 200)`. Much larger than a
-  fixed registry: the body is no longer a constant, so it must be a function evaluated
-  per row rather than a mask computed once.
 - **Extending the carrier** rather than clipping, or asking per load. Clipping is enough
   for now.
 - **`rank_in`, `local_max`, `local_min`, `next_gap`** are parked in the namespace and

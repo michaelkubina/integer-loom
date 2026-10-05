@@ -36,8 +36,7 @@ lopsidedness and does not.
 - **Metrics** — on-demand rows for integers beyond the loaded carrier
 - **Sessions** — persisted state
 
-Open work is in [`ENGINE_TASK.md`](ENGINE_TASK.md): a dialog for editing a named
-filter, and a combo box to insert one.
+Open work is in [`FEATURE_BACKLOG.md`](FEATURE_BACKLOG.md).
 
 Two invariants the test suite pins, worth knowing before changing anything:
 the default preset is the moment-fibre projection $(M_1, K, M_2)$, and
@@ -59,7 +58,8 @@ $M_1 = \ln n$ so that $\exp(M_1) = n$ reconstructs the carrier.
 | `tests/selftest.py`, `tests/uitest.py`, `tests/uitest_*.py` | the headless suite, the UI test entry point, and its 13 per-area modules |
 | `datasets/` | the canonical carriers, symlinked as [`datasets/`](../datasets) |
 | `userdata/` | your own fields, keyed by `n`; tick a file to use its columns |
-| `ENGINE_TASK.md` | open work, and why it is ordered that way |
+| `FEATURE_BACKLOG.md` | planned work, not built |
+| `IDEAS.md` | considered, not scheduled |
 | `DATASET_SCHEMA_WIP.md` | schema inventory and open decisions — work in progress, not a specification |
 
 [`UI_RULES.md`](UI_RULES.md) covers the interface conventions.

@@ -147,3 +147,106 @@ def run(ctx):
     win.rule_edit.setText("")
     win._apply_rule()
     win._apply_rule()
+
+    # ---- store the current rule as a named filter ------------------------
+    # Every write goes to a temp store: this suite must not leave a macro in
+    # the shipped one, and a check that did so would be a check that passes by
+    # littering.
+    import json
+    import shutil
+    import tempfile
+    import macro_store
+    tmp = tempfile.mkdtemp(prefix="uitest-macro-")
+    store = tmp + "/macros.json"
+    shipped_defaults = dict(win.engine.macros)
+    win.engine.save_macros = lambda path=None: macro_store.save(
+        win.engine.macros, win.engine.macro_kind, path or store)
+    try:
+        chk("the bar carries a name field and a store button, in that order",
+            win.macro_name_edit.isVisibleTo(win.rule_bar)
+            and win.macro_store_btn.isVisibleTo(win.rule_bar)
+            and win.rule_bar.layout().indexOf(win.macro_name_edit)
+            < win.rule_bar.layout().indexOf(win.macro_store_btn)
+            < win.rule_bar.layout().indexOf(win.rule_status),
+            "name=%d store=%d"
+            % (win.rule_bar.layout().indexOf(win.macro_name_edit),
+               win.rule_bar.layout().indexOf(win.macro_store_btn)))
+
+        win.rule_edit.setText("is_twin_prime and n > 100")
+        win.macro_name_edit.setText("uitest_twin_above_100")
+        win._on_store_macro()
+        # The claim that matters: usable at once, no restart and no reload.
+        usable = win.engine.evaluate_rule("uitest_twin_above_100()")
+        chk("a stored filter is usable immediately, and written to the store",
+            usable is not None and int(usable.sum()) > 0
+            and win.engine.macro_kind.get("uitest_twin_above_100") == "custom"
+            and "stored" in win.rule_status.text()
+            and any(e["name"] == "uitest_twin_above_100"
+                    for e in json.loads(open(store, encoding="utf-8")
+                                        .read())["macros"]),
+            "status=%r kind=%r" % (win.rule_status.text(),
+                                   win.engine.macro_kind.get("uitest_twin_above_100")))
+
+        # A save must not be able to change an engine macro. It writes the
+        # defaults from its own table, so this only fails if save() was wired to
+        # the file's contents instead.
+        written = {e["name"]: e for e in json.loads(
+            open(store, encoding="utf-8").read())["macros"]}
+        chk("a save re-states every engine macro unchanged",
+            all(written[n]["body"] == b and written[n]["kind"] == "default"
+                for n, b in shipped_defaults.items())
+            and len(written) == len(shipped_defaults) + 1,
+            "written=%d unchanged=%s"
+            % (len(written),
+               all(written[n]["body"] == b
+                   for n, b in shipped_defaults.items())))
+
+        # The four refusals, each of which used to be silent or to succeed.
+        # "Refused" means the registry is unchanged -- for an engine macro that
+        # is the body, not the name, since the name is of course still there.
+        before_bodies = dict(win.engine.macros)
+        refused = {}
+        for label, name, body in (
+                ("an engine macro", "prime", "K == 0 and n > 2"),
+                ("a reserved name", "K", "n > 1"),
+                ("a body that chains", "uitest_chain", "semiprime() and n > 1"),
+                ("a typo", "uitest_typo", "primee() and n > 1")):
+            win.rule_edit.setText(body)
+            win.macro_name_edit.setText(name)
+            win._on_store_macro()
+            refused[label] = (dict(win.engine.macros) == before_bodies,
+                              win.rule_status.text())
+        chk("the bar refuses all four, each with a reason",
+            all(unchanged for unchanged, _t in refused.values())
+            and all(t for _u, t in refused.values())
+            and win.engine.macros.get("prime") == "K == 0",
+            "; ".join("%s=unchanged:%s %r" % (k, u, t[:40])
+                      for k, (u, t) in refused.items()))
+
+        # Neither refusal may have reached the store either.
+        after = {e["name"] for e in json.loads(
+            open(store, encoding="utf-8").read())["macros"]}
+        chk("a refused store reaches neither the engine nor the file",
+            after == set(written) | {"uitest_twin_above_100"},
+            "in-file=%s" % sorted(after))
+
+        # Deleting the file leaves no macros, rather than half of them: the store is
+        # the source, not Python.
+        win.engine.remove_macro("uitest_twin_above_100")
+        missing, _kind, errors = macro_store.load(tmp + "/nothing-here.json")
+        chk("a missing store is an empty registry, not an error",
+            missing == {} and not errors,
+            "macros=%d errors=%s" % (len(missing), errors or "none"))
+        _again, _kinds, _e = macro_store.load(store)
+        chk("the engine's own come back from the store, not from the code",
+            len([n for n, k in _kinds.items() if k == "default"])
+            == len(shipped_defaults)
+            and all(_again[n] == b for n, b in shipped_defaults.items()),
+            "defaults=%d of %d"
+            % (len([n for n, k in _kinds.items() if k == "default"]),
+               len(shipped_defaults)))
+    finally:
+        win.engine.macros = dict(shipped_defaults)
+        win.engine.macro_kind = {k: "default" for k in shipped_defaults}
+        win.engine._bump_rule_epoch()
+        shutil.rmtree(tmp, ignore_errors=True)

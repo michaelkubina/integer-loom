@@ -19,10 +19,9 @@ would have got through this one too:
 
 def run(engine, data):
     """Run the suite. Returns the number of failures, for main() to exit on."""
-    from filter_engine import DEFAULT_MACROS
     import numpy as np
     print("rows: %d" % data["n_rows"])
-    for name in sorted(DEFAULT_MACROS):
+    for name in engine.macro_names():
         rows = engine.evaluate_rule("%s()" % name)
         print("  %-24s %7d" % (name + "()",
                                -1 if rows is None else int(rows.sum())))
@@ -1580,13 +1579,16 @@ def run(engine, data):
     # and `semiprime()` is the macro. The parser tells them apart, so the check
     # has to assert BOTH halves or it cannot see a registry that shadowed a
     # column.
-    from filter_engine import DEFAULT_MACROS
-
     # Each macro is checked against the truth it stands for. `squarefree()` is the
     # exception ON PURPOSE: it is the flag (60,793, primes included), and the
     # composite-only set (51,201) is one line of rule rather than a ninth named
     # filter -- so the asymmetry is pinned instead of smoothed over.
-    # The classes are gone, so each macro is checked against the LOADER FLAG it
+    # The eight live in macros/macros.json and are read back from it here, so
+    # this check is against what the store actually holds rather than against a
+    # constant that could have drifted from it.
+    from macro_store import load as load_macros
+    _store, _kind, _store_errors = load_macros()
+    _defaults = sorted(n for n, k in _kind.items() if k == "default")
     # reproduces -- the carrier's own arithmetic, not another layer of engine.
     # That is the stronger direction anyway: a macro and a class mask computed
     # from the same table could agree while both were wrong, whereas these are
@@ -1617,12 +1619,13 @@ def run(engine, data):
     _sq_flag = _flag(engine.data["is_squarefree"])
     _is_prime = _flag(engine.data["is_prime"])
     ck("each default macro is exactly the truth it stands for",
-       not _mismatch and len(DEFAULT_MACROS) == 8
+       not _mismatch and _defaults == sorted(set(_expected) | {"squarefree"})
+       and not _store_errors
        and sq is not None and np.array_equal(sq, _sq_flag)
        and sq_composites is not None
        and np.array_equal(sq_composites, _sq_flag & ~_is_prime),
-       "macros=%d mismatched=%s | squarefree=%d flag vs %d composite-only"
-       % (len(DEFAULT_MACROS), _mismatch or "none",
+       "store-defaults=%d mismatched=%s | squarefree=%d flag vs %d composite-only"
+       % (len(_defaults), _mismatch or "none",
           0 if sq is None else int(sq.sum()),
           0 if sq_composites is None else int(sq_composites.sum())))
 
@@ -1672,18 +1675,25 @@ def run(engine, data):
        % (engine.evaluate_rule("semiprime"), engine.evaluate_rule("prime"),
           "None" if _sm is None else int(_sm.sum())))
 
-    # Nesting is not offered, and "not offered" has to be enforced rather than
-    # merely absent: a body naming another macro is refused AT USE, by leaving
-    # the inner call in the tree where the namespace cannot resolve it.
-    engine.define_macro("_t_outer", "prime() and n > 10")
-    nested = engine.evaluate_rule("_t_outer()")
+    # Nesting is not offered, and "not offered" is now refused AT REGISTRATION
+    # rather than at use. It used to register and then evaluate to None, which
+    # was indistinguishable from a typo of the macro name -- and the status line
+    # said only "invalid rule". Refusing at the door names the reason.
+    chained = 0
+    for _body in ("prime() and n > 10", "_t_other() and n > 10"):
+        try:
+            engine.define_macro("_t_outer", _body)
+        except ValueError:
+            chained += 1
     engine.define_macro("_t_flat", "n > 10")
     flat = engine.evaluate_rule("_t_flat()")
-    engine.remove_macro("_t_outer")
+    ck("a macro may not call another macro, and says which",
+       chained == 2 and "_t_outer" not in engine.macros
+       and flat is not None and int(flat.sum()) > 0,
+       "refused=%d/2 registered=%s flat=%s"
+       % (chained, "_t_outer" in engine.macros,
+          None if flat is None else int(flat.sum())))
     engine.remove_macro("_t_flat")
-    ck("a macro may not call another macro",
-       nested is None and flat is not None and int(flat.sum()) > 0,
-       "nested=%s flat=%s" % (nested, None if flat is None else int(flat.sum())))
 
     # One reserved-name list, and it must refuse a column and a function alike.
     # Shadowing is refused rather than resolved because the failure is silent: a
@@ -1722,36 +1732,127 @@ def run(engine, data):
 
     # Redefinition has to invalidate the cache, or the old mask is served for
     # the new definition -- the same aliasing the rule epoch exists to stop.
-    # Every step is None-guarded: this module records a FAIL for a broken
-    # engine, and an AttributeError on None is a crash that hides which of the
-    # four steps went wrong. It was one, before it was guarded.
-    before_m = engine.evaluate_rule("prime()")
-    engine.define_macro("prime", "K == 0 and n > 2")
-    after_m = engine.evaluate_rule("prime()")
-    engine.define_macro("prime", DEFAULT_MACROS["prime"])
-    restored = engine.evaluate_rule("prime()")
+    # On a CUSTOM macro: a default may not be redefined at all, which is the
+    # next check. Every step is None-guarded: this module records a FAIL for a
+    # broken engine, and an AttributeError on None is a crash that hides which
+    # step went wrong.
+    engine.define_macro("_t_redef", "K == 0")
+    before_m = engine.evaluate_rule("_t_redef()")
+    engine.define_macro("_t_redef", "K == 0 and n > 2")
+    after_m = engine.evaluate_rule("_t_redef()")
+    engine.define_macro("_t_redef", "K == 0")
+    restored = engine.evaluate_rule("_t_redef()")
     steps_ok = (before_m is not None and after_m is not None
                 and restored is not None
                 and int(after_m.sum()) == int(before_m.sum()) - 1
                 and np.array_equal(restored, before_m))
-    ck("redefining a macro invalidates the cache, and a default is restored",
+    engine.remove_macro("_t_redef")
+    ck("redefining a macro invalidates the cache, and the old body is restorable",
        steps_ok,
        "before=%s after=%s restored=%s"
        % ("None" if before_m is None else int(before_m.sum()),
           "None" if after_m is None else int(after_m.sum()),
           "None" if restored is None else int(restored.sum())))
 
-    # A default cannot be deleted, only redefined -- otherwise a session could
-    # remove `prime()` and leave the rule field broken with nothing to say so.
-    dfl = 0
-    try:
-        engine.remove_macro("prime")
-    except ValueError:
-        dfl += 1
-    ck("a default macro can be redefined but not removed",
-       dfl == 1 and engine.macros.get("prime") == DEFAULT_MACROS["prime"],
-       "defaults=%s" % sorted(DEFAULT_MACROS))
+    # A default is immutable in both directions. Redefining one is refused for
+    # a reason the check below pins: a redefinition keeps the name, and
+    # remove_macro refuses on the name, so the engine would call it protected
+    # while it is not. To disagree with `prime`, store a different name.
+    immutable = {"remove": 0, "redefine": 0}
+    for label, call in (("remove", lambda: engine.remove_macro("prime")),
+                        ("redefine",
+                         lambda: engine.define_macro("prime", "K == 0 and n > 2"))):
+        try:
+            call()
+        except ValueError:
+            immutable[label] += 1
+    ck("an engine macro can be neither redefined nor removed",
+       immutable["remove"] == 1 and immutable["redefine"] == 1
+       and engine.macros.get("prime") == _store.get("prime") == "K == 0"
+       and engine.macro_is_default("prime")
+       # and the way to disagree is a different name, which does work
+       and engine.define_macro("my_prime", "K == 0 and n > 2") is True,
+       "refused remove=%d redefine=%d | prime=%r my_prime=%r"
+       % (immutable["remove"], immutable["redefine"],
+          engine.macros.get("prime"), engine.macros.get("my_prime")))
+    engine.remove_macro("my_prime")
 
+    # A custom macro is editable in the ways a default is not.
+    engine.define_macro("_t_cust", "n > 2")
+    engine.define_macro("_t_cust", "n > 3")          # redefine
+    renamed = engine.remove_macro("_t_cust")         # rename = remove + define
+    engine.define_macro("_t_renamed", "n > 3")
+    ck("a custom macro can be redefined, removed and renamed",
+       engine.macros.get("_t_renamed") == "n > 3"
+       and "_t_cust" not in engine.macros
+       and "_t_cust" not in engine.macro_kind
+       and engine.macro_kind.get("_t_renamed") == "custom",
+       "renamed=%r kind=%r leftovers=%s"
+       % (engine.macros.get("_t_renamed"),
+          engine.macro_kind.get("_t_renamed"),
+          sorted(n for n in engine.macros if n.startswith("_t_"))))
+    engine.remove_macro("_t_renamed")
+
+    # A body calling something unknown is refused at registration. It used to be
+    # accepted and to evaluate to None, which is indistinguishable from a typo
+    # of the macro itself -- and a chain, which is not offered, is the same
+    # silent failure.
+    unknown = 0
+    for _body in ("primee() and n > 5", "semiprime() and n > 5",
+                  "isin(n, (6,)) and n > 5"):
+        try:
+            engine.define_macro("_t_unk", _body)
+            engine.remove_macro("_t_unk")
+        except ValueError:
+            unknown += 1
+    ck("a body naming an unknown thing is refused; a real call is not",
+       unknown == 2 and engine.unknown_calls("isin(n, (6,))") == [],
+       "refused=%d/2 unknown_calls(clean)=%s"
+       % (unknown, engine.unknown_calls("isin(n, (6,))")))
+
+    # The store round-trips, and a save writes the defaults from the engine's
+    # table rather than from what the file said -- so saving cannot be the thing
+    # that changed one.
+    import json as _json
+    import tempfile as _tempfile
+    import macro_store as _ms
+    _tmp = _tempfile.mkdtemp()
+    _path = _tmp + "/macros.json"
+    _body_before = dict(engine.macros)
+    engine.define_macro("_t_store", "n > 7")
+    engine.save_macros(_path)
+    _written = _json.loads(open(_path, encoding="utf-8").read())["macros"]
+    _by_name = {e["name"]: e for e in _written}
+    ck("a save writes the customs and re-states the defaults unchanged",
+       _by_name["_t_store"] == {"name": "_t_store", "body": "n > 7",
+                                "kind": "custom"}
+       and all(_by_name[n]["body"] == _body_before[n] for n in _defaults)
+       and all(_by_name[n]["kind"] == "default" for n in _defaults),
+       "written=%d defaults-intact=%s custom=%r"
+       % (len(_written),
+          all(_by_name[n]["body"] == _body_before[n] for n in _defaults),
+          _by_name.get("_t_store")))
+    _rt_m, _rt_k, _rt_e = _ms.load(_path)
+    ck("what was saved is what a fresh load reads back",
+       _rt_m == engine.macros and _rt_k == engine.macro_kind and not _rt_e,
+       "round-trip macros=%d kinds=%d errors=%s"
+       % (len(_rt_m), len(_rt_k), _rt_e or "none"))
+    engine.remove_macro("_t_store")
+
+    # A broken store is reported, not silently empty: a store with nothing in it
+    # and a store that cannot be read must not look alike.
+    import shutil as _shutil
+    _bad = _tmp + "/bad.json"
+    with open(_bad, "w", encoding="utf-8") as _fh:
+        _fh.write('{"macros": [{"name": "ok_one", "body": "n > 2"},'
+                  ' {"name": "9bad", "body": "n > 2"},'
+                  ' {"name": "ok_one", "body": "n > 3"},'
+                  ' "not an object"]}')
+    _b_m, _b_k, _b_e = _ms.load(_bad)
+    ck("a broken entry is dropped with a reason and the good ones survive",
+       _b_m == {"ok_one": "n > 2"} and len(_b_e) == 3,
+       "kept=%s errors=%d" % (sorted(_b_m), len(_b_e)))
+    _shutil.rmtree(_tmp, ignore_errors=True)
 
     ck("on-demand metrics match generator",
        _metrics_match_generator())

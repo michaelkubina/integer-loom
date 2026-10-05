@@ -1142,6 +1142,23 @@ class VolumeWindow(QMainWindow):
         self._rule_timer.setInterval(250)
         self._rule_timer.timeout.connect(self._apply_rule)
         row.addWidget(self.rule_edit, 1)
+        # Naming the current rule and keeping it. The body is whatever is in
+        # the field, so there is no second text field to keep in step with the
+        # first, and the name field is the only thing to fill in.
+        self.macro_name_edit = QLineEdit()
+        self.macro_name_edit.setPlaceholderText("name")
+        self.macro_name_edit.setFixedWidth(96)
+        self.macro_name_edit.returnPressed.connect(self._on_store_macro)
+        self.macro_store_btn = QPushButton("+")
+        self.macro_store_btn.setFixedSize(22, 22)
+        self.macro_store_btn.setToolTip(
+            "Store the rule in the field as a named filter, under the name "
+            "beside it, so you can write it as name() from now on.\n\n"
+            "The engine's own filters cannot be changed. If you want one "
+            "differently, store it under another name.")
+        self.macro_store_btn.clicked.connect(self._on_store_macro)
+        row.addWidget(self.macro_name_edit, 0)
+        row.addWidget(self.macro_store_btn, 0)
         self.rule_status = QLabel("")
         self.rule_status.setStyleSheet(
             "color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
@@ -1178,6 +1195,45 @@ class VolumeWindow(QMainWindow):
         bar.setFixedWidth(900)
         self._rule_debounce_ms = self._rule_timer.interval()
         return bar
+
+    def _on_store_macro(self):
+        """Keep the rule in the field as a named filter, usable at once.
+
+        Written to macros/macros.json and registered in the same call, so
+        `name()` works in the field the moment this returns -- no restart and no
+        reload, which is the whole point of having a store rather than a
+        constant.
+
+        Every refusal is a message naming the reason, because define_macro
+        refuses four different things (a reserved name, an engine macro, a body
+        that is not an expression, a body calling something unknown) and a
+        silent no would leave the user with a button that did nothing.
+        """
+        name = self.macro_name_edit.text().strip()
+        body = self.rule_edit.text().strip()
+        if not name:
+            self._set_rule_status("give the filter a name first", False)
+            return
+        if not body:
+            self._set_rule_status("there is no rule to store", False)
+            return
+        try:
+            self.engine.define_macro(name, body)
+        except ValueError as exc:
+            self._set_rule_status(str(exc), False)
+            return
+        try:
+            self.engine.save_macros()
+        except OSError as exc:
+            # The macro is live either way, and saying so is better than
+            # pretending the store failed: the registry and the file are two
+            # things, and only one of them failed.
+            self._set_rule_status(
+                "%s() works now, but macros.json was not written: %s"
+                % (name, exc), True)
+            return
+        self.macro_name_edit.clear()
+        self._set_rule_status("stored %s()" % name, True)
 
     def _on_export_focus(self):
         """Write the selection to a CSV the reader names.

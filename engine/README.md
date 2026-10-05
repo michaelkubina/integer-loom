@@ -30,13 +30,13 @@ lopsidedness and does not.
 
 - **3-D volume** — mode 0 plots $M_1$, mode 1 plots $M_2$
 - **Filters** — one rule field, `filter()` and `highlight()`, over the loader
-  columns and the eight named filters (`prime()`, `semiprime()`, …)
+  columns and the named filters (`prime()`, `semiprime()`, …)
 - **Named sets** — series and fibre stores for integers and fibre text
 - **Metrics** — on-demand rows for integers beyond the loaded carrier
 - **Sessions** — persisted state
 
-Open work is in [`ENGINE_TASK.md`](ENGINE_TASK.md): macro persistence and a macro
-dialog, then dynamic dataset expansion, then a dataset picker and filter list.
+Open work is in [`ENGINE_TASK.md`](ENGINE_TASK.md): dynamic dataset expansion,
+then a dataset picker and a dialog for editing a named filter.
 
 Two invariants the test suite pins, worth knowing before changing anything:
 the default preset is the moment-fibre projection $(M_1, K, M_2)$, and
@@ -53,6 +53,7 @@ $M_1 = \ln n$ so that $\exp(M_1) = n$ reconstructs the carrier.
 | `metrics.py` | on-demand rows for integers beyond the carrier |
 | `dataset_generator.py`, `dataset_loader.py` | where a row is computed (`core_row`), and its inverse |
 | `series_store.py`, `fibre_store.py` | named sets, as text so membership re-derives |
+| `macro_store.py`, `macros/` | named filters: the engine's eight, fixed, and yours |
 | `session_store.py` | session persistence |
 | `tests/selftest.py`, `tests/uitest.py`, `tests/uitest_*.py` | the headless suite, the UI test entry point, and its 13 per-area modules |
 | `datasets/` | the canonical carriers, symlinked as [`datasets/`](../datasets) |

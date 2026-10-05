@@ -1,15 +1,16 @@
 """Filter engine for the K(n) Explorer.
 
-Holds boolean mask layers over the loaded dataset. The fifteen default
-classes are defined from the loader flags. Visibility toggles and the
-divisibility filter are applied with inexpensive boolean ops; the custom
-expression filters are evaluated lazily and cached per text input.
+Holds boolean mask layers over the loaded dataset. The custom expression filters
+are evaluated lazily and cached per text input, invalidated by an epoch that any
+filter-state change bumps.
 """
 
 from __future__ import annotations
 
 import ast
 import numpy as np
+
+import macro_store
 
 
 
@@ -24,46 +25,6 @@ def _wraps_a_search(node):
 def _wrapping_name(node):
     return node.func.id if _wraps_a_search(node) else "?"
 
-
-# Named filters, called with parentheses: `semiprime()` is this macro, `semiprime`
-# is not a thing at all. The parentheses are the whole disambiguation, and they
-# are free -- the language had no call syntax before this, so `prime()` parsed as
-# an unknown name and returned None rather than colliding with anything.
-#
-# Each body was checked against the class it stands in for, on the 100k carrier.
-# Where a body is written as a relation rather than reusing the flag column, that
-# is because the column is the same claim stated once already:
-#
-#   prime()             K == 0                 9592   == Primes
-#   prime_power()       omega == 1 and K != 0   108   == Prime Powers
-#   semiprime()         Omega == 2             23378  == Semiprimes
-#   squarefree()        omega == Omega         60793  == is_squarefree
-#   perfect()           sigma == 2 * n             4   == Perfect Numbers
-#   abundant()          sigma > 2 * n          24795  == Abundant Numbers
-#   deficient()         sigma < 2 * n          75200  == Deficient Numbers
-#   general_composite() K != 0                90407  == General Composites
-#
-# Two bodies that were tried and are wrong, recorded so they are not re-adopted:
-#
-#   'Omega == 2 and omega == 2' for semiprime -- `omega == 2` demands two
-#   DISTINCT primes, so it drops the 65 prime squares (4, 9, 25, ...).
-#   'omega == 1 and not prime()' for prime_power -- the same thing spelled the
-#   other way round, and `K != 0` is the negation of the class's own definition.
-#
-# `squarefree()` is the FLAG (60793), which includes the primes, not the
-# Square-free Composites class (51201) which excluded them. The composite-only
-# form is not a macro: `squarefree() and not prime()` says it in one line, and a
-# named filter for it would be a checkbox with extra syntax.
-DEFAULT_MACROS = {
-    "prime": "K == 0",
-    "prime_power": "omega == 1 and K != 0",
-    "semiprime": "Omega == 2",
-    "squarefree": "omega == Omega",
-    "perfect": "sigma == 2 * n",
-    "abundant": "sigma > 2 * n",
-    "deficient": "sigma < 2 * n",
-    "general_composite": "K != 0",
-}
 
 # One list, for both phases of ENGINE_TASK.md: a macro may not take a name here
 # (phase 1), and a user-defined column may not either (phase 2). Deriving it
@@ -326,7 +287,10 @@ class FilterEngine:
         self.highlight_mode = False
         self.preset_idx = 0
         self.color_count = "Omega"
-        self.macros = dict(DEFAULT_MACROS)
+        # Named filters live in macros/macros.json, loaded here. The kind is not
+        # decoration: a default is immutable, so the registry has to know which
+        # is which on every call rather than only at load time.
+        self.macros, self.macro_kind, self.macro_errors = macro_store.load()
         self._forget_carrier_caches()
         # Row index by n, for membership tests that have to be exact. A ray is
         # a short list of specific integers, so isin over the whole carrier is
@@ -785,31 +749,77 @@ class FilterEngine:
         """
         return RESERVED_RULE_NAMES | set(self.rule_namespace())
 
+    def macro_is_default(self, name):
+        return self.macro_kind.get(name) == macro_store.DEFAULT
+
+    def unknown_calls(self, body):
+        """Call names in `body` that are neither a macro nor a rule function.
+
+        Returns them sorted, so a rejection can name them. Two things this
+        catches that nothing else did:
+
+        - a typo, `primee()`. It registered fine and then evaluated to None,
+          with the status line saying only "invalid rule" -- indistinguishable
+          from the macro being wrong.
+        - a chain, `semiprime() and n > 5`. Chaining is refused, and a body
+          that chains is a rule that silently matches nothing.
+
+        A body may not call a macro, so the answer is computed against the
+        namespace's own callables. Both cases are one `ast.walk`.
+        """
+        try:
+            tree = ast.parse((body or "").strip(), mode="eval")
+        except SyntaxError:
+            return []
+        known = self.reserved_rule_names()
+        return sorted({
+            node.func.id for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id not in known
+            and node.func.id not in ("filter", "highlight")
+        })
+
     def define_macro(self, name, body):
-        """Register a named filter. Raises ValueError on a reserved or bad name.
+        """Register a named filter. Raises ValueError with the reason.
 
         Returns True so a caller can report the rejection as a message rather
         than an exception crossing a Qt slot.
+
+        A default is refused, in both halves. Redefining one is the case that
+        matters: the redefinition would keep the name, and `remove_macro` keeps
+        refusing on the basis of the name, so the engine would report a macro as
+        protected while it is not. To disagree with `prime`, store `my_prime`.
         """
         name = (name or "").strip()
         if not name or not name.isidentifier() or name in self.reserved_rule_names():
             raise ValueError("%r is not available as a macro name" % (name or ""))
+        if self.macro_is_default(name):
+            raise ValueError(
+                "%r is one of the engine's own and cannot be changed. Store "
+                "your own under another name, e.g. my_%s()." % (name, name))
         try:
-            import ast
-
             ast.parse((body or "").strip(), mode="eval")
         except SyntaxError:
             raise ValueError("macro %r body is not an expression" % name)
+        unknown = self.unknown_calls(body)
+        if unknown:
+            raise ValueError(
+                "macro %r body calls %s, which is neither a rule function nor "
+                "another macro. A macro body may not chain."
+                % (name, " and ".join(repr(u) for u in unknown)))
         self.macros[name] = body.strip()
+        self.macro_kind[name] = macro_store.CUSTOM
         self._bump_rule_epoch()
         return True
 
     def remove_macro(self, name):
-        """Drop a user macro. A default cannot be removed, only redefined."""
-        if name in DEFAULT_MACROS:
-            raise ValueError("%r is a default macro; redefine it instead" % name)
+        """Drop a custom macro. A default cannot be removed."""
+        if self.macro_is_default(name):
+            raise ValueError(
+                "%r is one of the engine's own and cannot be removed." % name)
         if name in self.macros:
             del self.macros[name]
+            self.macro_kind.pop(name, None)
             self._bump_rule_epoch()
             return True
         return False
@@ -820,6 +830,10 @@ class FilterEngine:
     def macro_body(self, name):
         """The expression behind a macro, or None if there is no such macro."""
         return self.macros.get(name)
+
+    def save_macros(self, path=None):
+        """Write the store. Only the engine can do this; the bar calls it."""
+        return macro_store.save(self.macros, self.macro_kind, path)
 
     def _bump_rule_epoch(self):
         """Invalidate every cached rule: the namespace answers differently now.

@@ -1,0 +1,44 @@
+{
+  "macros": [
+    {
+      "name": "abundant",
+      "body": "sigma > 2 * n",
+      "kind": "default"
+    },
+    {
+      "name": "deficient",
+      "body": "sigma < 2 * n",
+      "kind": "default"
+    },
+    {
+      "name": "general_composite",
+      "body": "K != 0",
+      "kind": "default"
+    },
+    {
+      "name": "perfect",
+      "body": "sigma == 2 * n",
+      "kind": "default"
+    },
+    {
+      "name": "prime",
+      "body": "K == 0",
+      "kind": "default"
+    },
+    {
+      "name": "prime_power",
+      "body": "omega == 1 and K != 0",
+      "kind": "default"
+    },
+    {
+      "name": "semiprime",
+      "body": "Omega == 2",
+      "kind": "default"
+    },
+    {
+      "name": "squarefree",
+      "body": "omega == Omega",
+      "kind": "default"
+    }
+  ]
+}

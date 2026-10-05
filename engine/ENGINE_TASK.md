@@ -11,50 +11,73 @@ Read off the code, not assumed:
 
 | need | already there | where |
 | --- | --- | --- |
-| append rows + recompute metrics | `add_dataset(name, values)` | `filter_engine.py:420` |
-| register a set without appending rows | `carry_series(name, values)` | `filter_engine.py:432` |
-| a set as a rule-language callable | `in_series('name')` | `filter_engine.py:1267` |
-| one composed expression for all filtering | `focus_expression()` | `filter_engine.py:836` |
-| the mask every consumer uses | `focus_mask()` | `filter_engine.py:896` |
-| two searches out of one field | `split_rule_text()`, `highlight_mask()` | `filter_engine.py:692`, `:758` |
-| expression caching, invalidated by epoch | `key = (text, self._rule_epoch)` | `filter_engine.py:1294` |
-| AST-level rewrite, not string substitution | `_transform(tree)` | `filter_engine.py:994` |
+| append rows + recompute metrics | `add_dataset(name, values)` | `filter_engine.py:384` |
+| register a set without appending rows | `carry_series(name, values)` | `filter_engine.py:396` |
+| a set as a rule-language callable | `in_series('name')` | `filter_engine.py:1281` |
+| one composed expression for all filtering | `focus_expression()` | `filter_engine.py:850` |
+| the mask every consumer uses | `focus_mask()` | `filter_engine.py:910` |
+| two searches out of one field | `split_rule_text()`, `highlight_mask()` | `filter_engine.py:656`, `:722` |
+| expression caching, invalidated by epoch | `key = (text, self._rule_epoch)` | `filter_engine.py:1308` |
+| AST-level rewrite, not string substitution | `_transform(tree)` | `filter_engine.py:1008` |
 | a second *visual* layer | `backdrop_layer` | `vispy_canvas.py:616` |
 | on-demand metrics for rows not in the file | `metrics_for(values)` | `metrics.py:56` |
-| name -> expression store, in memory | `define_macro`, `remove_macro`, `macro_names` | `filter_engine.py:788` |
-| the forbidden-name list | `reserved_rule_names()` | `filter_engine.py:778` |
+| name -> expression store, on disk | `macro_store.load()`, `macro_store.save()` | `macro_store.py:38`, `:85` |
+| the registry API over it | `define_macro`, `remove_macro`, `macro_names` | `filter_engine.py:782` |
+| a body naming something unknown | `unknown_calls(body)` | `filter_engine.py:755` |
+| the forbidden-name list | `reserved_rule_names()` | `filter_engine.py:742` |
 
 Two of these are closer to the target than they look. `focus_expression()` returns the
 whole filter state as one readable string, and `in_series` already *is* a tagged custom
 field — a series is a one-column dataset with a name.
 
-**Shipped, not repeated here.** The named-filter registry and its eight defaults, with
-the measured row counts; two searches in one field; the reduction from six popovers to
-two. The eight macro bodies and why each is spelled the way it is, including the two
+**Shipped, not repeated here.** The bar's store-a-filter affordance. Two searches in one
+field. The reduction from six popovers to two. The eight macro bodies and why each is spelled the way it is, including the two
 that were tried and are wrong, are in the comment above `DEFAULT_MACROS`. The removed
 controls and the rule that reproduces each are in the message of `6ebc1e2`.
 
-## 1. Macro persistence
+## 1. Macro registry — shipped
 
-**The gap.** `self.macros = dict(DEFAULT_MACROS)` (`filter_engine.py:329`) is
-per-process, so a user-defined macro dies with the window. There is no UI: nothing
-calls `define_macro`, so a macro can only be created from a REPL. Until both exist this
-is a fixed table with a programmatic door, not a registry.
+The store is `macros/macros.json`, and `filter_engine.py` holds no preset table.
+`kind` is the whole immutability rule: a `default` is the engine's, fixed in both
+name and body; a `custom` is yours. To disagree with `prime()`, store
+`my_prime()`.
 
-- **Persist as text beside `series/`.** Copy the shape in `series_store.py`: one file
-  per entry, a manifest for the catalogue, `load()` at startup beside `series_store.load`.
-  Store the *body*, so a redefinition is a file edit and defaults are not rewritten.
-- **A dialog to create, redefine and remove.** Name, body, and the current list. It must
-  surface `define_macro`'s `ValueError` as a message — the reserved-name refusal and
-  the non-expression refusal are the whole point of them, and an exception crossing a
-  Qt slot loses them.
-- **Decide whether `rule_namespace()` should carry macros.** It does not today, and does
-  not need to: expansion happens in `_transform` at `filter_engine.py:1047`, so the
-  namespace never sees the name. That is a deliberate split worth stating rather than
-  re-deriving — but confirm it is the intended one, because the phase-1 plan said macros
-  should be in the namespace and they are not.
+Redefining a default is refused, not merely discouraged: the redefinition would
+keep the name, and `remove_macro` refuses on the name, so the engine would call
+it protected while it is not.
 
-Persistence before the dialog, or the dialog has nothing to persist.
+The shipped bodies, and the two that are wrong and must not be re-adopted. Each
+was measured on the 100k carrier against the loader flag it reproduces — two
+independent derivations of one claim, not a macro and a mask from one table:
+
+| macro | body | rows | reproduces |
+| --- | --- | --- | --- |
+| `prime()` | `K == 0` | 9,592 | `is_prime`, exactly |
+| `prime_power()` | `omega == 1 and K != 0` | 108 | `~is_prime & is_prime_power`, exactly |
+| `semiprime()` | `Omega == 2` | 23,378 | `is_semiprime`, exactly |
+| `squarefree()` | `omega == Omega` | 60,793 | `is_squarefree`, exactly |
+| `perfect()` | `sigma == 2 * n` | 4 | `is_perfect`, exactly |
+| `abundant()` | `sigma > 2 * n` | 24,795 | `is_abundant`, exactly |
+| `deficient()` | `sigma < 2 * n` | 75,200 | `is_deficient`, exactly |
+| `general_composite()` | `K != 0` | 90,407 | `~is_prime & n > 1`, exactly |
+
+The three abundance macros are relations on `sigma`, not reads of the flag
+columns. The relation is the claim; the column is one spelling of it.
+
+Two bodies that were tried and are wrong:
+
+- `'Omega == 2 and omega == 2'` for `semiprime` — `omega == 2` demands two
+  DISTINCT primes, so it drops the 65 prime squares (4, 9, 25, …).
+- `'omega == 1 and not prime()'` for `prime_power` — the same 65, the other
+  spelling. `K != 0` is the negation of the definition.
+
+`squarefree()` is the flag, primes included. There is no `squarefree_composite()`:
+`squarefree() and not prime()` says it in one line, and a named filter for it would
+be a checkbox with extra syntax.
+
+Chaining is refused at registration, and the refusal names the callee. It used to
+register and then evaluate to `None`, indistinguishable from a typo of the macro
+name — and the status line said only "invalid rule".
 
 ## 2. Dynamic dataset expansion
 
@@ -82,15 +105,18 @@ Untouched: `load_dataset` (`dataset_loader.py:85`) reads one fixed schema throug
 
 Steps 3 and 4 are correctness work with no UI at all, and can land engine-only.
 
-## 3. A dataset picker and a filter list
+## 3. A dataset picker, and editing a custom macro
 
-Both blocked on the two above: a picker over datasets that cannot be loaded, and a filter
-list over a registry with nothing user-created in it.
-
-- **Dataset picker.** `probe()` (`dataset_loader.py:248`) and `list_datasets()` (`:289`)
-  exist and are unused by the window. They return `{name, rows, ok, missing}`, so the
-  picker can say "this file is not a dataset" instead of failing five seconds in.
-- **Filter list.** The macros, with bodies, and the way to edit each.
+- **A dataset picker.** `probe()` (`dataset_loader.py:248`) and `list_datasets()`
+  (`:289`) exist and are unused by the window. They return `{name, rows, ok, missing}`,
+  so the picker can say "this file is not a dataset" instead of failing five seconds in.
+- **Editing a custom macro.** The bar creates; it does not edit. A store already
+  supports it — `save()` writes by name, so redefine, rename and delete are one call
+  each — and today the route is the file. A dialog is wanted only if editing by hand
+  proves tedious.
+- **A combo box beside the store button** to insert `name()` rather than type it.
+  Costs 102px of the 556px rule field; `rule_help` lists all eight, and `prime()` is
+  seven characters, so it is not yet worth it.
 
 The snap cluster and the rule field's validity reporting stay; both earn their place,
 see `UI_RULES.md`.
@@ -127,7 +153,10 @@ Not to be relitigated without a reason:
 | A missing key reads as `False` | missing stays missing (task 2) |
 | Clipping silently loses rows | the dialog reports how many were dropped |
 | A macro name shadows a column or function | refused at registration, from one list |
-| A macro rejected by `define_macro` raises out of a Qt slot | the dialog catches it and shows the message |
+| An engine macro is redefined, renamed or removed | refused by `kind`; disagreeing with one means storing another name |
+| A macro body names something unknown, or chains | refused at registration, naming the callee |
+| A save alters an engine macro | `save()` writes defaults from the engine's table, never from the file |
+| A macro rejected by `define_macro` raises out of a Qt slot | `_on_store_macro` catches it and puts the reason in the status line |
 | Two searches blur into one purpose | stated at the top of `ENGINE_TASK.md` history: filter decides what exists, highlight decides what is marked |
 | A rejected rule blanks the view | the engine keeps the last good *rule*, not just the last good focus; `uitest_rulefield.py` holds it |
 

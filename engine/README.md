@@ -30,13 +30,14 @@ lopsidedness and does not.
 
 - **3-D volume** — mode 0 plots $M_1$, mode 1 plots $M_2$
 - **Filters** — one rule field, `filter()` and `highlight()`, over the loader
-  columns and the named filters (`prime()`, `semiprime()`, …)
+  columns, your own fields from `userdata/`, and the named filters
+  (`prime()`, `semiprime()`, …)
 - **Named sets** — series and fibre stores for integers and fibre text
 - **Metrics** — on-demand rows for integers beyond the loaded carrier
 - **Sessions** — persisted state
 
-Open work is in [`ENGINE_TASK.md`](ENGINE_TASK.md): dynamic dataset expansion,
-then a dataset picker and a dialog for editing a named filter.
+Open work is in [`ENGINE_TASK.md`](ENGINE_TASK.md): a dialog for editing a named
+filter, and a combo box to insert one.
 
 Two invariants the test suite pins, worth knowing before changing anything:
 the default preset is the moment-fibre projection $(M_1, K, M_2)$, and
@@ -57,6 +58,7 @@ $M_1 = \ln n$ so that $\exp(M_1) = n$ reconstructs the carrier.
 | `session_store.py` | session persistence |
 | `tests/selftest.py`, `tests/uitest.py`, `tests/uitest_*.py` | the headless suite, the UI test entry point, and its 13 per-area modules |
 | `datasets/` | the canonical carriers, symlinked as [`datasets/`](../datasets) |
+| `userdata/` | your own fields, keyed by `n`; tick a file to use its columns |
 | `ENGINE_TASK.md` | open work, and why it is ordered that way |
 | `DATASET_SCHEMA_WIP.md` | schema inventory and open decisions — work in progress, not a specification |
 
@@ -66,3 +68,5 @@ $M_1 = \ln n$ so that $\exp(M_1) = n$ reconstructs the carrier.
 
 `datasets/`, `series/`, `fibres/` and `session.json` are written at runtime.
 Editing them by hand is possible but they will be overwritten.
+
+`macros/` and `userdata/` are the other way round: the file is the store.

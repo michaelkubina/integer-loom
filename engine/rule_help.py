@@ -50,13 +50,7 @@ COLUMN_DOCS = {
     "sigma": "sum of the divisors",
     "tau": "number of divisors",
     "rad": "the radical: the product of the distinct primes dividing n",
-    "n_over_rad": "n / rad(n), the part of n the repeated primes account for; "
-                  "exactly 1 when n is squarefree",
-    "phi_over_n": "phi(n) / n, the density of coprimes below n",
-    "sigma_over_n": "sigma(n) / n, the abundancy index",
     "max_exponent": "the largest exponent in the factorisation",
-    "sum_exponents": "the exponents added up, which is Omega again -- named "
-                     "separately so the two spellings can be compared in a rule",
     "number_of_prime_power_factors": "how many distinct primes occur to a power "
                                      "of 2 or more",
     "exponent_variance": "spread of the exponents around their mean; 0 when "
@@ -153,12 +147,12 @@ EXAMPLES = [
                        "counts rather than using the flag"),
     ("n % 4 in (1, 3)", "the odd residues; <code>in</code> takes a tuple"),
     ("sigma == 2*n", "the perfect numbers, arithmetic rather than the flag"),
-    ("phi_over_n > 0.5", "n whose coprimes are dense, i.e. built from small "
-                         "primes"),
+    ("phi / n > 0.5", "n whose coprimes are dense, i.e. built from small "
+                     "primes"),
     ("tau > 2*omega", "more divisors than the distinct-prime count allows"),
     ("Omega > omega", "the non-squarefree rows: 39% of the carrier, and exactly "
                       "the ones the two counts disagree about"),
-    ("n_over_rad > 4", "n built mostly out of repeated primes"),
+    ("n // rad > 4", "n built mostly out of repeated primes"),
     ("max_exponent >= 3 and omega >= 2", "a cube or higher, and not alone"),
     ("abs(K - 1) < 0.05", "K near 1, using arithmetic and a function"),
     ("isin(n, (6, 28, 496, 8128))", "one small set, written by hand"),
@@ -419,25 +413,6 @@ def build_html(engine, debounce_ms=250):
     else:
         add("<p>No series open. A pasted set of integers becomes one, and is "
             "reached through <code>in_series</code>.</p>")
-    if engine.fibres:
-        add(_table([("width='22%'", "Fibre set"), ("width='16%'", "Mode"),
-                    ("width='34%'", "Call"), ("", "Rows")],
-                   [(esc(nm), esc(engine.fibres[nm]["mode"]),
-                     "<code>in_fibre('%s')</code>" % esc(nm),
-                     "%d" % int(engine.fibre_mask(nm).sum()))
-                    for nm in sorted(engine.fibres)]))
-        add("<p>The <b>mode</b> column is not decoration. The same fibre text is "
-            "a different set of integers under each mode, so the name alone does "
-            "not say what the call selects. The Fibre popover explains the four "
-            "modes.</p>")
-    else:
-        add("<p>No fibre sets yet. One is made in the Fibre popover from a "
-            "fibre string such as <code>{2^3, 3^3}</code> plus a mode, and is "
-            "then reachable by name from here.</p>")
-    add("<p><code>in_fiber()</code> is the isocline, not a fibre set: it is every "
-        "n sharing one exact rational K(n), picked with the N box. It takes no "
-        "argument and is empty when no N is picked.</p>")
-
     add("<h2>Worked examples</h2>")
     add("<p>Every rule in this table is run by the engine's test suite against "
         "the open dataset, so none of them can rot into something that no longer "

@@ -106,10 +106,9 @@ The pieces:
 | `ui_main.py` | window, view modes, control wiring |
 | `vispy_canvas.py` | the 3-D scene; mode 0 plots $M_1=\ln n$, mode 1 plots $M_2$ |
 | `filter_engine.py` | boolean mask layers; fifteen default classes from the loader flags, plus lazy cached custom expressions |
-| `metrics.py` | on-demand rows for integers beyond the loaded carrier |
 | `dataset_generator.py` / `dataset_loader.py` | the one place a row is computed (`core_row`), and its inverse |
 | `series_store.py` | named integer sets plus colours, under `engine/series/` |
-| `fibre_store.py` | fibre sets under `engine/fibres/`, stored as *fibre text plus mode* so membership re-derives against whichever carrier is loaded |
+
 | `session_store.py` | session persistence |
 | `tests/selftest.py`, `tests/uitest.py`, `tests/uitest_*.py` | the headless suite, the UI test entry point, and its 13 per-area modules |
 

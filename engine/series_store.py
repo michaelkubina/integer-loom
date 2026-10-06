@@ -19,10 +19,17 @@ MANIFEST_PATH = SERIES_DIR / MANIFEST
 
 
 def _display(name):
-    """The dash-convention display name, from the shared rule."""
-    from fibre_store import display_name
+    """The dash-convention display name: spaces become dashes.
 
-    return display_name(name)
+    One implementation, because the dataset folder and the series folder both
+    use it and a set that shows as "carmichael numbers" in one list and
+    "carmichael-numbers" in another is the kind of small inconsistency that
+    makes a name hard to type again.
+    """
+    cleaned = "".join(c if (c.isalnum() or c in "._-") else "-" for c in str(name))
+    while "--" in cleaned:
+        cleaned = cleaned.replace("--", "-")
+    return cleaned.strip("-") or "dataset"
 
 
 def _safe_filename(name):

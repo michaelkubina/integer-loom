@@ -33,7 +33,7 @@ def _wrapping_name(node):
 # beats keeping it, so the column and class halves are computed from the engine
 # and only the language's own function names are written down here.
 RESERVED_RULE_NAMES = frozenset((
-    "isin", "in_series", "in_fibre", "in_fiber", "fibre",
+    "isin", "in_series", "fibre",
     "rank_in", "local_max", "local_min", "next_gap",
     "len", "abs", "min", "max", "sum", "float", "int",
 ))
@@ -81,19 +81,6 @@ SERIES_PALETTE = [
     [0.85, 0.85, 0.85],
 ]
 
-# A separate palette for fibre sets, and deliberately not a rotation of
-# SERIES_PALETTE: a fibre set and a series are different kinds of thing that
-# can both be active on the same point, and reusing hues would make them look
-# like one. Cyan-first, because the K-isocline tracer already owns cyan.
-FIBRE_PALETTE = [
-    [1.00, 0.45, 0.85],
-    [0.55, 0.55, 1.00],
-    [0.30, 0.95, 0.60],
-    [1.00, 0.70, 0.25],
-    [0.75, 0.45, 0.95],
-    [0.40, 0.80, 0.95],
-]
-
 # View presets: (axis_keys, (x_label, y_label, z_label), options).
 #
 # Both modes are logarithmic in x because M1 = ln n, and M1 is a column now:
@@ -135,8 +122,6 @@ PRESETS = [
 
 
 # The two kinds of fibre set, and the only two. Named in the UI as well, so the
-# vocabulary has one home.
-FIBRE_MODES = {"anywhere", "ends", "ray", "starts"}
 # "extension" is the name the first version of this had; accepted on load so a
 # store written by that version still opens, and folded onto "anywhere", which
 # is the same question under a name that sits next to its two siblings.
@@ -149,6 +134,9 @@ FIBRE_MODE_ALIASES = {"extension": "anywhere"}
 # are still reported by count -- the point is that the user can see that a ray
 # has 40 terms and 3 of them are in this dataset, not that we hid the rest.
 RAY_MAX_TERMS = 64
+
+# Wildcard modes for the one-shot fibre() rule function (contains/starts/ends).
+FIBRE_WILDCARD_MODES = {"starts", "ends", "contains"}
 
 
 def ray_from_fibre(text):
@@ -246,21 +234,17 @@ class FilterEngine:
         # carrier is loaded, so persisting the integer list would go stale the
         # moment the dataset changed. Recomputing from the text is what makes
         # "carry the filter across a dataset switch" work.
-        self.fibres = {}
-        self.fibre_colors = {}
-        self.fibre_visible = {}
         self.n_min = int(self.n.min())
         self.n_max = int(self.n.max())
         self.omega_range = int(data["Omega"].max())
         self.w_max = int(data["omega"].max())
-        self.fiber_mask = None
         self._expr_cache = {}
-        # Bumped by anything the rule *text* cannot express. `in_fiber()` and
-        # `in_series('name')` are calls, not literals: two different fibres
-        # produce the identical string, so a cache keyed on that string served
-        # the first fibre's mask for the second one. Clicking Clear on a fibre
-        # then showed a handful of stale fibre-2 points. Key the cache on the
-        # epoch as well, so a state change cannot alias onto an old mask.
+        # Bumped by anything the rule *text* cannot express. `in_series('name')`
+        # is a call, not a literal: two different series produce the identical
+        # string, so a cache keyed on that string served the first series' mask
+        # for the second one. Clicking Clear on a series then showed a handful
+        # of stale points. Key the cache on the epoch as well, so a state change
+        # cannot alias onto an old mask.
         self._rule_epoch = 0
         self.rule_text = ""
         self.highlight_mode = False
@@ -287,6 +271,9 @@ class FilterEngine:
         # and every rule naming it then compared mismatched arrays and answered
         # None -- which reads as "invalid rule" rather than as a broken column.
         self.user_data = {}
+        # Series raw storage: full user-provided integer lists (including out-of-range)
+        # so series can be re-clipped when carrier bounds change.
+        self.series_raw = {}
         # Named filters live in macros/macros.json, loaded here. The kind is not
         # decoration: a default is immutable, so the registry has to know which
         # is which on every call rather than only at load time.
@@ -301,25 +288,6 @@ class FilterEngine:
         # a short list of specific integers, so isin over the whole carrier is
         # both slower and less clear than a dict lookup per term.
         self._n_index = {int(v): i for i, v in enumerate(self.n)}
-
-    def clear_fiber(self):
-        self.fiber_mask = None
-        self._bump_rule_epoch()
-
-    def set_fiber(self, n_val):
-        n_val = int(n_val)
-        idx = int(np.searchsorted(self.n, n_val))
-        if idx >= len(self.n) or int(self.n[idx]) != n_val:
-            self.clear_fiber()
-            return False
-        ref = self.data["K_exact"][idx]
-        mask = np.asarray(self.data["K_exact"]) == ref
-        self.fiber_mask = np.asarray(mask, dtype=bool)
-        self.fiber_n = n_val
-        self.fiber_size = int(self.fiber_mask.sum())
-        self.fiber_members = self.n[self.fiber_mask].tolist()
-        self._bump_rule_epoch()
-        return True
 
     def _append_rows(self, extra):
         """Extend the carrier with new rows, re-sorted by n, masks rebuilt."""
@@ -344,8 +312,6 @@ class FilterEngine:
         self._realign_user_columns()
         # Both are keyed on the factorization list, which just changed shape.
         self._forget_carrier_caches()
-        if self.fiber_mask is not None:
-            self.set_fiber(self.fiber_n)
 
     def _forget_carrier_caches(self):
         """Drop everything derived from the carrier, not from the filter.
@@ -362,7 +328,6 @@ class FilterEngine:
         a fourth such cache cannot be added and quietly missed.
         """
         self._fibre_cache = None
-        self._extremes_cache = None
 
     def _normalise_series(self, name, values):
         name = str(name).strip()
@@ -387,35 +352,54 @@ class FilterEngine:
             )
 
     def add_dataset(self, name, values, color=None):
-        """Add a series, materialising members that are not in the base."""
-        name, ints = self._normalise_series(name, values)
-        new_n = np.setdiff1d(ints, self.data["n"])
-        if new_n.size:
-            from metrics import metrics_for
+        """Add a series as a selection within the carrier.
 
-            self._append_rows(metrics_for(new_n))
-        self._register_series(name, ints, color)
+        The full integer list is stored in `series_raw` for future re-clipping
+        when carrier bounds change. Only integers within the current carrier
+        bounds [n_min, n_max] become the active series selection.
+        """
+        name, ints = self._normalise_series(name, values)
+        # Store FULL list (including out-of-range) for future re-clipping.
+        self.series_raw[name] = ints
+        # Clip to current carrier bounds.
+        mask = (ints >= self.n_min) & (ints <= self.n_max)
+        clipped = ints[mask]
+        self._register_series(name, clipped, color)
         self._bump_rule_epoch()
-        return int(len(ints)), int(new_n.size)
+        return int(len(clipped)), int((~mask).sum())
+
+    def reclip_series(self):
+        """Rebuild all series from series_raw against current carrier bounds.
+
+        Called when carrier bounds change (dataset switch or carrier expand).
+        """
+        for name, full_ints in self.series_raw.items():
+            mask = (full_ints >= self.n_min) & (full_ints <= self.n_max)
+            self.series[name] = full_ints[mask]
+        self._bump_rule_epoch()
 
     def carry_series(self, name, values, color=None, visible=True):
         """Register a series across a dataset switch WITHOUT adding rows.
 
         A series is a selection over rows, not a source of them: series_mask
         intersects with self.n, so a member outside the new carrier matches
-        nothing and needs no row. add_dataset appends, which is right when the
-        user types integers that are not in the base and wrong on a switch --
-        it re-materialised every carried member beyond the new carrier's
-        range, so going from the 100k set to the 1k set left 20666 rows
-        instead of 999 and the prior dataset was still on screen.
+        nothing and needs no row.
         """
         name, ints = self._normalise_series(name, values)
-        self._register_series(name, ints, color)
+        # Store FULL list for re-clipping, then clip to current carrier.
+        self.series_raw[name] = ints
+        mask = (ints >= self.n_min) & (ints <= self.n_max)
+        clipped = ints[mask]
+        self._register_series(name, clipped, color)
         self.series_visible[name] = bool(visible)
-        return int(len(ints))
+        return int(len(clipped))
 
     def remove_dataset(self, name):
         self.series.pop(name, None)
+        self.series_raw.pop(name, None)
+        self.series_colors.pop(name, None)
+        self.series_visible.pop(name, None)
+        self._bump_rule_epoch()
         self.series_colors.pop(name, None)
         self.series_visible.pop(name, None)
         self._bump_rule_epoch()
@@ -424,202 +408,6 @@ class FilterEngine:
         if name not in self.series:
             return np.zeros(len(self.n), dtype=bool)
         return np.isin(self.n, self.series[name])
-
-    # ---- fibre sets -------------------------------------------------------
-    #
-    # One collection, two kinds of set, both written the same way: a fibre
-    # string, and a rule for which n's fibre it selects.
-    #
-    #   "anywhere"  {2^3, 3^3}  ->  216, 1080, 1512, 2376, ...
-    #                  every n whose factorisation *contains* this core: the
-    #                  core's primes keep exactly the exponents given and any
-    #                  other prime may appear anywhere, on either side. That is
-    #                  n = core * s with gcd(s, core) = 1.
-    #
-    #   "starts"    {2^3, 3^3}  ->  as above, plus no prime below the core's
-    #                  first one, so the core really is the *prefix* of the
-    #                  factorisation. {2^3,3^3,5^1} starts with {2^3,3^3};
-    #                  {2^4,3^3,5^1} does not, and neither does 2^3*3^3*5*7 for
-    #                  a core of {5,7}, because 2 and 3 sit below it.
-    #
-    #   "ends"      {5, 7}       ->  the mirror: no prime above the core's last
-    #                  one, so the core is the *suffix*. 35, 70, 105, 140, 210
-    #                  ... but not 385 = 5*7*11.
-    #
-    #   "ray"       {2^1, 3^1}  ->  6, 36, 216, 1296, ...
-    #                  the numbers whose exponent vector is a whole-number
-    #                  multiple of this one, which is exactly the powers of the
-    #                  product, since m = prod p^(t*e) = (prod p^e)^t = n^t.
-    #
-    # The three positional modes share one base mask and differ by one
-    # comparison each, so "starts" and "ends" are "anywhere" plus the core
-    # being the row's smallest (or largest) prime factor. That is a single
-    # gather from the factorisation cache rather than a scan.
-    #
-    # They are one collection rather than two because everything downstream is
-    # identical: one mask, one colour, one visibility flag, one term in the
-    # composed query, one channel, one row in the list. Splitting them would
-    # have meant three parallel implementations of all of that.
-    #
-    # Both select rows and only rows: neither ever appends to the carrier. A ray
-    # of 210 has 64 terms and the 100k dataset holds two, and the right answer
-    # to that is "2 of 64", not materialising 62 new numbers into the data so
-    # a filter can see them. A filter that mutated the carrier would also make
-    # the dataset switch incoherent, because the new carrier would arrive
-    # carrying rows the previous filter invented.
-
-    def set_fibre(self, name, text, mode="ray", color=None):
-        """Define or redefine a named fibre set from a fibre string.
-
-        `mode` is "ray" or "extension"; see the block comment. Returns the
-        record. Raises ValueError on a fibre that will not parse, so a typo is
-        reported rather than stored as a set about some other number.
-        """
-        name = str(name).strip()
-        if not name:
-            raise ValueError("fibre-set name required")
-        mode = str(mode).strip().lower()
-        mode = FIBRE_MODE_ALIASES.get(mode, mode)
-        if mode not in FIBRE_MODES:
-            raise ValueError("unknown mode %r: expected one of %s"
-                             % (mode, ", ".join(sorted(FIBRE_MODES))))
-        base, terms, pairs = ray_from_fibre(text)
-        # The gcd normalisation inside ray_from_fibre is right for a ray and
-        # wrong for the positional modes, so the core is recomputed from the raw
-        # pairs here. It matters: it turned {2^3, 3^3} into the core 6, so the
-        # set selected 6, 12, 18, ... instead of 216, 1080, 1512, ...
-        # A ray asks "same direction", where the multiple is immaterial; the
-        # other three ask for this exact core, where every exponent typed is a
-        # constraint. The three then differ only in where the tail may sit, and
-        # that is decided by the mode below rather than by the core.
-        core = 1
-        for p, ex in pairs:
-            core *= p ** ex
-        rec = {"text": str(text).strip(), "mode": mode, "fibre": pairs,
-               "base": base, "core": core}
-        if mode == "ray":
-            present = [m for m in terms if m in self._n_index]
-            rec["terms"] = terms
-            rec["members"] = present
-            rec["size"] = len(present)
-            rec["term_count"] = len(terms)
-        elif mode in ("anywhere", "starts", "ends"):
-            mask = self._exact_mask(core, pairs)
-            if mode in ("starts", "ends"):
-                spf, lpf = self._prime_extremes()
-                # the core is the prefix  <=> the row's smallest prime is the
-                # core's first; the suffix <=> its largest is the core's last.
-                want_first = pairs[0][0]
-                want_last = pairs[-1][0]
-                mask = mask & ((spf == want_first) if mode == "starts"
-                               else (lpf == want_last))
-            members = [int(v) for v in self.n[mask]]
-            rec["terms"] = None
-            rec["members"] = members
-            rec["size"] = len(members)
-            # The positional modes are a condition over the whole carrier, not
-            # a short list, so there is no "of N" to report. The count *is* the
-            # answer. Only a ray has a finite term list to run out of.
-            rec["term_count"] = None
-        self.fibres[name] = rec
-        if color is not None:
-            self.fibre_colors[name] = np.asarray(color, dtype=float)
-        elif name not in self.fibre_colors:
-            used = {tuple(np.asarray(c).round(3).tolist())
-                    for c in self.fibre_colors.values()}
-            self.fibre_colors[name] = next(
-                (np.asarray(c, dtype=float) for c in FIBRE_PALETTE
-                 if tuple(np.asarray(c).round(3).tolist()) not in used),
-                np.asarray([1.0, 0.45, 0.85]),
-            )
-        self.fibre_visible.setdefault(name, True)
-        self._bump_rule_epoch()
-        return rec
-
-    def _prime_extremes(self):
-        """(smallest, largest) prime factor per row, from the factorisation cache.
-
-        One gather each, because _parse_fibres already holds every row's primes
-        in ascending order. Cached with it and dropped together, since both
-        describe the carrier rather than the filter.
-        """
-        if self._extremes_cache is not None:
-            return self._extremes_cache
-        offsets, primes, _exps = self._parse_fibres()
-        rows = len(offsets) - 1
-        spf = np.zeros(rows, dtype=np.int64)
-        lpf = np.zeros(rows, dtype=np.int64)
-        nz = offsets[:-1] < offsets[1:]
-        spf[nz] = primes[offsets[:-1][nz]]
-        lpf[nz] = primes[offsets[1:][nz] - 1]
-        self._extremes_cache = (spf, lpf)
-        return self._extremes_cache
-
-    def _exact_mask(self, core, pairs):
-        """Rows whose factorisation contains `core`: n = core*s, gcd(s,core)=1.
-
-        The base for the three positional modes. Two conditions, and the second
-        is the point. `n % core == 0` alone gives every multiple, which includes
-        n = core*p for a prime p already in the core -- so {2^3,3^3} would
-        select 2^4*3^3, and the "contains {2^3,3^3}" claim would be false for
-        it. Requiring the quotient to be coprime to the core pins each core
-        prime to the exact exponent typed, and leaves the tail free to be
-        anything the mode allows.
-
-        Computed by masking rather than by np.gcd over the whole column: this
-        is a handful of vectorised comparisons on the subset that is divisible,
-        which is a fraction of the rows for a core with a prime in it.
-        """
-        n = self.n
-        if core <= 1 or not len(n):
-            return np.zeros(len(n), dtype=bool)
-        div = (n % core) == 0
-        out = np.zeros(len(n), dtype=bool)
-        if not div.any():
-            return out
-        idx = np.flatnonzero(div)
-        quotient = n[idx] // core
-        # A boolean mask aligned with idx, NOT a filtered copy of quotient:
-        # shrinking the array loses which rows survived, and then marking
-        # idx[:k] selects the first k multiples of the core rather than the
-        # coprime ones -- which is every multiple, i.e. no filter at all.
-        keep = np.ones(len(idx), dtype=bool)
-        for p, _e in pairs:
-            keep &= (quotient % p) != 0
-        out[idx[keep]] = True
-        return out
-
-    def remove_fibre(self, name):
-        self.fibres.pop(name, None)
-        self.fibre_colors.pop(name, None)
-        self.fibre_visible.pop(name, None)
-        self._bump_rule_epoch()
-
-    def fibre_mask(self, name):
-        if name not in self.fibres:
-            return np.zeros(len(self.n), dtype=bool)
-        return np.isin(self.n, self.fibres[name]["members"])
-
-    def fibre_summary(self, name):
-        """The one-line description a list row shows, per mode.
-
-        A ray is a short list that mostly misses the carrier, so "7 of 64" is
-        the honest report: without it there is no way to tell an empty ray from
-        a short one. An extension is a condition evaluated over the whole
-        carrier, so it has no "of N" and the count is the whole answer.
-        """
-        rec = self.fibres.get(name)
-        if rec is None:
-            return ""
-        if rec["mode"] == "ray":
-            return "%d/%d" % (rec["size"], rec["term_count"])
-        return "%d" % rec["size"]
-
-    def toggle_fibre(self, name, on=None):
-        if name in self.fibre_visible:
-            self.fibre_visible[name] = (not self.fibre_visible[name]
-                                        if on is None else bool(on))
-            self._bump_rule_epoch()
 
     def set_user_columns(self, name, n_values, columns):
         """Register a user dataset's columns, keyed by the n they describe.
@@ -688,37 +476,6 @@ class FilterEngine:
                         col[row] = raw[src]
                 cols[field] = col
         self.user_columns = cols
-        self._bump_rule_epoch()
-
-    def rebind_fibres(self):
-        """Recompute every fibre set's members against the current carrier.
-
-        Called on a dataset switch, after self.n and self._n_index already
-        point at the new carrier. The fibre text and the mode are unchanged;
-        only the intersection with the carrier moves, which is the whole reason
-        the text is what gets stored.
-
-        Takes no argument on purpose. It used to take an n_index, and used it
-        for rays while recomputing extensions from self.n -- so passing an index
-        map that disagreed with the carrier silently moved the rays and left the
-        extensions where they were. There is now one source of truth, the
-        carrier the engine is holding.
-        """
-        for name, rec in self.fibres.items():
-            if rec["mode"] == "ray":
-                present = [m for m in rec["terms"] if m in self._n_index]
-                rec["members"] = present
-                rec["size"] = len(present)
-            else:
-                mask = self._exact_mask(rec["core"], rec["fibre"])
-                if rec["mode"] in ("starts", "ends"):
-                    spf, lpf = self._prime_extremes()
-                    mask = mask & ((spf == rec["fibre"][0][0])
-                                   if rec["mode"] == "starts"
-                                   else (lpf == rec["fibre"][-1][0]))
-                members = [int(v) for v in self.n[mask]]
-                rec["members"] = members
-                rec["size"] = len(members)
         self._bump_rule_epoch()
 
     def set_highlight_mode(self, on):
@@ -955,12 +712,6 @@ class FilterEngine:
         a rule that matches nothing.
         """
         point = []
-        if self.fiber_mask is not None:
-            point.append("in_fiber()")
-        for name in self.fibres:
-            if self.fibre_visible.get(name, True):
-                point.append("in_fibre('%s')"
-                             % name.replace("\\", "\\\\").replace("'", "\\'"))
         for name in self.series:
             if self.series_visible.get(name, True):
                 point.append("in_series('%s')"
@@ -1014,18 +765,12 @@ class FilterEngine:
         needs. Eliding the rule out of the middle would lose it exactly when
         the filter was most composed, which is when it is most worth reading.
 
-        The named sets are the only generated part left: the fibre sets, the
-        series and the K-fibre, listed by name because there are as many of them
-        as the user made. It is a description, not a second source of truth:
-        focus_expression() remains the thing that is evaluated and saved.
+        The named sets are the series, listed by name because there are as many
+        of them as the user made. It is a description, not a second source of
+        truth: focus_expression() remains the thing that is evaluated and saved.
         """
         groups = []
         sets = []
-        if self.fiber_mask is not None:
-            sets.append("K-fibre")
-        for name in self.fibres:
-            if self.fibre_visible.get(name, True):
-                sets.append(name)
         for name in self.series:
             if self.series_visible.get(name, True):
                 sets.append(name)
@@ -1041,13 +786,10 @@ class FilterEngine:
         """(ids, descriptors): exactly one accent channel per focused point.
 
         ids is 0 for "not focused" and 1..len(descriptors) otherwise, so a point
-        is drawn once, in one colour, at one size. The priority is deliberate,
-        most specific claim first:
+        is drawn once, in one colour, at one size. The priority is deliberate:
 
-        1. a fibre set -- a rule the user named;
-        2. the K-fibre -- a collision set, a specific claim about these n;
-        3. a series -- a set the user named and supplied;
-        4. neutral -- matched by the rule alone.
+        1. a series -- a set the user named and supplied;
+        2. neutral -- matched by the rule alone.
 
         Conditions never earn a channel. Every focused point has satisfied the
         free text by construction, so treating the free text as a channel would
@@ -1066,11 +808,6 @@ class FilterEngine:
             ids[sel] = len(descs)
             unassigned &= ~sel
 
-        for name in self.fibres:
-            if self.fibre_visible.get(name, True):
-                claim(self.fibre_mask(name), "fibre:%s" % name, name)
-        if self.fiber_mask is not None:
-            claim(self.fiber_mask, "fiber", "K-fibre")
         for name in self.series:
             if self.series_visible.get(name, True):
                 claim(np.isin(self.n, self.series[name]),
@@ -1330,15 +1067,8 @@ class FilterEngine:
         }
         for key in (
             "K_exact",
-            "sigma", "phi", "tau", "rad", "n_over_rad",
-            "phi_over_n", "sigma_over_n", "exponent_variance",
-            "max_exponent", "sum_exponents", "number_of_prime_power_factors",
-            # The three that were carried in the file and unreachable from a rule.
-            # smallest_prime_factor and largest_prime_factor are the most basic
-            # numbers in a study of prime factorizations -- where the first prime
-            # is and where the last is -- and divisor_entropy is a real shape
-            # statistic in [0, 1]. Leaving them out made a rule unable to ask the
-            # most obvious question about a factorisation.
+            "sigma", "phi", "tau", "rad", "exponent_variance",
+            "max_exponent", "number_of_prime_power_factors",
             "smallest_prime_factor", "largest_prime_factor",
             "divisor_entropy",
         ):
@@ -1347,12 +1077,7 @@ class FilterEngine:
         ns["in_series"] = lambda series_name: np.isin(
             d["n"], self.series[series_name]
         )
-        ns["in_fibre"] = lambda nm: self.fibre_mask(nm)
         ns["fibre"] = lambda pattern, mode="contains": self.fibre_match(pattern, mode)
-        ns["in_fiber"] = lambda: (
-            self.fiber_mask if self.fiber_mask is not None
-            else np.zeros(len(self.n), dtype=bool)
-        )
         # The comparative functions. Each takes the set to compare within as an
         # argument rather than reading the current focus, because a rank over the
         # focus is circular: the focus is what the rule computes. See

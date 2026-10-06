@@ -34,14 +34,13 @@ import pandas as pd
 
 START = 2
 MAX = 1_000_000
-DEFAULT_OUT = Path(__file__).resolve().parent / "datasets" / "spectral_geometry_dataset_1m.csv"
+DEFAULT_OUT = Path(__file__).resolve().parent / "datasets" / "spectral_geometry_dataset_1_000_000.csv"
 
 COLUMNS = [
     "n", "K_exact", "K_float", "Omega", "omega",
     "tau", "phi", "sigma", "rad",
-    "phi_over_n", "sigma_over_n", "n_over_rad",
     "smallest_prime_factor", "largest_prime_factor",
-    "max_exponent", "sum_exponents", "divisor_entropy",
+    "max_exponent", "divisor_entropy",
     "number_of_prime_power_factors", "exponent_variance",
     "M1", "M2",
     "prime_factorization",
@@ -221,13 +220,9 @@ def core_row(n, exps):
         "phi": phi,
         "sigma": sigma,
         "rad": rad,
-        "phi_over_n": phi / n,
-        "sigma_over_n": sigma / n,
-        "n_over_rad": n // rad,
         "smallest_prime_factor": primes[0],
         "largest_prime_factor": primes[-1],
         "max_exponent": max(exps_v),
-        "sum_exponents": om,
         "divisor_entropy": divisor_entropy(ds, sigma),
         "number_of_prime_power_factors": nppf,
         "exponent_variance": evar,

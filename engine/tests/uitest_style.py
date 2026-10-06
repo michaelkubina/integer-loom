@@ -277,7 +277,7 @@ def run(ctx):
         "controls-hit-tested=%d misjudged=%s" % (hit_tested, misjudged[:4]))
 
     chk("every popover's hosted widgets use the same font",
-        pop_seen == 2 and pop_sampled > 0 and not pop_offenders,
+        pop_seen == 1 and pop_sampled > 0 and not pop_offenders,
         "popovers=%d widgets-sampled=%d engine=%r offenders=%s"
         % (pop_seen, pop_sampled, resolved, pop_offenders[:4]))
 
@@ -298,7 +298,6 @@ def run(ctx):
     # This suite runs last, so it inherits whatever filter the earlier ones left
     # (the rule-field suite types rules). Put the filter back to its neutral
     # state first, or this measures their state rather than the render path.
-    win.engine.clear_fiber()
     win.rule_edit.setText("")
     win.engine.set_rule_text("")
 

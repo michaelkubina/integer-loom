@@ -33,7 +33,6 @@ lopsidedness and does not.
   columns, your own fields from `userdata/`, and the named filters
   (`prime()`, `semiprime()`, …)
 - **Named sets** — series and fibre stores for integers and fibre text
-- **Metrics** — on-demand rows for integers beyond the loaded carrier
 - **Sessions** — persisted state
 
 Open work is in [`FEATURE_BACKLOG.md`](FEATURE_BACKLOG.md).
@@ -50,9 +49,8 @@ $M_1 = \ln n$ so that $\exp(M_1) = n$ reconstructs the carrier.
 | `ui_main.py` | window, view modes, control wiring |
 | `vispy_canvas.py` | the 3-D scene |
 | `filter_engine.py` | boolean mask layers |
-| `metrics.py` | on-demand rows for integers beyond the carrier |
 | `dataset_generator.py`, `dataset_loader.py` | where a row is computed (`core_row`), and its inverse |
-| `series_store.py`, `fibre_store.py` | named sets, as text so membership re-derives |
+| `series_store.py` | named sets, as text so membership re-derives |
 | `macro_store.py`, `macros/` | named filters: the engine's eight, fixed, and yours |
 | `session_store.py` | session persistence |
 | `tests/selftest.py`, `tests/uitest.py`, `tests/uitest_*.py` | the headless suite, the UI test entry point, and its 13 per-area modules |
@@ -60,7 +58,7 @@ $M_1 = \ln n$ so that $\exp(M_1) = n$ reconstructs the carrier.
 | `userdata/` | your own fields, keyed by `n`; tick a file to use its columns |
 | `FEATURE_BACKLOG.md` | planned work, not built |
 | `IDEAS.md` | considered, not scheduled |
-| `DATASET_SCHEMA_WIP.md` | schema inventory and open decisions — work in progress, not a specification |
+| `DATASET_SCHEMA.md` | the authority for what a default dataset carries |
 
 [`UI_RULES.md`](UI_RULES.md) covers the interface conventions.
 

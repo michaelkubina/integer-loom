@@ -258,7 +258,6 @@ def _has_popover_ancestor(widget):
 # Imported at the bottom so each themed module can import uitest back for the
 # event helpers without a circular import at module-definition time.
 import uitest_bar          # noqa: E402
-import uitest_fibre        # noqa: E402
 import uitest_fly          # noqa: E402
 import uitest_inspector    # noqa: E402
 import uitest_keys         # noqa: E402
@@ -276,7 +275,6 @@ SUITES = (
     uitest_bar,
     uitest_keys,
     uitest_mouse,
-    uitest_fibre,
     uitest_fly,
     uitest_session,
     uitest_sizer,

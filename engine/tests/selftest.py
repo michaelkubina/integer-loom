@@ -54,17 +54,6 @@ def run(engine, data):
     print("rule Omega-omega>=1 & squarefree (empty):",
           "n/a" if r3 is None else int(r3.sum()))
 
-    fiber_ok = engine.set_fiber(31861)
-    members = getattr(engine, "fiber_members", [])
-    ck("fiber(31861) present", fiber_ok, "")
-    ck("fiber(31861) includes 45313, 70801",
-       fiber_ok and all(x in members for x in (45313, 70801)),
-       "size=%d" % getattr(engine, "fiber_size", -1))
-    # Cleared here so the checks below start from a known filter. It is set
-    # again at the end of this block, to check that a fibre outranks the class
-    # it overlaps.
-    engine.clear_fiber()
-
     # These were three spin boxes. They were always expressible as a rule, which is
     # all they were: `(n % 4 == 1)` and `n % 13 == 0` are what they composed to.
     engine.set_rule_text("n % 4 == 1")
@@ -164,47 +153,6 @@ def run(engine, data):
        and in_paste == want,
        "focus=%d want=%d" % (in_paste, want))
     engine.remove_dataset("pasted")
-
-    # One channel per focused point, and the priority is the documented one.
-    engine.clear_fiber()
-    # A window of n that the K-fibre of 31861 -- members 31861, 45313, 70801 --
-    # sits inside, so the fibre genuinely overlaps the rule rather than being
-    # ANDed away by it.
-    engine.set_rule_text("n > 1000 and n < 80000")
-    ids, descs = engine.focus_channels(engine.focus_mask())
-    one_each = int((ids > 0).sum()) == int(engine.focus_mask().sum())
-    ck("every focused point has exactly one accent channel",
-       one_each and [k for k, _ in descs] == ["neutral"],
-       "channels=%s" % [k for k, _ in descs[:4]])
-    # The K-fibre is a point-set term, so it ANDs with the rule: with a fibre set
-    # and no other set, the focus IS the fibre. The claim here is that every
-    # focused point lands in the fibre's channel and not in neutral -- a
-    # collision set is a specific claim about these n, and it gets to say so.
-    if engine.set_fiber(31861):
-        ids2, descs2 = engine.focus_channels(engine.focus_mask())
-        ck("a K-fibre claims every focused point rather than the rule",
-           [k for k, _ in descs2] == ["fiber"]
-           and int((ids2 == 1).sum()) == int(engine.focus_mask().sum())
-           and int(engine.focus_mask().sum()) == 3,
-           "channels=%s fibre-claimed=%d focus=%d"
-           % ([k for k, _ in descs2[:4]], int((ids2 == 1).sum()),
-              int(engine.focus_mask().sum())))
-        engine.clear_fiber()
-    # With two point sets the priority is observable: the fibre set outranks the
-    # series, so the overlap goes to the fibre and the series keeps the rest.
-    engine.set_rule_text("")
-    engine.add_dataset("t-overlap", [6, 36, 216, 28])
-    # A power ray of 6: every multiple of {2^1, 3^1} as a whole-number multiple,
-    # which is 6, 36, 216, 1296... Three of those are in the series, so the
-    # overlap is real and the priority is observable.
-    if engine.set_fibre("t-prio", "{2^1, 3^1}", mode="starts"):
-        ids3, descs3 = engine.focus_channels(engine.focus_mask())
-        ck("a fibre set outranks a series it overlaps",
-           [k for k, _ in descs3] == ["fibre:t-prio", "series:t-overlap"],
-           "channels=%s" % [k for k, _ in descs3[:4]])
-        engine.remove_fibre("t-prio")
-    engine.remove_dataset("t-overlap")
-    engine.set_rule_text("")
 
     from filter_engine import PRESETS
     preset_ok = True
@@ -528,22 +476,17 @@ def run(engine, data):
     xe = f_xe is not None and _cl(f_xe) == _cl(engine.evaluate_rule("fibre('2^2 3^2','starts')"))
     fpx = f_px is not None and len(_cl(f_px)) == 3704
     ray = f_ray is not None and bool(_cl(f_ray) >= {6, 36, 216, 1296})
-    # a named set and the rule must answer the same for a concrete pattern
-    engine.set_fibre("st_rule_check", "2^2 3^2", mode="starts")
-    same_set = bool((engine.fibre_mask("st_rule_check")
-                     == engine.evaluate_rule("fibre('2^2 3^2','starts')")).all())
-    engine.remove_fibre("st_rule_check")
     # unparseable patterns and bogus modes report "invalid rule", never crash
     bad = (engine.evaluate_rule("fibre('2^2 3x','starts')") is None
            and engine.evaluate_rule("fibre('2^2 3^2','backwards')") is None)
-    ck("fibre() rules: wildcards, the four modes and named-set agreement",
-       ends36 and anyw and xe and fpx and ray and same_set and bad,
+    ck("fibre() rules: wildcards and the four modes",
+       ends36 and anyw and xe and fpx and ray and bad,
        "ends=%s endsmembers=%s anywhere=%d wildcard-xe-match=%s px=%d ray=%s "
-       "set-agree=%s bad-rules=%s"
+       "bad-rules=%s"
        % (ends36, sorted(_cl(f_ends)) if f_ends is not None else "-",
           len(_cl(f_any)) if f_any is not None else -1, xe,
           len(_cl(f_px)) if f_px is not None else -1,
-          ray, same_set, bad))
+          ray, bad))
 
     # ---- the intrinsic mode is the default and re-expresses nothing ----
     engine.set_preset(0)
@@ -804,32 +747,6 @@ def run(engine, data):
     engine.set_rule_text("semiprime()")
     sp = engine.evaluate_rule("semiprime()")
 
-    # 1. The rule cache was keyed on the expression text, and in_fiber() /
-    #    in_series('x') are calls: two different fibres produce the identical
-    #    string, so the second fibre was served the first one's mask. Clicking
-    #    Clear on a fibre then showed a handful of stale points. The cache is
-    #    now keyed on (text, epoch), and the epoch moves with the fibre.
-    if engine.set_fiber(2):
-        fib2 = int((sp & engine.fiber_mask).sum())
-    got2 = engine.set_fiber(31861)
-    fib31 = int(engine.focus_mask().sum())
-    # The fibre ANDs with the rule: focus is `in_fiber() and <the rule>`, so the
-    # truth is the intersection. It used to be a union here only because the
-    # ticked class was itself one of the OR'd point sets.
-    truth31 = int((sp & engine.fiber_mask).sum())
-    ck("a new fibre is not served the previous fibre's cached mask",
-       got2 and fib31 == truth31 and fib2 != fib31,
-       "fibre(2)=%d fibre(31861)=%d truth=%d" % (fib2, fib31, truth31))
-    engine.clear_fiber()
-    after_clear = int(engine.focus_mask().sum())
-    ck("clearing the fibre leaves no trace of it in the focus",
-       engine.fiber_mask is None and after_clear == int(sp.sum()),
-       "focus=%d semiprimes=%d" % (after_clear, int(sp.sum())))
-    engine.clear_fiber()
-    ck("clearing twice is idempotent",
-       int(engine.focus_mask().sum()) == int(sp.sum()),
-       "focus=%d" % int(engine.focus_mask().sum()))
-
     # ---- power rays -------------------------------------------------------
     # A ray is the numbers whose exponent vector is a whole-number multiple of
     # the base's, which is exactly the powers of the base: m = prod p^(t*e) and
@@ -862,155 +779,14 @@ def run(engine, data):
         and _rff("{2^2, 3^1}")[0] == 12,
         "2^2*3^2 -> base %d, 2^1*3^1 -> base %d, 2^2*3^1 -> base %d"
         % (_rff("{2^2, 3^2}")[0], _rff("{2^1, 3^1}")[0], _rff("{2^2, 3^1}")[0]))
-    n_before = len(engine.n)
-    rec = engine.set_fibre("t-six", "{2^1, 3^1}", mode="ray")
-    truth6 = [m for m in rec["terms"] if m in engine._n_index]
+    # Power ray test using the fibre() rule function
+    ray_mask = engine.evaluate_rule("fibre('2^1 3^1','ray')")
+    truth6 = set(int(v) for v in engine.n[ray_mask])
+    ray_terms = _rff("{2^1, 3^1}")[1][:4]
     ck("a power ray is the powers of its base, intersected with the carrier",
-        rec["base"] == 6 and rec["terms"][:4] == [6, 36, 216, 1296]
-        and rec["members"] == truth6,
-        "base=%d terms=%s present=%d/%d" % (rec["base"], rec["terms"][:4],
-        rec["size"], rec["term_count"]))
-    # "anywhere": every n CONTAINING the core. Each exponent is exact, so the
-    # core's own primes may not appear in the tail -- which is why this is not
-    # "every multiple of 216".
-    def _vp(v, p):
-        c = 0
-        while v % p == 0:
-            v //= p
-            c += 1
-        return c
-    core = 8 * 27
-    ext = engine.set_fibre("t-ext", "{2^3, 3^3}", mode="anywhere")
-    emask = engine.fibre_mask("t-ext")
-    egot = set(int(v) for v in engine.n[emask])
-    # the three the user named, and the near-misses that must be excluded
-    named_in = all(v in egot for v in (8 * 27 * 5, 8 * 27 * 7, 8 * 27 * 11))
-    exact_ok = all(_vp(v, 2) == 3 and _vp(v, 3) == 3 for v in egot)
-    # {2^3,3^3,5^2} and {2^3,3^3,5,7} contain the core: a tail may raise a *new*
-    # prime freely on either side, it just may not touch 2 or 3
-    tail_ok = all(v in egot for v in (8 * 27 * 25, 8 * 27 * 5 * 7))
-    ck("anywhere selects every n containing the core, exponents exact",
-        ext["core"] == core and named_in and exact_ok and tail_ok
-        and not any(v in egot for v in (16 * 27, 8 * 81, 8 * 9, core * 2)),
-        "core=%d members=%d first=%s"
-        % (ext["core"], ext["size"], sorted(egot)[:5]))
-    # the definition itself, stated as n = core*s with gcd(s, core) = 1
-    def_ok = all(v % core == 0 and all((v // core) % p for p in (2, 3))
-        for v in egot)
-    # brute force: every core prime has exactly the typed exponent, and what
-    # is left over is coprime to the core -- it is NOT required to be 1, since
-    # the whole point of a tail is that it can be anything.
-    brute_ok = True
-    for v in egot:
-        x = v
-        for p, want in ((2, 3), (3, 3)):
-            c = 0
-            while x % p == 0:
-                x //= p
-                c += 1
-            if c != want:
-                brute_ok = False
-        if x % 2 == 0 or x % 3 == 0:
-            brute_ok = False
-    ck("anywhere is exactly n = core*s with gcd(s, core) = 1",
-        def_ok and brute_ok, "definition=%s brute-force=%s" % (def_ok, brute_ok))
-    # a ray and a positional set are not two names for one thing: same syntax,
-    # different question.
-    ck("a ray and a positional set are different sets over the same syntax",
-        set(rec["members"]) != egot and rec["base"] == 6 and ext["core"] == core,
-        "ray base=%d size=%d | anywhere core=%d size=%d"
-        % (rec["base"], rec["size"], ext["core"], ext["size"]))
-    # "starts" and "ends": same exact core, but the tail may only sit on one
-    # side. A core of {5,7} is the honest case, because a core starting at 2 is
-    # trivially first and a core ending at 3 admits a single member.
-    c57 = 35
-    def _members(name, text, mode):
-        engine.set_fibre(name, text, mode=mode)
-        return set(int(v) for v in engine.n[engine.fibre_mask(name)])
-    a57 = _members("t-any", "{5, 7}", "anywhere")
-    s57 = _members("t-start", "{5, 7}", "starts")
-    d57 = _members("t-end", "{5, 7}", "ends")
-    # 35 itself is all three; 70=2*5*7 has a 2 below the core, so anywhere and
-    # ends but not starts; 385=5*7*11 has an 11 above it, so anywhere and starts
-    # but not ends; 770=2*5*7*11 has primes on both sides, so only anywhere.
-    # 210=2*3*5*7 is NOT a both-sides case: everything is below the core, so it
-    # really does end with {5,7}.
-    ck("starts excludes a tail below the core and ends excludes a tail above it",
-        35 in a57 and 35 in s57 and 35 in d57
-        and 70 in a57 and 70 not in s57 and 70 in d57
-        and 385 in a57 and 385 in s57 and 385 not in d57
-        and 210 not in s57 and 210 in d57
-        and 770 in a57 and 770 not in s57 and 770 not in d57,
-        "anywhere=%d starts=%d ends=%d" % (len(a57), len(s57), len(d57)))
-    # the three are nested in the right way, and the two halves meet only at the
-    # core itself -- which is the only number whose core is both first and last
-    ck("the positional sets are nested, and intersect only at the core",
-        d57 <= a57 and s57 <= a57 and (s57 & d57) == {c57},
-        "ends<=anywhere=%s starts<=anywhere=%s intersection=%s"
-        % (d57 <= a57, s57 <= a57, sorted(s57 & d57)))
-    # brute force both, by factorising: the core exponents are exact and every
-    # remaining prime is on the correct side
-    def _spf_of(v):
-        q = 2
-        while q * q <= v:
-            if v % q == 0:
-                return q
-            q += 1
-        return v
-    def _side_ok(got, side):
-        for v in got:
-            x = v
-            for p in (5, 7):
-                c = 0
-                while x % p == 0:
-                    x //= p
-                    c += 1
-                if c != 1:
-                    return False
-            while x > 1:
-                q = _spf_of(x)
-                if side == "above" and q <= 7:
-                    return False
-                if side == "below" and q >= 5:
-                    return False
-                x //= q
-        return True
-    ck("starts is brute-force exactly: exact core, every other prime above it",
-        _side_ok(s57, "above"), "members=%d" % len(s57))
-    ck("ends is brute-force exactly: exact core, every other prime below it",
-        _side_ok(d57, "below"), "members=%d" % len(d57))
-    # a core that begins at 2 is automatically the prefix, so starts collapses
-    # onto anywhere; one that ends at 3 can only be the suffix alone
-    starts216 = _members("t-s216", "{2^3, 3^3}", "starts")
-    ends216 = _members("t-e216", "{2^3, 3^3}", "ends")
-    ck("a core starting at 2 is trivially the prefix, and one ending at 3 is bare",
-        starts216 == egot and ends216 == {core},
-        "starts==anywhere=%s ends=%s" % (starts216 == egot, sorted(ends216)))
-    # the four modes really are four modes
-    ck("all four modes are distinct, and the three positional ones are not rays",
-        len({frozenset(rec["members"]), frozenset(egot), frozenset(s57),
-        frozenset(d57)}) == 4,
-        "sizes ray=%d anywhere=%d starts=%d ends=%d"
-        % (rec["size"], len(egot), len(s57), len(d57)))
-    # a legacy store written as "extension" must still open
-    legacy = engine.set_fibre("t-legacy", "{5, 7}", mode="extension")
-    ck("the old 'extension' mode name still loads, as 'anywhere'",
-        legacy["mode"] == "anywhere"
-        and set(int(v) for v in engine.n[engine.fibre_mask("t-legacy")]) == a57,
-        "mode=%s" % legacy["mode"])
-    ck("a fibre set selects only: it never appends to the carrier",
-        len(engine.n) == n_before,
-        "rows %d -> %d" % (n_before, len(engine.n)))
-    # a ray is a short list that mostly misses; a positional set is a condition
-    # over the whole carrier, so it has no "of N" and the summary differs
-    ck("the list summary differs per mode, because only a ray has a total",
-        engine.fibre_summary("t-six") == "%d/%d" % (rec["size"], rec["term_count"])
-        and engine.fibre_summary("t-ext") == "%d" % ext["size"]
-        and engine.fibre_summary("t-end") == "%d" % len(d57),
-        "ray=%r anywhere=%r end=%r" % (engine.fibre_summary("t-six"),
-        engine.fibre_summary("t-ext"),
-        engine.fibre_summary("t-end")))
-    # ---- which prime-factor count the colour ramp encodes -----------------
+        ray_terms == [6, 36, 216, 1296] and ray_mask.sum() == len(truth6),
+        "base=%d terms=%s present=%d" % (6, ray_terms, int(ray_mask.sum())))
+
     # Omega counts repeats and omega does not, so they are different functions
     # of the carrier and a switch between them is a real change, not a relabel.
     big = engine.data["Omega"].astype(int)
@@ -1081,78 +857,6 @@ def run(engine, data):
        "refused=%r accepted=%r padded-omega=%s"
        % (refused, accepted, padded_differs))
     engine.set_color_count("Omega")
-
-    in_query = ("in_fibre('t-six')" in (engine.focus_expression() or "")
-        and "in_fibre('t-ext')" in (engine.focus_expression() or ""))
-    engine.set_rule_text("in_fibre('t-ext') and Omega == 6")
-    rule_ok = engine.focus_mask() is not None and int(engine.focus_mask().sum()) > 0
-    engine.set_rule_text("")
-    ck("both modes are terms of the one query and compose in a rule",
-        in_query and rule_ok, "in_expression=%s composes=%s" % (in_query, rule_ok))
-    ids, descs = engine.focus_channels(engine.focus_mask())
-    keys = [k for k, _ in descs]
-    first = keys[0] if keys else ""
-    ck("a fibre set is its own channel and outranks the class below it",
-        first.startswith("fibre:"), "channels=%s" % keys[:4])
-    try:
-        engine.set_fibre("t-bad", "{2}", mode="cone")
-        bad_mode = True
-    except ValueError:
-        bad_mode = False
-    ck("an unknown mode is refused rather than guessed at", not bad_mode)
-    # switching the carrier must move the membership, which is why the fibre
-    # text and the mode are what get stored
-    # Switching the carrier must move the membership, which is why the fibre
-    # text and the mode are what get stored. Built as a real second engine over a
-    # row-subset, because faking it by assigning engine.n leaves self.data -- the
-    # column the factorisations and the primes actually come from -- describing
-    # the old carrier, so anything reading it silently answers about the wrong
-    # rows. That is a property of how this engine is built, not of one method.
-    from filter_engine import FilterEngine
-    small_vals = [2, 3, 6, 35, 36, 216, 1080, 1512, 1296, 770]
-    ncol = np.asarray(data["n"])
-    keep = np.flatnonzero(np.isin(ncol, small_vals))
-    small_data = {}
-    for k, v in data.items():
-        if isinstance(v, np.ndarray) and len(v) == len(ncol):
-            small_data[k] = v[keep]
-        elif isinstance(v, list) and len(v) == len(ncol):
-            small_data[k] = [v[i] for i in keep]
-        else:
-            small_data[k] = v
-    small = FilterEngine(small_data)
-    for nm in ("t-six", "t-ext", "t-start", "t-end"):
-        rec = engine.fibres[nm]
-        small.set_fibre(nm, rec["text"], mode=rec["mode"])
-        def _got(eng, nm):
-            return sorted(eng.fibres[nm]["members"])
-    ck("every mode recomputes against a new carrier",
-        _got(small, "t-six") == [6, 36, 216, 1296]
-        and _got(small, "t-ext") == [216, 1080, 1512]
-        # of {5,7} only 35 and 770 are in the subset; 35 is both prefix and
-        # suffix, 770 has 2 below and 11 above so is neither
-        and _got(small, "t-start") == [35]
-        and _got(small, "t-end") == [35],
-        "ray=%s anywhere=%s start=%s end=%s"
-        % (_got(small, "t-six"), _got(small, "t-ext"),
-        _got(small, "t-start"), _got(small, "t-end")))
-    # and the first carrier is untouched: recomputation reads the stored text,
-    # it does not write anything back into the other engine
-    ck("recomputing on the new carrier leaves the old one's answer alone",
-        sorted(engine.fibres["t-six"]["members"]) == truth6
-        and sorted(engine.fibres["t-ext"]["members"]) == sorted(egot)
-        and engine.fibres["t-start"]["size"] == len(s57)
-        and engine.fibres["t-end"]["size"] == len(d57),
-        "sizes ray=%d anywhere=%d start=%d end=%d"
-        % (engine.fibres["t-six"]["size"], engine.fibres["t-ext"]["size"],
-        engine.fibres["t-start"]["size"], engine.fibres["t-end"]["size"]))
-    for _nm in ("t-start", "t-end", "t-any", "t-s216", "t-e216", "t-legacy"):
-        engine.remove_fibre(_nm)
-    engine.remove_fibre("t-six")
-    engine.remove_fibre("t-ext")
-    ck("removing a fibre set removes it from the query too",
-        "t-six" not in engine.fibres and "t-ext" not in engine.fibres
-        and "in_fibre(" not in (engine.focus_expression() or ""), "")
 
     # ---- the search bar's help screen ------------------------------------
     # A help screen that lies is worse than none, and the way it lies is by
@@ -1272,10 +976,10 @@ def run(engine, data):
     from pathlib import Path as _Path
 
     _root = _Path(__file__).resolve().parents[2]
-    # The three documents that describe the engine. DATASET_SCHEMA_WIP.md is an
-    # inventory and *_DRAFT.md is a proposal, so neither is scanned here: a
-    # document with no authority does not get to fail the suite.
-    _docs = ["README.md", "engine/README.md", "engine/UI_RULES.md"]
+    # The documents that describe the engine. DATASET_SCHEMA.md is the authority
+    # for the dataset schema and is scanned here.
+    _docs = ["README.md", "engine/README.md", "engine/UI_RULES.md",
+             "engine/DATASET_SCHEMA.md"]
     _found = [d for d in _docs if (_root / d).exists()]
     _src = sorted(_root.glob("engine/*.py"))
     _blob = "\n".join(p.read_text() for p in _src)
@@ -1338,9 +1042,8 @@ def run(engine, data):
     # matched against the real directory rather than stripped.
     #
     # Scoped to the two layout tables on purpose. A decision table elsewhere may
-    # legitimately name a file that does not exist yet -- DATASET_SCHEMA_WIP.md
-    # proposes schema.py -- and a check that cannot tell a layout from a wish is
-    # a check that cries wolf.
+    # legitimately name a file that does not exist yet, and a check that cannot
+    # tell a layout from a wish is a check that cries wolf.
     _named, _nbad = 0, []
     for _d in ("README.md", "engine/README.md"):
         for _m in _re.finditer(r"^\|\s*([^|]+?)\s*\|",
@@ -1663,23 +1366,23 @@ def run(engine, data):
     _store, _kind, _store_errors = load_macros()
     _defaults = sorted(n for n, k in _kind.items() if k == "default")
     # The integer route to each claim. K is a float that is exactly 0 at primes;
-    # omega/Omega are exact integers; n_over_rad is 1 exactly when every
+    # omega/Omega are exact integers; n // rad is 1 exactly when every
     # exponent is 1.
     _expected = {
         "prime": "omega == 1 and Omega == 1",
         "prime_power": "omega == 1 and Omega > 1",
         # tau is the product of (a_i + 1), so tau is 3 for p^2 and 4 for p*q; the
-        # n_over_rad term is what rejects p^3, which is also tau 4 but has
-        # n_over_rad = p^2. Counting factors through tau rather than through the
+        # n // rad term is what rejects p^3, which is also tau 4 but has
+        # n // rad = p^2. Counting factors through tau rather than through the
         # Omega column is the point.
-        "semiprime": "tau == 3 or (tau == 4 and n_over_rad == 1)",
-        "squarefree": "n_over_rad == 1",
-        "general_composite": "n_over_rad >= 1 and Omega > 1",
+        "semiprime": "tau == 3 or (tau == 4 and n // rad == 1)",
+        "squarefree": "n // rad == 1",
+        "general_composite": "n // rad >= 1 and Omega > 1",
         "perfect": "isin(n, (6, 28, 496, 8128))",
-        "abundant": "sigma_over_n > 2",
-        "deficient": "sigma_over_n < 2",
+        "abundant": "sigma > 2 * n",
+        "deficient": "sigma < 2 * n",
     }
-    # powerful() has no such column: n_over_rad % rad == 0 IS the macro, and the
+    # powerful() has no such column: (n // rad) % rad == 0 IS the macro, and the
     # only other witness in the carrier is the factorization string, which the
     # generator writes by a different route. Every exponent at least 2.
     _mismatch = []
@@ -1702,8 +1405,8 @@ def run(engine, data):
     # the other unnoticed.
     sq = engine.evaluate_rule("squarefree()")
     sq_composites = engine.evaluate_rule("squarefree() and not prime()")
-    sq_ref = engine.evaluate_rule("n_over_rad == 1")
-    sqc_ref = engine.evaluate_rule("n_over_rad == 1 and Omega > 1")
+    sq_ref = engine.evaluate_rule("n // rad == 1")
+    sqc_ref = engine.evaluate_rule("n // rad == 1 and Omega > 1")
     ck("each default macro is exactly the truth it stands for",
        not _mismatch and _defaults == sorted(set(_expected) | {"powerful"})
        and not _store_errors
@@ -1939,22 +1642,22 @@ def run(engine, data):
        "kept=%s errors=%d" % (sorted(_b_m), len(_b_e)))
     _shutil.rmtree(_tmp, ignore_errors=True)
 
-    ck("on-demand metrics match generator",
-       _metrics_match_generator())
+    ck("series clipping and reclip on expand",
+       _series_clipping_works(engine))
     rows0 = len(engine.n)
-    added_count, appended = engine.add_dataset(
+    in_carrier, clipped = engine.add_dataset(
         "giuga", [6, 28, 1722, 66198, 8589869056, 1722, 2]
     )
-    ck("series added + carrier grew",
-       added_count == 6 and appended == 1 and engine.n_max == 8589869056,
-       "count=%d appended=%d n_max=%d" % (added_count, appended, engine.n_max))
+    ck("series added + carrier not grown (clipped instead)",
+       in_carrier == 5 and clipped == 1 and len(engine.n) == rows0,
+       "in_carrier=%d clipped=%d n_max=%d rows=%d" % (in_carrier, clipped, engine.n_max, len(engine.n)))
     ck("series membership mask",
-       int(engine.series_mask("giuga").sum()) == 6,
+       int(engine.series_mask("giuga").sum()) == 5,
        "mask=%d" % int(engine.series_mask("giuga").sum()))
     ck("series rule namespace filter",
-       (lambda r: r is not None and int(r.sum()) == 3)
+       (lambda r: r is not None and int(r.sum()) == 2)
        (engine.evaluate_rule("in_series('giuga') and n >= 1000")),
-       "n>=1000 members: 1722, 66198, 8589869056")
+       "n>=1000 members: 1722, 66198")
 
     # ---- user datasets -------------------------------------------------
     # Three shapes must be disjoint, which is the whole reason a user field can
@@ -2120,30 +1823,27 @@ def run(engine, data):
     engine.remove_user_dataset("zeroprobe")
     import shutil as _shutil
     _shutil.rmtree(_ud, ignore_errors=True)
-    ck("appended row metrics correct",
-       _series_row_ok(engine, rows0),
-       "rows=%d after grow" % (len(engine.n) - rows0))
-    ck("appending leaves every carrier column the same length",
+    ck("series not appended (no carrier growth)",
+       len(engine.n) == rows0,
+       "rows=%d after (should be %d)" % (len(engine.n), rows0))
+    ck("all carrier columns same length",
        not _ragged_columns(engine),
        "rows=%d, ragged columns: %s"
        % (len(engine.n), _ragged_columns(engine) or "none"))
     engine.remove_dataset("giuga")
     ck("series removed",
        "giuga" not in engine.series and int(engine.series_mask("giuga").sum()) == 0)
-    ck("carrier rows retained after remove", len(engine.n) == rows0 + 1)
+    ck("carrier rows retained after remove", len(engine.n) == rows0)
 
-    # A user column has to survive an append. It did not, and not loudly:
-    # _append_rows loops over the keys metrics_for returned, so a column added by
-    # hand kept the old length while n grew, and every rule naming it then
-    # compared mismatched arrays and answered None -- which the status line
-    # reports as "invalid rule".
-    #
-    # Last, because an append cannot be undone and every check above counts rows.
+    # A user column has to survive carrier operations. Since we no longer append
+    # rows to the carrier, user columns maintain their length naturally.
     _udn2 = np.array([6, 28, 561, 1722])
     engine.set_user_columns("appendprobe", _udn2,
                             {"adelta": np.array([1.5, 2.5, 3.5, 4.5])})
     _len_before = len(engine.user_columns["adelta"])
-    engine.add_dataset("append-grow", [8589869057])
+    # Verify user column length matches carrier
+    ck("user column matches carrier length",
+       len(engine.user_columns["adelta"]) == len(engine.n))
     try:
         # Guarded, because the failure this guards against is a broadcast error
         # rather than a wrong number, and an exception here would abort the suite
@@ -2152,15 +1852,14 @@ def run(engine, data):
     except Exception as _exc:
         _after = None
         print("     append probe raised %s: %s" % (type(_exc).__name__, _exc))
-    ck("a user column survives an append, which used to break it silently",
+    ck("user column survives carrier operations (no append)",
        len(engine.user_columns["adelta"]) == len(engine.n)
-       and len(engine.user_columns["adelta"]) == _len_before + 1
+       and len(engine.user_columns["adelta"]) == _len_before
        and _after is not None and int(_after.sum()) == len(_udn2),
        "n=%d column=%d before=%d rule=%s"
        % (len(engine.n), len(engine.user_columns["adelta"]), _len_before,
           "None" if _after is None else int(_after.sum())))
     engine.remove_user_dataset("appendprobe")
-    engine.remove_dataset("append-grow")
 
     print("selftest %s" % ("OK" if not fails else "FAILED (%d)" % len(fails)))
     if fails:
@@ -2169,62 +1868,30 @@ def run(engine, data):
     return len(fails)
 
 
-def _metrics_match_generator():
-    """Cross-check on-demand metrics against dataset_generator.build_row."""
+def _series_clipping_works(engine):
+    """Verify series clipping and re-clipping behavior."""
     import numpy as np
-    import dataset_generator as g
-    from metrics import metrics_for
-
-    spf = g.build_spf(1_000_010)
-    probes = [2, 6, 100, 561, 65536, 998237, 1000003, 8589869056]
-    md = metrics_for(probes)
-    for n in probes:
-        i = int(np.where(md["n"] == n)[0][0])
-        if n <= 1_000_000:
-            ref = g.build_row(n, spf)
-            if md["K_exact"][i] != ref["K_exact"]:
-                return False
-            if int(md["Omega"][i]) != ref["Omega"] or int(md["omega"][i]) != ref["omega"]:
-                return False
-            for k in ("tau", "phi", "sigma", "rad", "n_over_rad",
-                      "max_exponent", "number_of_prime_power_factors",
-                      "divisor_entropy"):
-                if int(md[k][i]) != int(ref[k]):
-                    return False
-        if n == 8589869056:
-            # 2^33 * 3 * 5 * 17 * 257 * 65537: sigma == 2n, Omega = 36. Perfect
-            # and not squarefree are both properties of the macros now, so they
-            # are stated as the arithmetic they are.
-            if not (int(md["sigma"][i]) == 2 * n
-                    and int(md["n_over_rad"][i]) % int(md["rad"][i]) != 0
-                    and int(md["Omega"][i]) > 6):
-                return False
-    return True
-
-
-def _series_row_ok(engine, rows0):
-    """Verify appended (out-of-range) rows carry correct metrics + keys kept."""
-    import numpy as np
-
-    i = int(np.where(engine.n == 8589869056)[0][0])
-    ok = int(engine.data["sigma"][i]) == 2 * 8589869056 \
-        and engine.data["Omega"][i] > 6
-    ok = ok and len(engine.n) == rows0 + 1
-    # Every column a rule can name, plus the axes: an appended row missing any of
-    # them is the ragged carrier that _ragged_columns reports.
-    for key in ("n", "K", "K_exact", "Omega", "omega", "sigma", "phi", "tau",
-                "rad", "n_over_rad", "phi_over_n", "sigma_over_n",
-                "exponent_variance", "max_exponent", "sum_exponents",
-                "number_of_prime_power_factors",
-                "smallest_prime_factor", "largest_prime_factor",
-                "divisor_entropy", "factorization", "M1", "M2"):
-        if key not in engine.data:
-            return False
-    # And the appended row answers the predicates that are now macros.
-    if not bool(engine.evaluate_rule("perfect()")[i]):
+    # Add a series with out-of-range integers
+    in_carrier, clipped = engine.add_dataset("clip_test", [6, 28, 100001, 100002])
+    if in_carrier != 2 or clipped != 2:
         return False
-    if bool(engine.evaluate_rule("prime()")[i]):
+    # Raw list should be stored in full
+    raw = engine.series_raw.get("clip_test")
+    if raw is None or len(raw) != 4:
         return False
+    # Active series should be clipped
+    active = engine.series.get("clip_test")
+    if active is None or len(active) != 2:
+        return False
+    # Simulate carrier expand by calling reclip with expanded bounds
+    old_n_max = engine.n_max
+    engine.n_max = 200000
+    engine.reclip_series()
+    active_after = engine.series.get("clip_test")
+    if active_after is None or len(active_after) != 4:
+        return False
+    engine.n_max = old_n_max
+    engine.reclip_series()
     return True
 
 

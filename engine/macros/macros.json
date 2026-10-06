@@ -22,7 +22,7 @@
     },
     {
       "name": "powerful",
-      "body": "n_over_rad % rad == 0",
+      "body": "(n // rad) % rad == 0",
       "kind": "default"
     },
     {

@@ -127,13 +127,12 @@ def load_dataset(path=None):
     """Load the CSV, map aliases and return the carrier as a dict.
 
     Returns a dict with the EXPECTED fields as numpy arrays (factorization as
-    a list of str), plus the optional extra columns the CSV carries
-    (phi_over_n / sigma_over_n / n_over_rad / sum_exponents), plus the
-    factorization CSR under ``factorization_csr`` for the engine's fibre
-    cache. The maximum n is read from the data itself, never guessed from the
-    filename, and every fallback is gone: the required columns are required.
+    a list of str), plus the factorization CSR under ``factorization_csr`` for
+    the engine's fibre cache. The maximum n is read from the data itself,
+    never guessed from the filename, and every fallback is gone: the required
+    columns are required.
     """
-    p = Path(path) if path is not None else DATASETS_DIR / "spectral_geometry_dataset_100k.csv"
+    p = Path(path) if path is not None else DATASETS_DIR / "spectral_geometry_dataset_100_000.csv"
     if not p.exists():
         raise DatasetError("dataset not found: %s" % p)
     df = pd.read_csv(p)
@@ -178,12 +177,8 @@ def load_dataset(path=None):
         ("phi", np.int64),
         ("tau", np.int64),
         ("rad", np.int64),
-        ("n_over_rad", np.int64),
         ("max_exponent", np.int64),
-        ("sum_exponents", np.int64),
         ("number_of_prime_power_factors", np.int64),
-        ("phi_over_n", np.float64),
-        ("sigma_over_n", np.float64),
         ("exponent_variance", np.float64),
         ("largest_prime_factor", np.int64),
         ("smallest_prime_factor", np.int64),
@@ -389,9 +384,10 @@ def load_userdata(path, carrier_n=None, reserved=()):
 def sanitize_name(name):
     """A dataset filename stem using the project's dash convention.
 
-    Delegates to the shared rule in fibre_store, which the series folder uses for
-    the same purpose.
+    Spaces become dashes; other non-alphanumeric characters become dashes;
+    consecutive dashes are collapsed; leading/trailing dashes are trimmed.
     """
-    from fibre_store import display_name
-
-    return display_name(name)
+    cleaned = "".join(c if (c.isalnum() or c in "._-") else "-" for c in str(name))
+    while "--" in cleaned:
+        cleaned = cleaned.replace("--", "-")
+    return cleaned.strip("-") or "dataset"

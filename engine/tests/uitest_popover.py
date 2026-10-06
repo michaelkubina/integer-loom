@@ -13,9 +13,9 @@ def run(ctx):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtWidgets import QGroupBox, QHBoxLayout, QLabel, QPushButton, QScrollArea, QWidget
     from ui_main import POPOVER_MAX_H
-    # --- popovers: three groups moved off the sidebar into the bar ---------
-    chk("two popovers registered",
-        len(win._popovers) == 2, "popovers=%d" % len(win._popovers))
+    # --- popovers: one group moved off the sidebar into the bar ---------
+    chk("one popover registered",
+        len(win._popovers) == 1, "popovers=%d" % len(win._popovers))
     chk("all popovers start hidden",
         all(not p.isVisible() for p in win._popovers))
     tools = win.bar_tools
@@ -26,7 +26,7 @@ def run(ctx):
 
     # A moved group must exist exactly once: a copy left behind in the sidebar
     # would double-connect every signal and silently apply each toggle twice.
-    for title in ("Fibre", "Datasets / Series"):
+    for title in ("Datasets / Series",):
         found = [g for g in win.findChildren(QGroupBox) if g.title() == title]
         chk("exactly one %r group exists" % title,
             len(found) == 1, "copies=%d" % len(found))
@@ -124,7 +124,7 @@ def run(ctx):
     app.processEvents()
 
     # --- opening, exclusivity, dismissal -----------------------------------
-    first_pop, second_pop = win._popovers[0], win._popovers[1]
+    first_pop = win._popovers[0]
     first_pop._trigger.click()
     app.processEvents()
     chk("trigger opens its popover",
@@ -135,30 +135,22 @@ def run(ctx):
     chk("popover drops directly below its trigger",
         abs(gl.y() - trig_gl.y()) <= 2 and abs(gl.x() - trig_gl.x()) <= 2,
         "pop=(%d,%d) below-trigger=(%d,%d)"
-        % (gl.x(), gl.y(), trig_gl.x(), trig_gl.y()))
+        % (gl.x(), gl.y(), trig_gl.x(), gl.y()))
     chk("popover stays inside the canvas cell",
         first_pop.geometry().right() <= cell.width()
         and first_pop.geometry().bottom() <= cell.height(),
         "geom=%s cell=%dx%d" % (first_pop.geometry(), cell.width(), cell.height()))
 
-    second_pop._trigger.click()
-    app.processEvents()
-    chk("opening a second popover closes the first",
-        second_pop.isVisible() and not first_pop.isVisible()
-        and not first_pop._trigger.isChecked()
-        and win._open_popover is second_pop)
-
-    second_pop._trigger.click()
+    first_pop._trigger.click()
     app.processEvents()
     chk("clicking the same trigger again closes it",
-        not second_pop.isVisible() and win._open_popover is None)
+        not first_pop.isVisible() and win._open_popover is None)
 
-    fib_pop = first_pop
-    fib_pop._trigger.click()
+    first_pop._trigger.click()
     app.processEvents()
     chk("Escape dismisses the open popover",
-        _press_escape(win) and not fib_pop.isVisible()
-        and win._open_popover is None and not fib_pop._trigger.isChecked())
+        _press_escape(win) and not first_pop.isVisible()
+        and win._open_popover is None and not first_pop._trigger.isChecked())
 
     first_pop._trigger.click()
     app.processEvents()
@@ -167,29 +159,4 @@ def run(ctx):
         and _click_outside(win) and not first_pop.isVisible()
         and win._open_popover is None)
 
-    # --- signals must survive the reparent ---------------------------------
-    # The isocline spin box and its Show button, because the Classes checkboxes
-    # that used to serve this check are gone. Show is the half that matters: it
-    # is the click that has to reach an engine behind the reparent.
-    first_pop._trigger.click()
-    app.processEvents()
-    host = next(g for g in win.findChildren(QGroupBox) if g.title() == "Fibre")
-    show = next(b for b in host.findChildren(QPushButton)
-                if b.text() == "Show")
-    probe_n = int(win.engine.n[3])
-    win.fiber_spin.setValue(probe_n)
-    show.click()
-    app.processEvents()
-    chk("a control inside a popover still drives the engine",
-        win.engine.fiber_mask is not None
-        and int(win.engine.fiber_n) == probe_n,
-        "n=%d engine=%s mask=%s"
-        % (probe_n, getattr(win.engine, "fiber_n", None),
-           None if win.engine.fiber_mask is None
-           else int(win.engine.fiber_mask.sum())))
-    win.fiber_spin.setValue(0)
-    show.click()
-    app.processEvents()
-    chk("clearing it clears the engine again", win.engine.fiber_mask is None,
-        "fiber_n=%s" % getattr(win.engine, "fiber_n", None))
     win._close_popover()

@@ -272,26 +272,6 @@ UI_FONT = "font-family:%s; font-size:%dpt;" % (UI_FONT_FAMILY, UI_FONT_PT)
 
 # The fibre-set mode, said three ways: the tag in a list row, the explanation on
 # that tag, and what the count beside it is counting. They live here rather than
-# inline because the same four modes have to read the same way in the row, the
-# tooltip and the add-row hint, and one of them drifting is how a list becomes
-# unreadable.
-FIBRE_KIND = {"anywhere": "any", "starts": "start", "ends": "end",
-              "ray": "ray"}
-FIBRE_KIND_TIPS = {
-    "anywhere": "Anywhere: the core appears anywhere in the factorisation, "
-                "with every exponent typed exact and a free tail either side.",
-    "starts": "Starts with: the core is the prefix, so no prime may sit below "
-              "its first one.",
-    "ends": "Ends with: the core is the suffix, so no prime may sit above its "
-            "last one.",
-    "ray": "Power ray: the powers of the base.",
-}
-FIBRE_COUNT_TIPS = {
-    "anywhere": "every n containing this core, exponents exact, any tail",
-    "starts": "every n whose factorisation starts with this core",
-    "ends": "every n whose factorisation ends with this core",
-}
-
 # A control is anything you can click, type into or scroll. Kept as a helper
 # because the border is the whole point: the fill of a checkbox or a spin box
 # is small, so the boundary is what makes it look interactive.
@@ -791,102 +771,6 @@ class VolumeWindow(QMainWindow):
         # continuously. It gets its own overlay, built in _build_ui above,
         # because the bar owns its line edit.
 
-        fiber_box = QGroupBox("Fibre")
-        fiber_box.setToolTip(
-            "Two different things, both about one number's arithmetic fibre.\n\n"
-            "Isocline: enter an integer N and it selects every n sharing N's "
-            "exact rational K(n) -- the collision set, which is what the "
-            "moment projection cannot separate.\n\n"
-            "Power ray: enter a fibre such as {2^1, 3^1} and it selects the "
-            "numbers whose exponents are a whole-number multiple of that "
-            "fibre's, which is exactly the powers of its product: 6, 36, 216, "
-            "1296... A ray only selects rows the loaded dataset already has; "
-            "it never adds any."
-        )
-        fiber_layout = QVBoxLayout(fiber_box)
-
-        iso_title = QLabel("Isocline  —  same exact K(n)")
-        iso_title.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
-        fiber_layout.addWidget(iso_title)
-        fiber_row = QHBoxLayout()
-        self.fiber_spin = QSpinBox()
-        # Minimum 0 with a special value, so the box opens reading "none" rather
-        # than holding n_min. It used to start at 2, which is a real integer
-        # and therefore read as a fibre that had already been chosen -- while
-        # engine.fiber_mask was still None, so the box and the engine disagreed
-        # about the state. A spin box cannot show a placeholder, but
-        # setSpecialValueText is the Qt feature for exactly this: the value at
-        # the minimum is displayed as text and is not a number you can act on.
-        self.fiber_spin.setRange(0, min(self.engine.n_max, 2_147_483_647))
-        self.fiber_spin.setSpecialValueText("none")
-        self.fiber_spin.setValue(0)
-        fiber_show = QPushButton("Show")
-        fiber_show.clicked.connect(self._apply_fiber)
-        fiber_clear = QPushButton("Clear")
-        fiber_clear.clicked.connect(self._clear_fiber)
-        fiber_row.addWidget(self.fiber_spin)
-        fiber_row.addWidget(fiber_show)
-        fiber_row.addWidget(fiber_clear)
-        fiber_layout.addLayout(fiber_row)
-        self.fiber_label = QLabel(
-            "Pick an integer N to highlight all n sharing its exact rational K(n)."
-        )
-        self.fiber_label.setWordWrap(True)
-        fiber_layout.addWidget(self.fiber_label)
-
-        fib_sep = QLabel("Fibre sets  —  named, toggleable, filterable as in_fibre('name')")
-        fib_sep.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
-        fiber_layout.addWidget(fib_sep)
-        fib_row = QHBoxLayout()
-        self.fib_name = QLineEdit()
-        self.fib_name.setPlaceholderText("name")
-        self.fib_name.setFixedWidth(84)
-        self.fib_mode = QComboBox()
-        self.fib_mode.addItem("Anywhere", "anywhere")
-        self.fib_mode.addItem("Starts with", "starts")
-        self.fib_mode.addItem("Ends with", "ends")
-        self.fib_mode.addItem("Power ray", "ray")
-        self.fib_mode.setToolTip(
-            "The first three keep every exponent you type exact, and differ "
-            "only in where the remaining primes may sit.\n\n"
-            "Anywhere: the core appears anywhere in the factorisation, with a "
-            "free tail on either side. {2^3, 3^3} gives 216, 1080, 1512, 2376, "
-            "2808...  It excludes 2^4*3^3, because that contains {2^4, 3^3} and "
-            "not {2^3, 3^3}.\n\n"
-            "Starts with: the core is the prefix, so no prime may sit below its "
-            "first one. {5, 7} gives 35, 385, 455, 665... but not 70 or 210. A "
-            "core starting at 2 is trivially first, so this matches Anywhere "
-            "for {2, 3}.\n\n"
-            "Ends with: the mirror image, no prime above its last one. {5, 7} "
-            "gives 35, 70, 105, 140, 210... but not 385. A core ending at 3 "
-            "admits only 216 itself.\n\n"
-            "Power ray: every n whose exponents are a whole-number multiple of "
-            "this fibre's, which is the powers of its product. {2^1, 3^1} "
-            "gives 6, 36, 216, 1296...  Exponents are divided by their gcd, so "
-            "{2^2, 3^2} is the same ray as {2^1, 3^1}.")
-        self.fib_text = QLineEdit()
-        self.fib_text.setPlaceholderText("{2^3, 3^3}")
-        self.fib_text.returnPressed.connect(self._add_fibre)
-        fib_add = QPushButton("Add")
-        fib_add.clicked.connect(self._add_fibre)
-        fib_row.addWidget(self.fib_name)
-        fib_row.addWidget(self.fib_mode)
-        fib_row.addWidget(self.fib_text, 1)
-        fib_row.addWidget(fib_add)
-        fiber_layout.addLayout(fib_row)
-        self.fib_label = QLabel(
-            "Anywhere: the core appears somewhere, exponents exact.  Starts "
-            "with: it is the prefix.  Ends with: it is the suffix.  Power ray: "
-            "the powers of its product.")
-        self.fib_label.setWordWrap(True)
-        self.fib_label.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
-        fiber_layout.addWidget(self.fib_label)
-        self.fib_dyn = QVBoxLayout()
-        fiber_layout.addLayout(self.fib_dyn)
-        self.fib_rows = {}
-        for _name in list(self.engine.fibres):
-            self._add_fibre_row(_name)
-
         ds_box = QGroupBox("Datasets / Series")
         ds_box.setToolTip(
             "Integer sets, from three sources: pasted here, saved by this tool, "
@@ -992,12 +876,10 @@ class VolumeWindow(QMainWindow):
         # cell's default layout, not copied: the group boxes are built
         # unattached above, so this only decides their parent.
         POPOVER_LABELS = {
-            "Fibre": "Fibre",
             "Datasets / Series": "Data",
         }
-        all_groups = (fiber_box, ds_box)
         self._build_userdata_section(ds_box)
-        for group in all_groups:
+        for group in (ds_box,):
             label = POPOVER_LABELS.get(group.title())
             if label is None:
                 raise RuntimeError(
@@ -1173,7 +1055,7 @@ class VolumeWindow(QMainWindow):
         self.rule_edit = QLineEdit()
         self.rule_edit.setPlaceholderText(
             "rule:  Omega == 2 and K > 0.3  |  semiprime() and n % 4 in (1, 3)  |  "
-            "phi_over_n > 0.5  |  sigma == 2*n"
+            "sigma > 2 * n  |  tau == 4"
         )
         self.rule_edit.setClearButtonEnabled(True)
         self.rule_edit.returnPressed.connect(self._apply_rule)
@@ -1894,11 +1776,8 @@ class VolumeWindow(QMainWindow):
             lines.append("tau = %d, phi = %d, sigma = %d, rad = %d"
                          % (arith.get("tau", 0), arith.get("phi", 0),
                             arith.get("sigma", 0), arith.get("rad", 0)))
-            lines.append("phi/n = %.6f, sigma/n = %.6f, max exp = %d, "
-                         "primes %d..%d"
-                         % (arith.get("phi_over_n", 0.0),
-                            arith.get("sigma_over_n", 0.0),
-                            arith.get("max_exponent", 0),
+            lines.append("max exp = %d, primes %d..%d"
+                         % (arith.get("max_exponent", 0),
                             arith.get("smallest_prime_factor", 0),
                             arith.get("largest_prime_factor", 0)))
         lines.append("tags: %s" % info["tags"])
@@ -1922,32 +1801,6 @@ class VolumeWindow(QMainWindow):
         self.engine.set_highlight_mode(self.mode_highlight.isChecked())
         self._refresh_focus()
         self.canvas.reset_view()
-
-    def _apply_fiber(self):
-        n_val = self.fiber_spin.value()
-        if n_val < 2:
-            # "none" is not an integer to look up; it is the absence of a
-            # choice, so it clears rather than reporting 0 as missing.
-            self._clear_fiber()
-            return
-        if self.engine.set_fiber(n_val):
-            mem = self.engine.fiber_members
-            shown = ", ".join(str(x) for x in mem[:30])
-            extra = "" if len(mem) <= 30 else " ...(+%d more)" % (len(mem) - 30)
-            self.fiber_label.setText(
-                "K-fiber of N=%d: %d member(s) -> %s%s"
-                % (self.engine.fiber_n, self.engine.fiber_size, shown, extra)
-            )
-        else:
-            self.fiber_label.setText("n = %d is not in the dataset." % n_val)
-        self._refresh_focus()
-
-    def _clear_fiber(self):
-        self.engine.clear_fiber()
-        self.fiber_label.setText(
-            "Pick an integer N to highlight all n sharing its exact rational K(n)."
-        )
-        self._refresh_focus()
 
     @staticmethod
     def _destroy_row(parent, row):
@@ -1976,126 +1829,6 @@ class VolumeWindow(QMainWindow):
                 w.setParent(None)
                 w.deleteLater()
         row.deleteLater()
-
-    # ---- fibre sets ------------------------------------------------------
-
-    def _add_fibre(self, name=None, text=None, mode=None):
-        """Define a fibre set from the name, mode and fibre fields, and add a row.
-
-        A fibre that will not parse is reported in the label and nothing is
-        stored: a set silently defined from a mis-read string selects some other
-        number's family, which is the hardest kind of wrong answer to notice.
-        """
-        name = str(name if name is not None else self.fib_name.text()).strip()
-        text = str(text if text is not None else self.fib_text.text()).strip()
-        if mode is None:
-            mode = self.fib_mode.currentData()
-        if not name:
-            self.fib_label.setText("Give the set a name first.")
-            return False
-        if not text:
-            self.fib_label.setText("Enter a fibre, e.g. {2^3, 3^3}.")
-            return False
-        try:
-            rec = self.engine.set_fibre(name, text, mode=mode)
-        except ValueError as exc:
-            self.fib_label.setText("Not a fibre: %s" % exc)
-            return False
-        if rec["mode"] == "ray":
-            detail = "base %d, %d of %d terms in this dataset" % (
-                rec["base"], rec["size"], rec["term_count"])
-        else:
-            detail = "core %d, %d member(s) in this dataset" % (
-                rec["core"], rec["size"])
-        self.fib_label.setText("%s: %s%s"
-                               % (name, detail,
-                                  "" if rec["size"] else "  (none)"))
-        self.fib_name.clear()
-        self.fib_text.clear()
-        self._add_fibre_row(name)
-        self._refresh_focus()
-        return True
-
-    def _remove_fibre(self, name):
-        self.engine.remove_fibre(name)
-        row = self.fib_rows.pop(name, None)
-        if row is not None:
-            self._destroy_row(self.fib_dyn, row["row"])
-        self._refresh_focus()
-
-    def _toggle_fibre(self, name, on):
-        self.engine.toggle_fibre(name, on)
-        self._refresh_focus()
-
-    def _add_fibre_row(self, name):
-        if name in self.fib_rows:
-            return
-        rec = self.engine.fibres.get(name)
-        if rec is None:
-            return
-        colour = self.engine.fibre_colors.get(name,
-                                             np.array([1.0, 0.45, 0.85]))
-        row = QHBoxLayout()
-        btn = QPushButton("\u25a0")
-        btn.setFixedSize(26, 22)
-        btn.setStyleSheet(
-            "QPushButton{ border:none; color:%s; font-weight:bold; %s}"
-            % (_qcolor(colour), UI_FONT)
-        )
-        btn.clicked.connect(lambda _=False, n=name: self._pick_fibre_color(n))
-        cbox = QCheckBox(name)
-        cbox.setChecked(self.engine.fibre_visible.get(name, True))
-        cbox.toggled.connect(lambda on, n=name: self._toggle_fibre(n, on))
-        # The mode is shown in the row, not just remembered in the store: the
-        # four answer different questions over the same syntax, and a list that
-        # did not say which was which would be unreadable.
-        kind = QLabel(FIBRE_KIND.get(rec["mode"], rec["mode"]))
-        kind.setFixedWidth(38)
-        kind.setToolTip(FIBRE_KIND_TIPS.get(rec["mode"], ""))
-        kind.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
-        count = QLabel(self.engine.fibre_summary(name))
-        count.setFixedWidth(58)
-        if rec["mode"] == "ray":
-            count.setToolTip("%d of %d terms are in this dataset; a fibre set "
-                             "only selects rows that exist"
-                             % (rec["size"], rec["term_count"]))
-        else:
-            count.setToolTip("%d member(s): %s" % (rec["size"],
-                                                    FIBRE_COUNT_TIPS[rec["mode"]]))
-        count.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
-        rm = QPushButton("\u2715")
-        rm.setFixedSize(22, 22)
-        rm.clicked.connect(lambda _=False, n=name: self._remove_fibre(n))
-        row.addWidget(btn)
-        row.addWidget(cbox, 1)
-        row.addWidget(kind)
-        row.addWidget(count)
-        row.addWidget(rm)
-        self.fib_dyn.addLayout(row)
-        self.fib_rows[name] = {"row": row, "btn": btn, "cbox": cbox,
-                               "kind": kind, "count": count, "rm": rm}
-
-    def _refresh_fibre_rows(self):
-        """Re-read every row's count, e.g. after a dataset switch."""
-        for name, row in self.fib_rows.items():
-            if name in self.engine.fibres:
-                row["count"].setText(self.engine.fibre_summary(name))
-
-    def _pick_fibre_color(self, name):
-        cur = np.clip(np.asarray(
-            self.engine.fibre_colors.get(name, np.array([1.0, 0.45, 0.85])),
-            dtype=float)[:3] * 255.0, 0, 255)
-        q = QColorDialog.getColor(
-            QColor(int(cur[0]), int(cur[1]), int(cur[2])), self, name)
-        if not q.isValid():
-            return
-        self.engine.fibre_colors[name] = np.array(
-            [q.redF(), q.greenF(), q.blueF()], dtype=float)
-        row = self.fib_rows.get(name)
-        if row is not None:
-            row["btn"].setStyleSheet(
-                "QPushButton{ border:none; color:%s; font-weight:bold; %s}"
-                % (_qcolor(self.engine.fibre_colors[name]), UI_FONT))
         self._refresh_focus()
 
     @staticmethod
@@ -2545,7 +2278,7 @@ class VolumeWindow(QMainWindow):
             )
             return False
         try:
-            total, appended = self.engine.add_dataset(name, values)
+            in_carrier, clipped = self.engine.add_dataset(name, values)
         except Exception as exc:
             self.ds_status.setText("Add failed: %s" % exc)
             return False
@@ -2554,9 +2287,8 @@ class VolumeWindow(QMainWindow):
         self._add_series_row(name)
         self._refresh_bounds()
         self.ds_status.setText(
-            "%s: %d member(s), %d value(s) metricized %s. Toggleable layer; "
-            "filter with in_series('%s')." % (name, total, appended,
-                                             "(new rows)" if appended else "(in base)", name)
+            "%s: %d member(s) in carrier, %d clipped. Toggleable layer; "
+            "filter with in_series('%s')." % (name, in_carrier, clipped, name)
         )
         self._save_series(silent=True)
         return True
@@ -2701,24 +2433,7 @@ class VolumeWindow(QMainWindow):
         engine.set_color_count(color_count)
         engine.set_rule_text(rule_text)
 
-        # the isocline only survives if its n is in the new carrier
-        if fib_n is None or not engine.set_fiber(fib_n):
-            engine.clear_fiber()
-            self.fiber_spin.setValue(0)
-            self.fiber_label.setText(
-                "Pick an integer N to highlight all n sharing its exact "
-                "rational K(n).")
-        else:
-            self.fiber_spin.setValue(int(fib_n))
-            self.fiber_label.setText(
-                "K-fiber of N=%d: %d member(s) -> %s"
-                % (engine.fiber_n, engine.fiber_size,
-                   ", ".join(str(x) for x in engine.fiber_members[:30])))
-
         self._refresh_bounds()
-        for name in list(self.engine.fibres):
-            self._add_fibre_row(name)
-        self._refresh_fibre_rows()
         # The rule text is owned by the field, not the engine: every refresh
         # reads the field and writes it into the engine. Carrying it onto the
         # engine alone therefore loses it at the first refresh after the switch,
@@ -2743,12 +2458,9 @@ class VolumeWindow(QMainWindow):
         self._sync_preset_controls()
 
     def _refresh_bounds(self):
-        """After the carrier grows: rebuild the layer-level pickers."""
+        """After the carrier grows: rebuild the layer-level pickers and reclip series."""
         hi = self.engine.n_max
-        # The minimum stays 0: 0 is the "none" special value, and dropping it
-        # here would silently turn a cleared fibre box back into a preselected
-        # n_min every time the carrier grows.
-        self.fiber_spin.setRange(0, min(hi, 2_147_483_647))
+        self.engine.reclip_series()
         for name in list(self.engine.series):
             self._add_series_row(name)
             rows = self.series_rows.get(name)
@@ -2765,25 +2477,18 @@ class VolumeWindow(QMainWindow):
 
     def _save_series(self, silent=False):
         try:
-            from fibre_store import save_fibres
             from series_store import save
 
             n = save(self.engine)
-            # Fibre sets ride along with the series save: both are "things I built in
-            # this session", and making the user remember which button persists
-            # which is a way to lose work.
-            r = save_fibres(self.engine)
             if not silent:
                 self.ds_status.setText(
-                    "Saved %d series to engine/series/ and %d fibre set(s) to "
-                    "engine/fibres/." % (n, r))
+                    "Saved %d series to engine/series/." % n)
         except Exception as exc:
             if not silent:
                 self.ds_status.setText("Save failed: %s" % exc)
 
     def _load_series(self):
         try:
-            from fibre_store import load_fibres
             from series_store import load
 
             before = set(self.engine.series)

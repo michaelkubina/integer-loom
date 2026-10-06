@@ -18,7 +18,7 @@ from pathlib import Path
 
 def main(argv=None):
     _here = Path(__file__).resolve().parent
-    default_csv = _here / "datasets" / "spectral_geometry_dataset_100k.csv"
+    default_csv = _here / "datasets" / "spectral_geometry_dataset_100_000.csv"
     parser = argparse.ArgumentParser(description="K(n) Explorer - Arithmetic Volume Engine")
     parser.add_argument("--csv", default=str(default_csv),
                         help="path to the spectral geometry dataset CSV "
@@ -66,7 +66,6 @@ def main(argv=None):
     from PySide6.QtWidgets import QApplication
     from vispy_canvas import VolumeCanvas
     from ui_main import VolumeWindow, apply_ui_font
-    from fibre_store import load_fibres
     from series_store import load as load_series
 
     try:
@@ -77,13 +76,6 @@ def main(argv=None):
         # Not silent: a broken store used to look exactly like an empty one, and
         # that is how 24 saved series became unreachable with no trace.
         print("saved series not loaded: %s" % exc)
-    try:
-        rays, _fail = load_fibres(engine)
-        if rays:
-            print("restored %d fibre set(s)" % rays)
-    except Exception as exc:
-        print("saved power rays not loaded: %s" % exc)
-
     app = QApplication.instance() or QApplication(sys.argv)
     apply_ui_font(app)
     win = VolumeWindow(engine, VolumeCanvas(engine),

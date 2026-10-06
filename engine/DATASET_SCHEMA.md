@@ -1,7 +1,8 @@
-# Dataset schema — draft
+# Dataset schema
 
-`[open]` — a draft, not production. Nothing here binds the shipped engine; every
-decision in it is open to change.
+The authority for what a default dataset carries. Every field a default dataset
+must have is listed in §2; a field's absence from that table is a decision to
+drop it.
 
 ## Badge legend `[locked]`
 
@@ -12,7 +13,6 @@ the only question the file cares about. A thing is either decided or it is not.
 
 | Badge | Means | Safe to |
 | --- | --- | --- |
-| `[open]` | not decided yet | change freely |
 | `[locked]` | decided | change only deliberately, with everything downstream updated in the same commit |
 
 `[locked]` means decided, not enforced. Where an enforcer exists — a selftest, a schema
@@ -32,7 +32,7 @@ carries.
 - **Four datasets, differing only in magnitude, and the magnitude is in the name.**
   `[locked]`
 - **A dataset file is named `spectral_geometry_dataset_<size>.csv`,** with the size
-  compacted, not Python's form: `1k`, `10k`, `100k`, `1m`. `[locked]`
+  in Python integer form: `1_000`, `10_000`, `100_000`, `1_000_000`. `[locked]`
 - **A default dataset is exactly `n = 2..N`.** No family sampling, no rows above `N`,
   and therefore a row count of `N-1` always. `[locked]`
 - **Any schema change requires the renewal of all four.** `[locked]`
@@ -45,10 +45,10 @@ carries.
 
 | file | N | rows | |
 | --- | --- | --- | --- |
-| `spectral_geometry_dataset_1k.csv` | 10^3 | 999 | `[locked]` |
-| `spectral_geometry_dataset_10k.csv` | 10^4 | 9,999 | `[locked]` |
-| `spectral_geometry_dataset_100k.csv` | 10^5 | 99,999 | `[locked]` |
-| `spectral_geometry_dataset_1m.csv` | 10^6 | 999,999 | `[locked]` |
+| `spectral_geometry_dataset_1_000.csv` | 10^3 | 999 | `[locked]` |
+| `spectral_geometry_dataset_10_000.csv` | 10^4 | 9,999 | `[locked]` |
+| `spectral_geometry_dataset_100_000.csv` | 10^5 | 99,999 | `[locked]` |
+| `spectral_geometry_dataset_1_000_000.csv` | 10^6 | 999,999 | `[locked]` |
 
 The `n = 2..N` rule is enforced by the generator's own selftest
 (`dataset_generator.py --selftest`), which asserts the row count, the range and

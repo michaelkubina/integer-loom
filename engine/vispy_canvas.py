@@ -1339,7 +1339,6 @@ class VolumeCanvas(SceneCanvas):
         for key, cast in (("tau", int), ("phi", int), ("sigma", int),
                           ("rad", int), ("max_exponent", int),
                           ("number_of_prime_power_factors", int),
-                          ("phi_over_n", float), ("sigma_over_n", float),
                           ("divisor_entropy", float),
                           ("smallest_prime_factor", int),
                           ("largest_prime_factor", int),

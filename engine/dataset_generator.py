@@ -31,7 +31,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sympy.ntheory.primetest import is_lucas_prp
 
 START = 2
 MAX = 1_000_000
@@ -39,14 +38,12 @@ DEFAULT_OUT = Path(__file__).resolve().parent / "datasets" / "spectral_geometry_
 
 COLUMNS = [
     "n", "K_exact", "K_float", "Omega", "omega",
-    "is_prime", "is_prime_power", "is_semiprime", "is_squarefree",
-    "is_powerful", "is_carmichael", "is_lucas_prp",
     "tau", "phi", "sigma", "rad",
     "phi_over_n", "sigma_over_n", "n_over_rad",
     "smallest_prime_factor", "largest_prime_factor",
     "max_exponent", "sum_exponents", "divisor_entropy",
     "number_of_prime_power_factors", "exponent_variance",
-    "prime_factorization", "arithmetic_class",
+    "prime_factorization",
 ]
 
 GOLDEN_K = {
@@ -56,7 +53,7 @@ GOLDEN_K = {
     65536: "2146467839/4294836225", 998237: "0",
 }
 
-EXPECTED_COUNTS = {"carmichael": 43, "lucas_prp": 78717, "positive_K": 921501}
+EXPECTED_COUNTS = {"positive_K": 921501}
 EXPECTED_ROWS = 999999
 
 
@@ -173,21 +170,6 @@ def k_exact(n, exps):
     return "%d/%d" % (num, den), num / den
 
 
-def is_carmichael_korselt(n, exps):
-    """Korselt's criterion: n odd composite, squarefree, (p-1) | (n-1)."""
-    if len(exps) < 2:
-        return False
-    if n % 2 == 0:
-        return False
-    nm1 = n - 1
-    for p, a in exps:
-        if a > 1:
-            return False
-        if nm1 % (p - 1) != 0:
-            return False
-    return True
-
-
 # ------------------------------------------------------------ row builder ---
 
 def core_row(n, exps):
@@ -201,10 +183,10 @@ def core_row(n, exps):
     carried a copy that had lost divisor_entropy and the two
     *_prime_factor columns, which left the carrier ragged after any add_dataset.
 
-    Columns that only exist in the carrier -- is_perfect and its neighbours,
-    the twin/cousin/sexy flags, fibonacci/lucas -- are NOT here. They are either
-    a whole-array sieve in the loader or a per-number sympy call in metrics, and
-    neither belongs in the shared per-n body.
+    Every per-integer quantity the engine reads is computed here. The predicates
+    this used to also emit are macros or series files instead: a boolean column
+    that a default macro reproduces from surviving columns is a second answer to
+    a question the rule language already answers, and it can drift from it.
     """
     primes = [p for p, _ in exps]
     exps_v = [a for _, a in exps]
@@ -226,37 +208,12 @@ def core_row(n, exps):
     nppf = sum(1 for a in exps_v if a >= 2)
     evar = float(sum((a * omega - om) ** 2 for a in exps_v)) / (omega ** 3)
 
-    is_prime = omega == 1 and om == 1
-    is_pp = omega == 1 and om > 1
-    is_sp = om == 2
-    sqf = omega == om
-    powf = all(a >= 2 for a in exps_v)
-    if is_prime:
-        arith = "prime"
-    elif is_pp:
-        arith = "prime_power"
-    elif is_sp:
-        arith = "semiprime"
-    elif sqf:
-        arith = "squarefree"
-    elif powf:
-        arith = "powerful"
-    else:
-        arith = "general_composite"
-
     return {
         "n": n,
         "K_exact": k_str,
         "K_float": k_float,
         "Omega": om,
         "omega": omega,
-        "is_prime": is_prime,
-        "is_prime_power": is_pp,
-        "is_semiprime": is_sp,
-        "is_squarefree": sqf,
-        "is_powerful": powf,
-        "is_carmichael": is_carmichael_korselt(n, exps),
-        "is_lucas_prp": bool(is_lucas_prp(n)),
         "tau": tau,
         "phi": phi,
         "sigma": sigma,
@@ -272,7 +229,6 @@ def core_row(n, exps):
         "number_of_prime_power_factors": nppf,
         "exponent_variance": evar,
         "prime_factorization": "*".join("%d^%d" % (p, a) for p, a in exps),
-        "arithmetic_class": arith,
     }
 
 
@@ -349,13 +305,7 @@ def selftest(spf, max_n):
     check("golden K_exact pairs (%d pins)" % len(pins), not nmiss,
           "mismatch at %s" % nmiss)
 
-    cars = df["is_carmichael"].sum()
-    luc = df["is_lucas_prp"].sum()
     posk = (df["K_float"] > 0).sum()
-    check("carmichael = %d" % EXPECTED_COUNTS["carmichael"],
-          cars == EXPECTED_COUNTS["carmichael"], "(got %d)" % int(cars))
-    check("lucas_prp = %d" % EXPECTED_COUNTS["lucas_prp"],
-          luc == EXPECTED_COUNTS["lucas_prp"], "(got %d)" % int(luc))
     check("positive K = %d" % EXPECTED_COUNTS["positive_K"],
           posk == EXPECTED_COUNTS["positive_K"], "(got %d)" % int(posk))
 

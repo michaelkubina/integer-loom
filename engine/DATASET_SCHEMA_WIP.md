@@ -42,7 +42,7 @@ partial carrier. Their definitions are the draft's.
 | --- | --- | --- | --- |
 | `tau` | Number of positive divisors — the size of the lattice the gcd profile sweeps. Also the count of distinct eigenvalues in the generic case. | $\tau=\prod_i(a_i+1)$ | `6` |
 | `phi` | Euler's totient: how many `k` in $0..n-1$ are coprime to `n`. Load-bearing past its arithmetic role — it equals the *smallest* eigenvalue, which is what makes exact prime recovery possible from two scalars. | $\varphi=n\prod_i\left(1-\frac1{p_i}\right)$ | `4` |
-| `sigma` | Sum of divisors. Only interesting against $2n$, which is what the three perfect/abundant/deficient flags compare. | $\sigma=\prod_i\dfrac{p_i^{a_i+1}-1}{p_i-1}$ | `28` |
+| `sigma` | Sum of divisors. Only interesting against $2n$, which is what `perfect()` / `abundant()` / `deficient()` compare. | $\sigma=\prod_i\dfrac{p_i^{a_i+1}-1}{p_i-1}$ | `28` |
 | `rad` | The radical: `n` with every exponent stripped to 1. Equals `n` exactly when `n` is squarefree. | $\mathrm{rad}(n)=\prod_i p_i$ | `6` |
 | `n_over_rad` | How much `n` exceeds its own radical. `1` iff squarefree; otherwise the product of the excess powers. A direct squarefreeness test. | $n/\mathrm{rad}(n)$ | `2` |
 | `phi_over_n` | Totient density $\prod(1-1/p)$. Depends on the prime **support only** — exponents do not appear — which is what makes it a Regime-I quantity. | $\prod_i\left(1-\frac1{p_i}\right)$ | `1/3` |
@@ -53,26 +53,17 @@ partial carrier. Their definitions are the draft's.
 | `number_of_prime_power_factors` | How many primes occur to exponent $\ge 2$. `0` squarefree, `omega` for a perfect power. Counts repeated *sites*, not repetitions. | $\#\{i: a_i\ge 2\}$ | `1` |
 | `exponent_variance` | How *unequal* the exponents are across the support. Exactly `0` when they are all equal, so `0` for every squarefree number and every perfect power. | $\dfrac{\sum_i\left(a_i\omega-\Omega\right)^2}{\omega^3}$ | $\frac{1+1}{8}=\frac14$ |
 | `divisor_entropy` | How evenly divisor mass spreads across the lattice — a concentration measure. **Low** when divisors are lopsided, **high** when they are many and comparable: over the 1k set it runs `0.011` at `n=997` (prime; the mass sits on `997`) to `0.918` at `n=2`. | $\dfrac{-\sum_{d\mid n}\frac{d}{\sigma}\ln\frac{d}{\sigma}}{\ln\tau}$<br>$\sum_d d/\sigma=1$ | `0.84723148` |
-| `arithmetic_class` | One mutually exclusive structural label, assigned in priority order. 1k counts: `general_composite` 339, `semiprime` 288, `prime` 168, `squarefree` 151, `powerful` 28, `prime_power` 25. | `prime` → `prime_power` → `semiprime` → `squarefree` → `powerful` → `general_composite` | `general_composite` |
+| `arithmetic_class` | **[removed]** — see `OPTIONAL_PREDICATES_TASK.md` | — | — |
 
 ### Optional — predicates
 
-| Field | What it computes | Math | $n=12$ |
-| --- | --- | --- | --- |
-| `is_prime` | The prime ray. `K = 0` holds for exactly these and nothing else, so this flag and `K_float == 0` are two routes to one partition. | $\omega=1\wedge\Omega=1$ | `False` |
-| `is_prime_power` | A single repeated prime, any exponent. Split from `prime` because $K(p^a)$ does not behave like the $1/p$ that $K\sim\sum 1/p$ suggests. | $\omega=1$ | `False` |
-| `is_semiprime` | Exactly two prime factors with multiplicity — $p^2$ or $pq$. The stratum the inversion theorem is about. | $\Omega=2$ | `False` |
-| `is_squarefree` | No repeated factor. Equivalent to `omega == Omega` and to `n_over_rad == 1`. | $\forall i,\ a_i=1$ | `False` |
-| `is_powerful` | Every exponent $\ge 2$. The condition the $p\ne q$ guard in the semiprime inversion exists to avoid — the $pq$ form degenerates to $2K(p^2)$ on the diagonal. | $\forall i,\ a_i\ge 2$ | `False` |
-| `is_carmichael` | **Korselt's criterion**: odd, composite, squarefree, $(p-1)\mid(n-1)$ for every $p\mid n$. A composite satisfying Fermat for every base — the exact obstruction the blind-inverse work meets. | odd $\wedge\omega\ge2\wedge$ sqfree $\wedge\forall p\mid n:\ (p-1)\mid(n-1)$ | `False` (even) |
-| `is_lucas_prp` | A **Lucas probable prime**: passes the Lucas test, composite. The second independent route by which a composite survives a primality test. | `sympy…is_lucas_prp` | `False` |
-
-$n=12$ exercises none of the interesting predicates. The two that earn their column:
-
-| $n$ | factorization | `is_carmichael` | `is_lucas_prp` |
-| --- | --- | --- | --- |
-| `323` | `17^1*19^1` | `False` | **`True`** |
-| `561` | `3^1*11^1*17^1` | **`True`** | `False` |
+**[removed]** — all fifteen columns (`OPTIONAL_PREDICATES_TASK.md` §1 groups A–E).
+Eight are default macros (`macros/macros.json`: `prime()`, `prime_power()`,
+`semiprime()`, `squarefree()`, `powerful()`, `perfect()`, `abundant()`,
+`deficient()`); seven are loose series files in `engine/series/`, reached by
+`in_series('carmichael')` etc. A boolean column a default macro reproduces from
+surviving columns is a second answer to a question the rule language already
+answers, so the carrier stopped carrying them.
 
 ### Loader-derived — computed, never read from the CSV
 
@@ -83,26 +74,18 @@ $n=12$ exercises none of the interesting predicates. The two that earn their col
 | `Y` | The curvature, wired straight into the coordinate system. | $K$ | `0.43801653` |
 | `Z` | The depth axis. **This is the Separation fallback, not the engine's z** — see §4. | $\Omega$ | `3.0` |
 | `n_rows` | Row count, so the window can size itself without a second pass. | — | `999` |
-| `is_perfect` | `sigma` exactly $2n$. Only `6, 28, 496` below $10^3$; the loader reports `3`. | $\sigma=2n$ | `False` |
-| `is_abundant` | `sigma` above $2n$. Here $28>24$. | $\sigma>2n$ | **`True`** |
-| `is_deficient` | `sigma` below $2n$ — the case for almost every `n`. | $\sigma<2n$ | `False` |
-| `is_twin_prime` | A prime with $n+2$ also prime. | `is_prime` $\wedge$ $n{+}2$ prime | `False` |
-| `is_cousin_prime` | A prime with $n+4$ also prime. | `is_prime` $\wedge$ $n{+}4$ prime | `False` |
-| `is_sexy_prime` | A prime with $n+6$ also prime. | `is_prime` $\wedge$ $n{+}6$ prime | `False` |
-
-The last three gate on `is_prime`, so they are empty for composites. $n=5$ shows all three at once: twin $(5,7)$ ✔, cousin $(5,9)$ ✘, sexy $(5,11)$ ✔. Over the 1k set: `35`, `41`, `74`.
 
 ### Two silent fallbacks — contract behaviour, written down nowhere else
 
 | Where | Behaviour |
 | --- | --- |
-| `dataset_loader.py:138-141` | `is_prime`, `is_semiprime`, `is_squarefree`, `is_prime_power` fall back to `lambda x: False`. A CSV **missing** any of them loads with every row reported negative — a plausible value, not an error. Only `is_carmichael` and `is_lucas_prp` genuinely compute (via sympy). |
-| `dataset_loader.py:121` | `K_exact` falls back to the `K_float` array when the column is absent, so an "exact" column can silently be float64. |
+| `dataset_loader.py:109-139` | An optional arithmetic column absent from the CSV is silently **not** added to the carrier — the file loads without complaint. A rule naming the missing column then returns `None`, which becomes "invalid rule" in the UI (`ui_main.py:1320`). The old predicate fallback that masked this per-column no longer exists. |
+| `dataset_loader.py:102-104` | `K_exact` falls back to the `K_float` array when the exact column is absent, so an "exact" column can silently be float64. |
 
 
 ## 2. Generator output
 
-28 columns (`dataset_generator.py:46`), identical schema across all four datasets in §3. Writes CSV spellings `K_float`/`prime_factorization`; loader renames at the boundary — one computation, one rename. That already prevented drift once (`dataset_generator.py:329`).
+20 columns (`dataset_generator.py:39`), identical schema across all four datasets in §3. Writes CSV spellings `K_float`/`prime_factorization`; loader renames at the boundary — one computation, one rename. That already prevented drift once (`dataset_generator.py:175-190`).
 
 ## 3. Dataset set
 
@@ -258,7 +241,7 @@ Traps:
 
 | where | trap |
 | --- | --- |
-| `dataset_loader.py:136` | a missing flag column falls back to a per-row Python loop. Harmless now; 10⁶ sympy calls if a column drops |
-| `dataset_generator.py:37` | uses sympy's `is_lucas_prp` per row while its neighbour `is_carmichael_korselt` is local; asymmetry unexplained |
+| `dataset_generator.py:113` | the only sympy call left is `factorint`, reached only above the SPF sieve (`factor_exps`, :93-101). The per-row `is_lucas_prp`/`is_carmichael_korselt` pair left with the predicates; there is one implementation and one fallback now |
+| `dataset_loader.py:109-139` | a missing optional column loads silently — the file opens, the carrier just lacks it, and a rule naming it evaluates `None` ("invalid rule") instead of erroring. Documented in §1 "Two silent fallbacks" |
 
 **The one re-invented wheel:** `M₁`/`M₂` in two implementations and zero columns — engine (`moments()`, vectorised) and the moment-hierarchy notebook (`compute_fibres_and_moments`, own `sieve_min`). The notebook re-factorizes what the dataset already ships. That is why `M₂` is absent: two consumers each built their own.

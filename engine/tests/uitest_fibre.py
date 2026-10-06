@@ -349,7 +349,7 @@ def _picker(win, chk):
 
     # --- the switch carries the filter across -----------------------------
     e = win.engine
-    e.set_rule_text("is_semiprime")
+    e.set_rule_text("semiprime()")
     e.set_fibre("uitest-carry", "{2^3, 3^3}", mode="starts")
     e.add_dataset("uitest-carry-series", [6, 28, 1722, 66198])
     # The carried keys are the ones that still have a control: the rule, the
@@ -432,7 +432,7 @@ def _picker(win, chk):
         "rows=%d omega_range=%d w_max=%d"
         % (len(e2.n), e2.omega_range, e2.w_max))
     chk("the status line describes the filter that is now on screen",
-        "is_semiprime" in win.rule_status.text(),
+        "semiprime()" in win.rule_status.text(),
         "status=%r" % win.rule_status.text()[:64])
 
     # Put the carrier back. This suite runs 4th of 13 and shares one window with

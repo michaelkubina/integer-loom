@@ -38,16 +38,19 @@ def run(engine, data):
         if not cond:
             fails.append(name)
 
+    part = engine.evaluate_rule("perfect() or abundant() or deficient()")
     ck("perfect + abundant + deficient = rows",
-       int((data["is_perfect"] | data["is_abundant"] | data["is_deficient"]).sum())
-       == data["n_rows"])
-    ck("divisor-class labels partition",
-       int(np.asarray(data["is_perfect"]).sum()) == 4)
-    r = engine.evaluate_rule("is_semiprime and n < 1000 and K > 0")
+       part is not None and int(part.sum()) == data["n_rows"])
+    perf = engine.evaluate_rule("perfect()")
+    ck("perfect numbers in the carrier",
+       perf is not None and int(perf.sum()) == 4)
+    r = engine.evaluate_rule("semiprime() and n < 1000 and K > 0")
     print("custom rule matches:", "n/a" if r is None else int(r.sum()))
     r2 = engine.evaluate_rule("sigma == 2*n")
-    ck("rule sigma == 2*n == perfect", r2 is not None and int(r2.sum()) == 4)
-    r3 = engine.evaluate_rule("is_squarefree and (Omega - omega >= 1)")
+    ck("rule sigma == 2*n == perfect",
+       r2 is not None and perf is not None
+       and np.array_equal(r2, perf) and int(r2.sum()) == 4)
+    r3 = engine.evaluate_rule("squarefree() and (Omega - omega >= 1)")
     print("rule Omega-omega>=1 & squarefree (empty):",
           "n/a" if r3 is None else int(r3.sum()))
 
@@ -454,14 +457,14 @@ def run(engine, data):
     m1_ident = (np.allclose(M1, ln_f, rtol=0, atol=1e-9)
                 and float(np.abs(M1 - ln_f).max()) < 1e-9)
     m1_recon = bool(np.allclose(np.exp(M1), n_f, rtol=1e-10))
-    prime_f = np.asarray(data["is_prime"], dtype=bool)
+    prime_f = np.asarray(engine.evaluate_rule("prime()"), dtype=bool)
     # A prime p has the single factor p^1, so M1 = ln p and M2 = (ln p)^2.
     m1_prime = bool(np.allclose(
         M1[prime_f], np.log(n_f[prime_f]), rtol=0, atol=1e-9)
         and np.allclose(M2[prime_f], np.log(n_f[prime_f]) ** 2, rtol=0, atol=1e-9))
     # A squarefree n has every e_i = 1, so Omega(n) = omega(n) and
     # M1 is the plain sum of log primes.
-    sq = np.asarray(data["is_squarefree"], dtype=bool) & (~prime_f)
+    sq = np.asarray(engine.evaluate_rule("squarefree()"), dtype=bool) & (~prime_f)
     m1_sqfree = bool(np.allclose(M1[sq], ln_f[sq], rtol=0, atol=1e-9))
     ck("M1 = ln n exactly, and exp(M1) reconstructs n",
        m1_ident and m1_recon and m1_prime and m1_sqfree,
@@ -1295,7 +1298,7 @@ def run(engine, data):
     d2 = engine.data
     Kc = np.asarray(d2["K"], dtype=np.float64)
     nn = np.asarray(d2["n"], dtype=np.int64)
-    sf = d2["is_squarefree"].astype(bool)
+    sf = np.asarray(engine.evaluate_rule("squarefree()"), dtype=bool)
 
     r = engine.rank_within(Kc, sf)
     want = {i_: int((Kc[sf] < Kc[i_]).sum()) for i_ in np.flatnonzero(sf)}
@@ -1366,10 +1369,10 @@ def run(engine, data):
     ck("next_gap is the n-distance to the next qualifying row, and -1 at the end",
        gap_ok and int(g[idx[-1]]) == -1 and int(g[~pred].max()) == -1,
        "checked %d gaps, last=%d" % (len(idx) - 1, int(g[idx[-1]])))
-    top10 = engine.evaluate_rule("is_semiprime and rank_in(K, is_semiprime, True) < 10")
+    top10 = engine.evaluate_rule("semiprime() and rank_in(K, semiprime(), True) < 10")
     ck("the comparative functions are usable inside a rule",
        top10 is not None and int(top10.sum()) == 10
-       and engine.evaluate_rule("next_gap(is_semiprime) > 5000") is not None
+       and engine.evaluate_rule("next_gap(semiprime()) > 5000") is not None
        and engine.evaluate_rule("local_max(K, n % 4 == 1)") is not None,
        "top-10=%s" % (None if top10 is None else int(top10.sum())))
     # A rank over the focus would be circular, so no such name may exist.
@@ -1481,7 +1484,7 @@ def run(engine, data):
     # it would pass even if the intersection were missing.
     engine.set_rule_text("filter(n > 99000) and highlight(n < 100)")
     clipped = engine.highlight_mask()
-    engine.set_rule_text("filter(Omega == 2) and highlight(is_prime)")
+    engine.set_rule_text("filter(Omega == 2) and highlight(prime())")
     disjoint = engine.highlight_mask()
     engine.set_rule_text("filter(n % 2 == 0) and highlight(squarefree())")
     ck("a highlight is confined to the reduced set",
@@ -1579,51 +1582,68 @@ def run(engine, data):
     # and `semiprime()` is the macro. The parser tells them apart, so the check
     # has to assert BOTH halves or it cannot see a registry that shadowed a
     # column.
-    # Each macro is checked against the truth it stands for. `squarefree()` is the
-    # exception ON PURPOSE: it is the flag (60,793, primes included), and the
-    # composite-only set (51,201) is one line of rule rather than a ninth named
-    # filter -- so the asymmetry is pinned instead of smoothed over.
-    # The eight live in macros/macros.json and are read back from it here, so
-    # this check is against what the store actually holds rather than against a
+    # Each macro is checked against a derivation of its claim that does not go
+    # through the macro. The carrier used to carry the answer as its own flag, so
+    # the check had a ready-made second derivation; those flags are gone, so each
+    # one is restated here from a DIFFERENT column, or from the shipped
+    # factorization string where no column carries the claim. That is the
+    # stronger direction anyway: a macro and a mask computed from the same table
+    # could agree while both were wrong, whereas `K == 0` and
+    # `omega == 1 and Omega == 1` are the same claim reached through the float
+    # and the integer route, and can only agree if both are right.
+    # The nine live in macros/macros.json and are read back from it here, so this
+    # check is against what the store actually holds rather than against a
     # constant that could have drifted from it.
     from macro_store import load as load_macros
     _store, _kind, _store_errors = load_macros()
     _defaults = sorted(n for n, k in _kind.items() if k == "default")
-    # reproduces -- the carrier's own arithmetic, not another layer of engine.
-    # That is the stronger direction anyway: a macro and a class mask computed
-    # from the same table could agree while both were wrong, whereas these are
-    # two independent derivations of the same claim.
-    _flag = np.asarray
+    # The integer route to each claim. K is a float that is exactly 0 at primes;
+    # omega/Omega are exact integers; n_over_rad is 1 exactly when every
+    # exponent is 1.
     _expected = {
-        "prime": _flag(engine.data["is_prime"]),
-        "prime_power": (~_flag(engine.data["is_prime"])
-                        & _flag(engine.data["is_prime_power"])),
-        "semiprime": _flag(engine.data["is_semiprime"]),
-        "perfect": _flag(engine.data["is_perfect"]),
-        "abundant": _flag(engine.data["is_abundant"]),
-        "deficient": _flag(engine.data["is_deficient"]),
-        "general_composite": (~_flag(engine.data["is_prime"])
-                              & (_flag(engine.data["n"]) > 1)),
+        "prime": "omega == 1 and Omega == 1",
+        "prime_power": "omega == 1 and Omega > 1",
+        # tau is the product of (a_i + 1), so tau is 3 for p^2 and 4 for p*q; the
+        # n_over_rad term is what rejects p^3, which is also tau 4 but has
+        # n_over_rad = p^2. Counting factors through tau rather than through the
+        # Omega column is the point.
+        "semiprime": "tau == 3 or (tau == 4 and n_over_rad == 1)",
+        "squarefree": "n_over_rad == 1",
+        "general_composite": "n_over_rad >= 1 and Omega > 1",
+        "perfect": "isin(n, (6, 28, 496, 8128))",
+        "abundant": "sigma_over_n > 2",
+        "deficient": "sigma_over_n < 2",
     }
+    # powerful() has no such column: n_over_rad % rad == 0 IS the macro, and the
+    # only other witness in the carrier is the factorization string, which the
+    # generator writes by a different route. Every exponent at least 2.
     _mismatch = []
     for _m, _want in _expected.items():
         _got = engine.evaluate_rule("%s()" % _m)
-        if _got is None or not np.array_equal(_got, _want):
+        _ref = engine.evaluate_rule(_want)
+        if _got is None or _ref is None or not np.array_equal(_got, _ref):
             _mismatch.append(_m)
+    _fac = engine.data["factorization"]
+    _pow_ref = np.asarray(
+        [all(int(t.split("^")[1]) >= 2
+             for t in str(s).replace("*", "·").split("·") if t.strip())
+         for s in _fac], dtype=bool)
+    _pow_got = engine.evaluate_rule("powerful()")
+    if _pow_got is None or not np.array_equal(_pow_got, _pow_ref):
+        _mismatch.append("powerful")
     # squarefree() is the FLAG (60,793, primes included), not the composite-only
     # set (51,201). There is no squarefree_composite() macro: the composite-only
     # form is one line of rule. Both claims are pinned so neither can drift into
     # the other unnoticed.
     sq = engine.evaluate_rule("squarefree()")
     sq_composites = engine.evaluate_rule("squarefree() and not prime()")
-    _sq_flag = _flag(engine.data["is_squarefree"])
-    _is_prime = _flag(engine.data["is_prime"])
+    sq_ref = engine.evaluate_rule("n_over_rad == 1")
+    sqc_ref = engine.evaluate_rule("n_over_rad == 1 and Omega > 1")
     ck("each default macro is exactly the truth it stands for",
-       not _mismatch and _defaults == sorted(set(_expected) | {"squarefree"})
+       not _mismatch and _defaults == sorted(set(_expected) | {"powerful"})
        and not _store_errors
-       and sq is not None and np.array_equal(sq, _sq_flag)
-       and sq_composites is not None
-       and np.array_equal(sq_composites, _sq_flag & ~_is_prime),
+       and sq is not None and np.array_equal(sq, sq_ref)
+       and sq_composites is not None and np.array_equal(sq_composites, sqc_ref),
        "store-defaults=%d mismatched=%s | squarefree=%d flag vs %d composite-only"
        % (len(_defaults), _mismatch or "none",
           0 if sq is None else int(sq.sum()),
@@ -1897,8 +1917,6 @@ def run(engine, data):
         """Rows a rule selects, restricted to the user dataset's n."""
         m = engine.evaluate_rule(rule)
         return np.flatnonzero(m)[np.isin(np.flatnonzero(m), _rows)]
-    _spot = [(r, int(engine.n[r]), _want[int(engine.n[r])])
-             for r in _rows]
     ck("a user field lands on the carrier rows its n names",
        engine.evaluate_rule("delta > 0") is not None
        and int(engine.evaluate_rule("delta > 0").sum()) == len(_udn)
@@ -2103,36 +2121,45 @@ def _metrics_match_generator():
                 return False
             if int(md["Omega"][i]) != ref["Omega"] or int(md["omega"][i]) != ref["omega"]:
                 return False
-            for k in ("is_prime", "is_prime_power", "is_semiprime", "is_squarefree",
-                      "is_carmichael", "is_lucas_prp", "tau", "phi", "sigma", "rad"):
-                if k.startswith("is_") and bool(md[k][i]) != bool(ref[k]):
-                    return False
-                if not k.startswith("is_") and int(md[k][i]) != int(ref[k]):
+            for k in ("tau", "phi", "sigma", "rad", "n_over_rad",
+                      "max_exponent", "number_of_prime_power_factors",
+                      "divisor_entropy"):
+                if int(md[k][i]) != int(ref[k]):
                     return False
         if n == 8589869056:
-            if not (bool(md["is_perfect"][i]) and not bool(md["is_abundant"][i])
-                    and int(md["sigma"][i]) == 2 * n
-                    and not bool(md["is_squarefree"][i])):
+            # 2^33 * 3 * 5 * 17 * 257 * 65537: sigma == 2n, Omega = 36. Perfect
+            # and not squarefree are both properties of the macros now, so they
+            # are stated as the arithmetic they are.
+            if not (int(md["sigma"][i]) == 2 * n
+                    and int(md["n_over_rad"][i]) % int(md["rad"][i]) != 0
+                    and int(md["Omega"][i]) > 6):
                 return False
     return True
 
 
 def _series_row_ok(engine, rows0):
-    """Verify appended (out-of-range) rows carry correct metrics + masks kept."""
+    """Verify appended (out-of-range) rows carry correct metrics + keys kept."""
     import numpy as np
 
     i = int(np.where(engine.n == 8589869056)[0][0])
-    ok = bool(engine.data["is_perfect"][i]) \
-        and not bool(engine.data["is_prime"][i]) \
-        and int(engine.data["sigma"][i]) == 2 * 8589869056 \
+    ok = int(engine.data["sigma"][i]) == 2 * 8589869056 \
         and engine.data["Z"][i] > 6
     ok = ok and len(engine.n) == rows0 + 1
-    for key in ("is_carmichael", "is_lucas_prp", "is_semiprime", "max_exponent",
-                "exponent_variance", "arithmetic_class", "K", "K_exact",
-                "factorization", "X_log", "Y", "Z", "is_twin_prime"):
+    # Every column a rule can name, plus the axes: an appended row missing any of
+    # them is the ragged carrier that _ragged_columns reports.
+    for key in ("K", "K_exact", "sigma", "phi", "tau", "rad", "n_over_rad",
+                "phi_over_n", "sigma_over_n", "exponent_variance",
+                "max_exponent", "number_of_prime_power_factors",
+                "smallest_prime_factor", "largest_prime_factor",
+                "divisor_entropy", "factorization", "X_log", "Y", "Z"):
         if key not in engine.data:
             return False
-    return ok
+    # And the appended row answers the predicates that are now macros.
+    if not bool(engine.evaluate_rule("perfect()")[i]):
+        return False
+    if bool(engine.evaluate_rule("prime()")[i]):
+        return False
+    return True
 
 
 def _ragged_columns(engine):

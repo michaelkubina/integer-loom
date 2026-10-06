@@ -40,12 +40,12 @@ def run(ctx):
     chk("an empty rule shows no filter and the whole carrier",
         ck_empty, "status=%r" % neutral)
 
-    primes = int(win.engine.evaluate_rule("is_prime").sum())
-    win.rule_edit.setText("is_prime")
+    primes = int(win.engine.evaluate_rule("prime()").sum())
+    win.rule_edit.setText("prime()")
     win._apply_rule()
     good = win.rule_status.text()
     chk("a valid rule is echoed with how many points it matched",
-        "is_prime" in good and ("%d point" % primes) in good
+        "prime()" in good and ("%d point" % primes) in good
         and int(win.engine.focus_mask().sum()) == primes,
         "status=%r expected %d points" % (good, primes))
 
@@ -172,20 +172,24 @@ def run(ctx):
             % (win.rule_bar.layout().indexOf(win.macro_name_edit),
                win.rule_bar.layout().indexOf(win.macro_store_btn)))
 
-        win.rule_edit.setText("is_twin_prime and n > 100")
-        win.macro_name_edit.setText("uitest_twin_above_100")
+        # The body is written out rather than given as semiprime(): a macro body
+        # may not chain, so "semiprime() and n > 100" is a legal RULE and an
+        # illegal stored macro. Here the point is that a stored body is usable at
+        # once, so the stored form is the arithmetic rather than the call.
+        win.rule_edit.setText("Omega == 2 and n > 100")
+        win.macro_name_edit.setText("uitest_semiprime_above_100")
         win._on_store_macro()
         # The claim that matters: usable at once, no restart and no reload.
-        usable = win.engine.evaluate_rule("uitest_twin_above_100()")
+        usable = win.engine.evaluate_rule("uitest_semiprime_above_100()")
         chk("a stored filter is usable immediately, and written to the store",
             usable is not None and int(usable.sum()) > 0
-            and win.engine.macro_kind.get("uitest_twin_above_100") == "custom"
+            and win.engine.macro_kind.get("uitest_semiprime_above_100") == "custom"
             and "stored" in win.rule_status.text()
-            and any(e["name"] == "uitest_twin_above_100"
+            and any(e["name"] == "uitest_semiprime_above_100"
                     for e in json.loads(open(store, encoding="utf-8")
                                         .read())["macros"]),
             "status=%r kind=%r" % (win.rule_status.text(),
-                                   win.engine.macro_kind.get("uitest_twin_above_100")))
+                                   win.engine.macro_kind.get("uitest_semiprime_above_100")))
 
         # A save must not be able to change an engine macro. It writes the
         # defaults from its own table, so this only fails if save() was wired to
@@ -227,12 +231,12 @@ def run(ctx):
         after = {e["name"] for e in json.loads(
             open(store, encoding="utf-8").read())["macros"]}
         chk("a refused store reaches neither the engine nor the file",
-            after == set(written) | {"uitest_twin_above_100"},
+            after == set(written) | {"uitest_semiprime_above_100"},
             "in-file=%s" % sorted(after))
 
         # Deleting the file leaves no macros, rather than half of them: the store is
         # the source, not Python.
-        win.engine.remove_macro("uitest_twin_above_100")
+        win.engine.remove_macro("uitest_semiprime_above_100")
         missing, _kind, errors = macro_store.load(tmp + "/nothing-here.json")
         chk("a missing store is an empty registry, not an error",
             missing == {} and not errors,

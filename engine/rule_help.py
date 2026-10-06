@@ -58,8 +58,6 @@ COLUMN_DOCS = {
                                      "of 2 or more",
     "exponent_variance": "spread of the exponents around their mean; 0 when "
                          "they are all equal",
-    "arithmetic_class": "one of 'prime', 'prime_power', 'semiprime', "
-                        "'squarefree', 'powerful', 'general_composite'",
     "smallest_prime_factor": "the first prime dividing n, so "
                              "smallest_prime_factor == 2 is the evens",
     "largest_prime_factor": "the last prime dividing n; the span from it to "
@@ -68,24 +66,6 @@ COLUMN_DOCS = {
     "divisor_entropy": "Shannon entropy of the normalised divisor distribution "
                        "d/sigma, in [0, 1]: how evenly the divisors share the "
                        "total. 0 when there is only one of them",
-    "is_prime": "n is prime",
-    "is_prime_power": "n = p^a for one prime p and a >= 2",
-    "is_semiprime": "n = p*q, that is Omega is exactly 2",
-    "is_squarefree": "no prime square divides n, which is the same as "
-                     "omega == Omega",
-    "is_powerful": "every prime in n occurs to a power of 2 or more",
-    "is_perfect": "sigma == 2n",
-    "is_abundant": "sigma > 2n",
-    "is_deficient": "sigma < 2n",
-    "is_carmichael": "Korselt's condition: composite, squarefree, and p-1 "
-                     "divides n-1 for every prime p dividing n",
-    "is_lucas_prp": "n is a Lucas probable prime in its own right, which does "
-                    "not make it prime",
-    "is_twin_prime": "n and n+2 are both prime",
-    "is_cousin_prime": "n and n+4 are both prime",
-    "is_sexy_prime": "n and n+6 are both prime",
-    "is_fibonacci": "n is a Fibonacci number",
-    "is_lucas": "n is a Lucas number",
 }
 
 # The functions, and what they are for. Only these exist. A help screen that
@@ -103,7 +83,7 @@ FUNCTION_DOCS = {
     "float": "to float, element-wise",
     "rank_in": "0-based rank of a column among the rows satisfying a predicate, "
                "-1 elsewhere. Equal values share a rank (1, 1, 3). "
-               "<code>rank_in(K, is_semiprime, True) &lt; 10</code> is the ten "
+               "<code>rank_in(K, semiprime(), True) &lt; 10</code> is the ten "
                "semiprimes with the largest K. The third argument reverses the "
                "order",
     "local_max": "true where a column is strictly greater than both its n-"
@@ -120,7 +100,7 @@ COMPARATIVE_NOTE = (
     "A rule is evaluated one row at a time, so <i>which of these is the "
     "largest</i> is not a thing it can say by itself. These four functions answer "
     "it by taking <b>the set to compare within as an argument</b>: "
-    "<code>rank_in(K, is_semiprime)</code> ranks K among the semiprimes. The "
+    "<code>rank_in(K, semiprime())</code> ranks K among the semiprimes. The "
     "obvious alternative -- ranking within <i>the current selection</i> -- is "
     "circular, because the selection is what the rule computes, so a rule "
     "mentioning its own rank would have to be evaluated, ranked and re-evaluated "
@@ -145,8 +125,8 @@ LANGUAGE_NOTES = [
      "always evaluated. That is what makes a rule a filter and not a program, "
      "and it is why both sides must be valid even when one is false."),
     ("Text compares exactly, and case matters.",
-     "<code>arithmetic_class == 'prime'</code> works. "
-     "<code>K_exact == '1/2'</code> works. <code>'Prime'</code> matches nothing."),
+     "<code>K_exact == '1/2'</code> works. "
+     "<code>'Prime'</code> matches nothing."),
 ]
 
 # Worked examples. Every rule here is evaluated by the test suite, so an example
@@ -173,7 +153,7 @@ EXAMPLES = [
     ("K_exact == '252/4489'", "one exact rational, by string. The value is "
                               "reduced on the way in, so this only matches if the "
                               "fraction is in lowest terms"),
-    ("not is_prime and not is_semiprime", "three or more factors"),
+    ("Omega >= 3", "three or more factors, counted with multiplicity"),
     ("in_fibre('six')", "a fibre set you have added, by name"),
     ("in_series('giuga')", "a series you have pasted, by name"),
     ("in_fiber()", "the isocline: every n sharing one exact K(n), picked with "
@@ -374,16 +354,16 @@ def build_html(engine, debounce_ms=250):
 
     add("<h3>Asking which of these is the largest</h3>")
     add(_table([("width='44%'", "Rule"), ("", "Selects")], [
-        ("<code>is_semiprime and rank_in(K, is_semiprime, True) &lt; 10</code>",
+        ("<code>semiprime() and rank_in(K, semiprime(), True) &lt; 10</code>",
          "the ten semiprimes with the largest K"),
-        ("<code>rank_in(K, is_squarefree) == 0</code>",
+        ("<code>rank_in(K, squarefree()) == 0</code>",
          "the squarefree row with the smallest K"),
-        ("<code>local_max(K, n % 4 == 1 and is_squarefree)</code>",
+        ("<code>local_max(K, n % 4 == 1 and squarefree())</code>",
          "every local maximum of K along n, among squarefree n in one residue class"),
-        ("<code>next_gap(is_semiprime) &gt; 5000</code>",
+        ("<code>next_gap(semiprime()) &gt; 5000</code>",
          "the semiprimes sitting more than 5000 from the next one: where the "
          "sequence thins out"),
-        ("<code>next_gap(is_semiprime) == -1</code>",
+        ("<code>next_gap(semiprime()) == -1</code>",
          "the largest semiprime in the carrier, the one with no successor"),
     ]))
 

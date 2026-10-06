@@ -1132,7 +1132,7 @@ class VolumeWindow(QMainWindow):
         row.setSpacing(6)
         self.rule_edit = QLineEdit()
         self.rule_edit.setPlaceholderText(
-            "rule:  Omega == 2 and K > 0.3  |  is_semiprime and n % 4 in (1, 3)  |  "
+            "rule:  Omega == 2 and K > 0.3  |  semiprime() and n % 4 in (1, 3)  |  "
             "phi_over_n > 0.5  |  sigma == 2*n"
         )
         self.rule_edit.setClearButtonEnabled(True)

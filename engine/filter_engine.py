@@ -40,12 +40,13 @@ RESERVED_RULE_NAMES = frozenset((
 # point is in 2.9 of them on average, so unticking one usually left its points
 # selected by another, and what it changed reliably was their colour.
 #
-# The eight anyone reached for are DEFAULT_MACROS above, as call syntax, and each
-# one was checked against the class it stood in for on the 100k carrier. The
-# remaining seven need no replacement: their loader flags (is_carmichael,
-# is_lucas_prp, is_lucas, is_fibonacci, is_twin_prime, is_cousin_prime,
-# is_sexy_prime) are ordinary rule columns, so `is_carmichael` is a filter the
-# user types rather than a box they untick.
+# The eight anyone reached for are default macros (engine/macros/macros.json), as
+# call syntax, and each one was checked against the class it stood in for on the
+# 100k carrier. The other seven became series files in engine/series: they are
+# sparse, so a column of mostly-false booleans is mostly carrier weight, and
+# `in_series('carmichael')` is the same filter with 43 members instead of 999999.
+# They are deliberately not in the manifest, so they load from the Series popover
+# rather than being folded into every carrier.
 #
 # What is lost, and was never worth keeping: the `class_` rule identifiers and
 # the per-class colour table. `class_Primes` said `is_prime` in a longer form,
@@ -940,7 +941,7 @@ class FilterEngine:
         control that filters, which is what this method used to have to reconcile:
         the classes, the level pickers and the divisibility spin boxes were each
         fragments of this expression, and every one of them was expressible here
-        already (``Omega == 2``, ``n % 4 in (1, 3)``, ``is_carmichael``,
+        already (``Omega == 2``, ``n % 4 in (1, 3)``, ``in_series('carmichael')``,
         ``in_series('giuga')``). Six controls for one expression was duplication,
         not convenience.
 
@@ -1178,7 +1179,7 @@ class FilterEngine:
 
         The pointwise language could not ask a comparative question, so the
         canonical one -- *which of these are the largest* -- was inexpressible and
-        had to be done outside the engine. `rank_in(K, is_semiprime, True) < 10`
+        had to be done outside the engine. `rank_in(K, semiprime(), True) < 10`
         is now "the ten semiprimes with the largest K".
 
         `pred` is an **argument**, not "the current focus", and that is the whole
@@ -1338,21 +1339,12 @@ class FilterEngine:
             "Omega": d["Z"].astype(np.int64),
             "omega": d["omega"],
             "log_n": d["log_n"],
-            "is_prime": d["is_prime"],
-            "is_semiprime": d["is_semiprime"],
-            "is_squarefree": d["is_squarefree"],
-            "is_carmichael": d["is_carmichael"],
-            "is_lucas_prp": d["is_lucas_prp"],
         }
         for key in (
-            "K_exact", "is_prime_power", "is_powerful",
-            "is_perfect", "is_abundant", "is_deficient",
-            "is_twin_prime", "is_cousin_prime", "is_sexy_prime",
-            "is_fibonacci", "is_lucas",
+            "K_exact",
             "sigma", "phi", "tau", "rad", "n_over_rad",
             "phi_over_n", "sigma_over_n", "exponent_variance",
             "max_exponent", "sum_exponents", "number_of_prime_power_factors",
-            "arithmetic_class",
             # The three that were carried in the file and unreachable from a rule.
             # smallest_prime_factor and largest_prime_factor are the most basic
             # numbers in a study of prime factorizations -- where the first prime

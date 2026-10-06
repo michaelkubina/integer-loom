@@ -1298,14 +1298,17 @@ class VolumeCanvas(SceneCanvas):
         factors appear exactly once.
         """
         d = self.engine.data
+        # Three tags, all arithmetic on columns that are always present, so the
+        # line is the same length whatever the user has loaded. Carmichael numbers
+        # and the Lucas PRP set are series files now: a tag that appeared only when
+        # the file happened to be loaded would be a readout that changes with
+        # session state, and in_series('carmichael') says the same thing.
         tags = [
             t
             for t, m in (
-                ("prime", d["is_prime"][idx]),
-                ("semiprime", d["is_semiprime"][idx]),
-                ("square-free", d["is_squarefree"][idx]),
-                ("carmichael", d["is_carmichael"][idx]),
-                ("lucas-PRP", d["is_lucas_prp"][idx]),
+                ("prime", d["K"][idx] == 0),
+                ("semiprime", int(d["Z"][idx]) == 2),
+                ("square-free", int(d["omega"][idx]) == int(d["Z"][idx])),
             )
             if m
         ]

@@ -41,7 +41,7 @@ def run(ctx):
        "%d chars, first line %r" % (len(text), text.split("\n")[0]))
 
     # And they are the selection's own numbers, not an approximation.
-    win.rule_edit.setText("is_semiprime")
+    win.rule_edit.setText("semiprime()")
     app.processEvents()
     win._apply_rule()
     m = engine.focus_mask()
@@ -78,7 +78,7 @@ def run(ctx):
     # ---- export ------------------------------------------------------------
     from session_store import export_focus, load_session
 
-    win.rule_edit.setText("is_semiprime and K > 0.2")
+    win.rule_edit.setText("semiprime() and K > 0.2")
     app.processEvents()
     win._apply_rule()
     expect = int(engine.focus_mask().sum())
@@ -101,10 +101,10 @@ def run(ctx):
     # The expression, not just the numbers: a list of integers without the query
     # that produced it is not a result.
     # The terms, not the exact string. The splitter re-emits a bare term as
-    # `(is_semiprime) and (K > 0.2)`, so asserting the unparenthesised text made
+    # `(semiprime()) and (K > 0.2)`, so asserting the unparenthesised text made
     # this check about the exporter's punctuation rather than about whether the
     # query travelled with the numbers.
-    expr_in_file = any("is_semiprime" in c and "K > 0.2" in c for c in comments)
+    expr_in_file = any("semiprime()" in c and "K > 0.2" in c for c in comments)
     chk("the export carries the filter that produced it, in its header",
        expr_in_file and any("selected: %d" % expect in c for c in comments),
        "comments=%d expression present=%s" % (len(comments), expr_in_file))
@@ -133,7 +133,7 @@ def run(ctx):
         refused = False
     except ValueError:
         refused = True
-    engine.set_rule_text("is_semiprime and K > 0.2")
+    engine.set_rule_text("semiprime() and K > 0.2")
     chk("an unparseable rule cannot be exported",
        refused and not (tmp / "bad.csv").exists(),
        "refused=%s file written=%s" % (refused, (tmp / "bad.csv").exists()))
@@ -142,7 +142,7 @@ def run(ctx):
     # Saved on every focus change, so this is the path a real session takes.
     doc = load_session()
     chk("the session is written as the query changes, not only on demand",
-       doc is not None and doc.get("rule_text") == "is_semiprime and K > 0.2",
+       doc is not None and doc.get("rule_text") == "semiprime() and K > 0.2",
        "saved rule=%r" % (None if doc is None else doc.get("rule_text")))
     # Restore it into a fresh engine and read it back.
     from filter_engine import FilterEngine

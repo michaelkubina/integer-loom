@@ -9,9 +9,8 @@ than an instrument:
 
   The filter expression and the carrier are written into the file as leading
   comment lines, because a CSV of "which points these were" is not a result -- it
-  is a list of integers, and the next reader cannot tell whether it came from
-  `is_semiprime` or from four ticked boxes. The provenance is the part worth
-  keeping, and it costs three lines.
+  is a list of integers, and the next reader cannot tell what question produced
+  them. The provenance is the part worth keeping, and it costs three lines.
 
   The coordinates the reader was looking at are *prepended*, so a scatter of the
   export reproduces the view that produced it without knowing which preset was

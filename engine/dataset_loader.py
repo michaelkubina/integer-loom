@@ -1,10 +1,9 @@
 """Dataset loader for the K(n) Explorer engine.
 
 Loads spectral_geometry_dataset.csv, maps the real schema onto the engine's
-expected columns, computes silently missing flags (is_carmichael,
-is_lucas_prp) on the fly with sympy, and pre-computes the spatial axes
-X = n or log(n), Y = K(n), Z = Omega(n) as plain numpy arrays (fast to pass
-directly into VisPy Markers and the filter engine).
+expected columns, and pre-computes the spatial axes X = n or log(n), Y = K(n),
+Z = Omega(n) as plain numpy arrays (fast to pass directly into VisPy Markers
+and the filter engine).
 """
 
 from __future__ import annotations
@@ -64,35 +63,17 @@ def _sigma_table(m):
     return s
 
 
-def _fibonacci(m):
-    seq = []
-    a, b = 1, 2
-    while a <= m:
-        seq.append(a)
-        a, b = b, a + b
-    return np.asarray(seq, dtype=np.int64)
-
-
-def _lucas(m):
-    seq = []
-    a, b = 1, 3
-    while a <= m:
-        seq.append(a)
-        a, b = b, a + b
-    return np.asarray(seq, dtype=np.int64)
-
-
 def load_dataset(path=None):
-    """Load the CSV, map aliases, compute missing flags, labels and axes.
+    """Load the CSV, map aliases and pre-compute the axes.
 
     Returns a dict with numpy arrays: n, K, K_exact, Omega, omega, log_n, X,
-    Y, Z, factorization (list of str), and n_rows, plus the boolean flags
-    is_prime / is_semiprime / is_squarefree / is_prime_power / is_carmichael /
-    is_lucas_prp / is_perfect / is_abundant / is_deficient / is_twin_prime /
-    is_cousin_prime / is_sexy_prime / is_fibonacci / is_lucas, and (when the
-    CSV provides them) sigma / phi / tau / rad / n_over_rad / phi_over_n /
-    sigma_over_n / exponent_variance / max_exponent / sum_exponents /
-    number_of_prime_power_factors / is_powerful / arithmetic_class.
+    Y, Z, factorization (list of str), and n_rows, plus the columns the CSV
+    provides: sigma / phi / tau / rad / n_over_rad / phi_over_n / sigma_over_n
+    / exponent_variance / max_exponent / sum_exponents /
+    number_of_prime_power_factors / smallest_prime_factor /
+    largest_prime_factor / divisor_entropy. sigma is the one column the loader
+    still synthesises, because perfect() and its neighbours need it and a
+    carrier without it is still a legal thing to open.
     """
     p = Path(path) if path is not None else DATASETS_DIR / "spectral_geometry_dataset_100k.csv"
     if not p.exists():
@@ -125,27 +106,6 @@ def load_dataset(path=None):
     out["Omega"] = df[_resolve_column(cols, ["Omega"])].to_numpy(dtype=np.int64)
     out["omega"] = df[_resolve_column(cols, ["omega"])].to_numpy(dtype=np.int64)
 
-    def flag(candidates, compute):
-        col = _resolve_column(cols, candidates)
-        if col is not None:
-            vals = df[col]
-            if vals.dtype == object:
-                vals = vals.map(lambda v: str(v).strip().lower() in ("true", "1", "yes"))
-            arr = vals.to_numpy(dtype=bool)
-            return arr
-        return np.array([bool(compute(int(x))) for x in n], dtype=bool)
-
-    out["is_prime"] = flag(["is_prime"], lambda x: False)
-    out["is_semiprime"] = flag(["is_semiprime"], lambda x: False)
-    out["is_squarefree"] = flag(["is_squarefree"], lambda x: False)
-    out["is_prime_power"] = flag(["is_prime_power"], lambda x: False)
-
-    from sympy.ntheory import is_carmichael
-    from sympy.ntheory.primetest import is_lucas_prp
-
-    out["is_carmichael"] = flag(["is_carmichael"], is_carmichael)
-    out["is_lucas_prp"] = flag(["is_lucas_prp"], is_lucas_prp)
-
     def opt(name, dtype=None, fallback=None):
         col = _resolve_column(cols, [name])
         if col is None:
@@ -167,7 +127,6 @@ def load_dataset(path=None):
         ("phi_over_n", np.float64),
         ("sigma_over_n", np.float64),
         ("exponent_variance", np.float64),
-        ("is_powerful", bool),
         ("largest_prime_factor", np.int64),
         ("smallest_prime_factor", np.int64),
         ("divisor_entropy", np.float64),
@@ -175,31 +134,9 @@ def load_dataset(path=None):
         val = opt(key, dtype)
         if val is not None:
             out[key] = val
-    ac = opt("arithmetic_class")
-    if ac is not None:
-        out["arithmetic_class"] = ac.astype(object)
 
-    sigma = out.get("sigma")
-    if sigma is None:
-        sigma = _sigma_table(int(n.max()))[n]
-        out["sigma"] = sigma
-    two_n = 2 * n
-    out["is_perfect"] = sigma == two_n
-    out["is_abundant"] = sigma > two_n
-    out["is_deficient"] = sigma < two_n
-
-    sieve_m = int(n.max()) + 7
-    prime = np.ones(sieve_m + 1, dtype=bool)
-    prime[:2] = False
-    for i in range(2, int(sieve_m ** 0.5) + 1):
-        if prime[i]:
-            prime[i * i::i] = False
-    is_p = out["is_prime"]
-    out["is_twin_prime"] = is_p & prime[n + 2]
-    out["is_cousin_prime"] = is_p & prime[n + 4]
-    out["is_sexy_prime"] = is_p & prime[n + 6]
-    out["is_fibonacci"] = np.isin(n, _fibonacci(sieve_m))
-    out["is_lucas"] = np.isin(n, _lucas(sieve_m))
+    if "sigma" not in out:
+        out["sigma"] = _sigma_table(int(n.max()))[n]
 
     fcol = _resolve_column(cols, COLUMN_ALIASES["factorization"])
     if fcol is not None:

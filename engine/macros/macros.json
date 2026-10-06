@@ -21,6 +21,11 @@
       "kind": "default"
     },
     {
+      "name": "powerful",
+      "body": "n_over_rad % rad == 0",
+      "kind": "default"
+    },
+    {
       "name": "prime",
       "body": "K == 0",
       "kind": "default"

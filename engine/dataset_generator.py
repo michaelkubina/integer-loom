@@ -43,6 +43,7 @@ COLUMNS = [
     "smallest_prime_factor", "largest_prime_factor",
     "max_exponent", "sum_exponents", "divisor_entropy",
     "number_of_prime_power_factors", "exponent_variance",
+    "M1", "M2",
     "prime_factorization",
 ]
 
@@ -207,6 +208,8 @@ def core_row(n, exps):
     k_str, k_float = k_exact(n, exps)
     nppf = sum(1 for a in exps_v if a >= 2)
     evar = float(sum((a * omega - om) ** 2 for a in exps_v)) / (omega ** 3)
+    m1 = sum(a * math.log(p) for p, a in exps)
+    m2 = sum(a * math.log(p) ** 2 for p, a in exps)
 
     return {
         "n": n,
@@ -228,6 +231,8 @@ def core_row(n, exps):
         "divisor_entropy": divisor_entropy(ds, sigma),
         "number_of_prime_power_factors": nppf,
         "exponent_variance": evar,
+        "M1": m1,
+        "M2": m2,
         "prime_factorization": "*".join("%d^%d" % (p, a) for p, a in exps),
     }
 
@@ -295,6 +300,19 @@ def selftest(spf, max_n):
         for s in df["prime_factorization"].values
     )
     check("prime factorization is ascending", order_ok)
+
+    m1_golden = {12: 2.4849066497880004, 1000: 6.907755278982137,
+                 65536: 11.090354888959125, 997: 6.904750769961838}
+    m1_bad = [n for n, g in m1_golden.items()
+              if abs(float(df.loc[df["n"] == n, "M1"].iloc[0]) - g) > 1e-12]
+    check("golden M1 pairs (%d pins)" % len(m1_golden), not m1_bad,
+          "mismatch at %s" % m1_bad)
+    m2_golden = {12: 2.167854988648985, 1000: 9.212230223695308,
+                 65536: 7.687248222691222}
+    m2_bad = [n for n, g in m2_golden.items()
+              if abs(float(df.loc[df["n"] == n, "M2"].iloc[0]) - g) > 1e-12]
+    check("golden M2 pairs (%d pins)" % len(m2_golden), not m2_bad,
+          "mismatch at %s" % m2_bad)
 
     # Only the pins inside this range exist in df. Comparing against the whole
     # GOLDEN_K raised IndexError at any --max below 998237, because the lookup

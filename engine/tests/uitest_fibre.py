@@ -427,7 +427,7 @@ def _picker(win, chk):
     chk("the switched carrier is rectangular, and Omega was re-ranged",
         all(len(v) == len(e2.n) for k, v in e2.data.items()
             if hasattr(v, "__len__") and not isinstance(v, (str, bytes)))
-        and int(e2.data["Z"].max()) == e2.omega_range
+        and int(e2.data["Omega"].max()) == e2.omega_range
         and int(e2.data["omega"].max()) == e2.w_max,
         "rows=%d omega_range=%d w_max=%d"
         % (len(e2.n), e2.omega_range, e2.w_max))

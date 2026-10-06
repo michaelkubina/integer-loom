@@ -37,8 +37,11 @@ COLUMN_DOCS = {
     "K": "K(n), the paper's ratio: exactly 0 for every prime, in (0,1) otherwise",
     "K_exact": "K(n) as a reduced fraction string, e.g. '1/2'. Quote it, and "
                "compare exactly: '2/4' is stored reduced and will not match",
-    "log_n": "the natural logarithm of n, for the spans you would otherwise "
-             "write as n > 1000000",
+    "M1": "the first logarithmic moment, sum_i e_i ln p_i, which is ln n exactly "
+          "by construction: the x axis of both views and the nearest thing the "
+          "rule language has to a logarithm",
+    "M2": "the second logarithmic moment, sum_i e_i (ln p_i)^2; the spread of "
+          "the log-prime weights",
     "Omega": "total number of prime factors, counting repeats, so 8 = 2^3 is "
              "Omega 3 and 216 = 2^3*3^3 is Omega 6",
     "omega": "number of *distinct* prime factors, so 8 = 2^3 is omega 1. The two "
@@ -81,6 +84,15 @@ FUNCTION_DOCS = {
     "sum": "sum of the whole column, a scalar",
     "int": "truncate towards zero, element-wise",
     "float": "to float, element-wise",
+    "fibre": "the rows whose factorisation matches a fibre pattern, as a mask: "
+             "<code>fibre('2^2 3^2', 'starts')</code>. The four modes are "
+             "<code>contains</code> (the core anywhere in the number), "
+             "<code>starts</code> (no prime below the core's first one), "
+             "<code>ends</code> (no prime above its last one) and "
+             "<code>ray</code> (the whole-number multiples of the core's "
+             "exponents). <code>x</code> wildcards either side: "
+             "<code>x^2</code> is any prime to the second power, <code>2^x</code> "
+             "is the prime 2 to any power",
     "rank_in": "0-based rank of a column among the rows satisfying a predicate, "
                "-1 elsewhere. Equal values share a rank (1, 1, 3). "
                "<code>rank_in(K, semiprime(), True) &lt; 10</code> is the ten "
@@ -341,8 +353,8 @@ def build_html(engine, debounce_ms=250):
                 for f in funcs]))
     add("<p>That is the entire function list: %s. There is no "
         "<code>sqrt</code>, no <code>log</code>, no <code>mod</code>, no regex, "
-        "and no way to refer to another rule. Taking a logarithm is what "
-        "<code>log_n</code> is for.</p>"
+        "and no way to refer to another rule. A logarithm is what "
+        "<code>M1</code> is for -- it is ln n by construction.</p>"
         % ", ".join("<code>%s</code>" % esc(f) for f in funcs))
 
     add("<h3>Worth knowing</h3><dl>")
@@ -438,20 +450,7 @@ def build_html(engine, debounce_ms=250):
 
     add("<h2>What a rule cannot reach</h2>")
     hidden = unreachable_columns(engine)
-    # The reason matters: a column left out by oversight and a column left out
-    # because it is a duplicate are different facts, and listing them together
-    # suggests the first kind still exists.
-    view_aliases = {"X": "n", "X_log": "log_n", "Y": "K", "Z": "Omega"}
-    aliases = [h for h in hidden if h in view_aliases]
-    others = [h for h in hidden if h not in view_aliases]
-    if aliases:
-        add("<p>%s are the view's own coordinate columns, and each is another name "
-            "for a number you can already query: %s. They are written to the CSV "
-            "so a file reproduces the picture, and they are kept out of the "
-            "namespace so a rule cannot be written two ways.</p>"
-            % (", ".join("<code>%s</code>" % h for h in aliases),
-               ", ".join("<code>%s</code> is <code>%s</code>"
-                         % (h, view_aliases[h]) for h in aliases)))
+    others = [h for h in hidden]
     if others:
         add("<p>The carrier also carries %s, which no rule can name.</p>"
             % ", ".join("<code>%s</code>" % h for h in others))

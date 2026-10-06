@@ -5,6 +5,20 @@ to be written down and not yet wanted.
 
 Planned work is [`FEATURE_BACKLOG.md`](FEATURE_BACKLOG.md).
 
+## Exponent tail
+
+$T(n)=\sum_i p_i^{-(a_i+1)}$, the sum over the prime factors of $n$ of the
+reciprocal power. Only proposal of the three floated in the schema discussion;
+`excess_variance` duplicated `exponent_variance` and `exponent_profile` was the
+`factorization` multiset resorted.
+
+| | |
+| --- | --- |
+| shape | a new per-row scalar column, O(ω(n)) |
+| claim | the hidden engine behind the inverted arch / the fine-structure residual that breaks mirror symmetry between $j$ and $k-j$ fibres |
+| reason not done | a research claim without evidence — nothing in the repo queries it |
+| route in | validate it against the datasets first; then it is a candidate for an `[open]` DRAFT row |
+
 ## Parameterised macros
 
 | | |

@@ -1279,17 +1279,17 @@ class VolumeCanvas(SceneCanvas):
     def format_point(self, idx):
         """The full hover payload for one point, identical in every view mode.
 
-        Leads with the exact fibre F(n) = {(p_i, e_i)} and then the moments
-        derived from it, in the order the Moment-Fibre projection uses them. The
-        moments are a lossy projection -- M1 and M2 together do not determine
+        Leads with the exact fibre F(n) = {(p_i, e_i)} and then M1 and M2
+        derived from it, in the order the Moment-Fibre projection uses them.
+        M1 and M2 together are a lossy projection -- they do not determine
         F(n) -- so the fibre is shown first and the whole of it, not a summary.
 
         This is deliberately mode-independent. It used to branch: the intrinsic
         view got the fibre and the moments, every other view a cheaper form
         whose y carried an omega offset instead. That was wrong twice over. The
         moment lines describe the *point*, not the projection, and both
-        surviving views are logarithmic in x -- the separation view's x is the
-        same ln n as M1 -- so "no axis is a moment" was never true of anything
+        surviving views are on M1 in x -- the separation view's x is the same
+        ln n as M1 -- so "no axis is a moment" was never true of anything
         but the moment it was branching away from. And a readout that changes
         with the view mode is a readout the reader has to re-learn: the same
         n, in a different format, depending on a control. The `factorization`
@@ -1307,21 +1307,20 @@ class VolumeCanvas(SceneCanvas):
             t
             for t, m in (
                 ("prime", d["K"][idx] == 0),
-                ("semiprime", int(d["Z"][idx]) == 2),
-                ("square-free", int(d["omega"][idx]) == int(d["Z"][idx])),
+                ("semiprime", int(d["Omega"][idx]) == 2),
+                ("square-free", int(d["omega"][idx]) == int(d["Omega"][idx])),
             )
             if m
         ]
         pairs = self.engine.fibre_pairs(idx)
-        m1, m2 = self.engine.moments()
         return {
             "n": int(d["n"][idx]),
             "fibre": "{" + ", ".join("%d^%d" % (p, e) for p, e in pairs) + "}",
             "K": float(d["K"][idx]),
             "K_exact": str(d["K_exact"][idx]),
-            "M1": float(m1[idx]),
-            "M2": float(m2[idx]),
-            "Omega": int(d["Z"][idx]),
+            "M1": float(d["M1"][idx]),
+            "M2": float(d["M2"][idx]),
+            "Omega": int(d["Omega"][idx]),
             "omega": int(d["omega"][idx]),
             "tags": ", ".join(tags) if tags else "-",
             "factorization": d["factorization"][idx],

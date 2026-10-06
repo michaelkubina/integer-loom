@@ -12,6 +12,8 @@ import numpy as np
 
 import macro_store
 
+from dataset_loader import build_fibre_csr, parse_factorization
+
 
 
 
@@ -31,7 +33,7 @@ def _wrapping_name(node):
 # beats keeping it, so the column and class halves are computed from the engine
 # and only the language's own function names are written down here.
 RESERVED_RULE_NAMES = frozenset((
-    "isin", "in_series", "in_fibre", "in_fiber",
+    "isin", "in_series", "in_fibre", "in_fiber", "fibre",
     "rank_in", "local_max", "local_min", "next_gap",
     "len", "abs", "min", "max", "sum", "float", "int",
 ))
@@ -94,30 +96,30 @@ FIBRE_PALETTE = [
 
 # View presets: (axis_keys, (x_label, y_label, z_label), options).
 #
-# There are exactly two modes and no size-scale control. Both are logarithmic in
-# x, and that is the whole reason the scale control is gone: mode 1's x is M1,
-# which is ln n by definition, and mode 2's x is ln n written out. A control
-# that could put a linear n back on an axis would have had nothing to act on
-# without undoing the mode it was there to serve.
+# Both modes are logarithmic in x because M1 = ln n, and M1 is a column now:
+# the separation view's x IS M1, wearing the label "ln n" so the two views can
+# name the same quantity differently (the Moment-Fibre view calls it M1 because
+# the identity is what makes it injective; the separation view's triple is not a
+# moment triple).
 #
-# Preset 0 is the Moment-Fibre projection, (X, Y, Z) = (M1, K, M2) with
-# M_k(n) = sum_i e_i (ln p_i)^k over the exact factorization n = prod p_i^e_i.
-# It is the default. Its options mark it intrinsic: its coordinates are the raw
-# moment values, with no offset, no rescaling and no jitter, and nothing in the
-# UI may re-express them. The view transform is affine with one shared
-# denominator, so it cannot separate anything the moments themselves do not.
-# That is also why it gets the richer hover: its axes are moments, so the
-# point readout leads with the whole exact fibre.
+# Preset 0 is the Moment-Fibre projection, (M1, K, M2) with M_k(n) =
+# sum_i e_i (ln p_i)^k over the exact factorization n = prod p_i^e_i. It is the
+# default. Its options mark it intrinsic: its coordinates are the raw moment
+# values, with no offset, no rescaling and no jitter, and nothing in the UI may
+# re-express them. The view transform is affine with one shared denominator, so
+# it cannot separate anything the moments themselves do not. That is also why it
+# gets the richer hover: its axes are moments, so the point readout leads with
+# the whole exact fibre.
 #
 # Note that M1 = ln n is injective, so this projection has no interior
 # collisions at all: no two distinct integers can share an x. That is forced by
 # the identity, not by a property of the dataset. A projection meant to show
 # real collisions has to leave M1 off the axes -- K(n) alone does collide,
-# heavily, which is what mode 1 is for.
+# heavily, which is what the separation view is for.
 #
-# Preset 1 is the separation view, (ln n, K, Omega): y is raw K, so each
+# Preset 1 is the separation view, (M1, K, Omega): y is raw K, so each
 # big-Omega layer is a clean sheet and the K stratification stays readable,
-# with the primes on the K = 0 ray. Its x is ln n, the same number as mode 0's
+# with the primes on the K = 0 ray. Its x is M1, the same number as mode 0's
 # M1, so the two modes are directly comparable in x and differ only in z.
 # Toggled live with the number keys 1..2.
 PRESETS = [
@@ -127,78 +129,9 @@ PRESETS = [
     (("M1", "K", "M2"), ("M1", "K(n)", "M2"),
      {"name": "Moment-Fibre", "intrinsic": True,
       "color": "omega"}),
-    (("log_n", "K", "Omega"), ("ln n", "K(n)", "Omega"),
+    (("M1", "K", "Omega"), ("ln n", "K(n)", "Omega"),
      {"name": "Separation"}),
 ]
-
-# How many logarithmic moments to carry. M1 and M2 are the two the geometry
-# uses -- M1 is the x axis of the default view, M2 its z -- and M3 was carried
-# for a projection that never arrived. It is gone rather than left computed: a
-# moment nothing reads is a per-hover bincount and a key the inspector has to
-# decide whether to show.
-MOMENT_ORDERS = 2
-
-
-def parse_factorization(text, allow_braces=False):
-    """Exact arithmetic fibre of one n, as a list of (prime, exponent) pairs.
-
-    The dataset writes factorizations as ``2^1*3^1`` but ``·`` and a bare
-    ``p`` (meaning p^1) also occur, and the loader falls back to the decimal
-    n for a prime. Raises ValueError on anything else rather than silently
-    dropping a prime, because a dropped factor would quietly corrupt every
-    moment downstream.
-
-    `allow_braces` additionally accepts the shapes a person types into a
-    field -- ``{2^1, 3^1}``, ``2, 3, 5``, ``2 3 5`` -- by treating ``{``,
-    ``}``, ``,`` and whitespace as separators. It is off by default because
-    the dataset's own strings never contain them, and a permissive parser on a
-    path that feeds the moments would quietly accept a typo as a different n.
-    Two things are rejected in both modes because a fibre is a *set* of pairs:
-    a repeated prime (which would silently multiply two exponents) and a
-    non-positive prime or exponent.
-    """
-    raw = str(text).strip()
-    if not raw:
-        raise ValueError("empty factorization")
-    if allow_braces:
-        raw = (raw.replace("{", " ").replace("}", " ")
-                  .replace(",", " ").replace("\n", " ").replace("\t", " "))
-        # Every remaining separator collapses to the middot the loop splits on,
-        # so the brace and the star spellings share one code path.
-        raw = " ".join(t for t in raw.split() if t)
-        raw = raw.replace(" ", "\xb7")
-    pairs = []
-    seen = set()
-    for token in raw.replace("*", "\xb7").replace("\xc2\xb7", "\xb7").split("\xb7"):
-        token = token.strip()
-        if not token:
-            continue
-        if "^" in token:
-            base, _, exp = token.partition("^")
-            p, e = int(base), int(exp)
-        else:
-            p, e = int(token), 1
-        if p == 0:
-            # 1 is skipped (n = 1 carries no prime mass and appears in the
-            # dataset's own strings), but 0 is never legitimate in a fibre and
-            # silently dropping it would turn a typo into a different number:
-            # {0, 3} would quietly become the fibre of 3.
-            raise ValueError("0 is not a prime: %r" % token)
-        if p < 0:
-            raise ValueError("prime must be positive: %r" % token)
-        if p < 2:
-            # n = 1 (or a stray 1): no prime mass, so it contributes nothing.
-            continue
-        if e < 1:
-            raise ValueError("exponent must be positive: %r" % token)
-        if p in seen:
-            raise ValueError("prime %d appears twice: a fibre is a set of pairs" % p)
-        seen.add(p)
-        pairs.append((p, e))
-    if not pairs:
-        raise ValueError("no usable prime factors in %r" % str(text))
-    pairs.sort()
-    return pairs
 
 
 # The two kinds of fibre set, and the only two. Named in the UI as well, so the
@@ -255,6 +188,51 @@ def _gcd(a, b):
     return a
 
 
+FIBRE_WILDCARD_MODES = {"starts", "ends", "contains"}
+
+
+def _fibre_pattern(text):
+    """A fibre pattern as (prime_or_None, exponent_or_None) tokens.
+
+    Same grammar as a typed fibre string, with ``x`` accepted as a wildcard for
+    the prime (``x^2``: any prime at exponent 2) or for the exponent (``2^x``:
+    the prime 2 at any exponent). Separators are the brace/space set the fibre
+    field accepts, so a rule can pass ``'2^2 3^2'`` exactly as it would be
+    typed elsewhere. Returns [] for empty input; raises ValueError on the same
+    things parse_factorization rejects -- a prime below 2, a non-positive
+    exponent, a repeated concrete prime.
+    """
+    raw = str(text).strip()
+    if not raw:
+        return []
+    raw = (raw.replace("{", " ").replace("}", " ")
+              .replace(",", " ").replace("\n", " ").replace("\t", " "))
+    tokens = []
+    seen = set()
+    for token in (raw.replace("*", "\xb7").replace("\xc2\xb7", "\xb7")
+                      .replace("\xb7", " ").split()):
+        token = token.strip()
+        if not token:
+            continue
+        if "^" in token:
+            base, _, exp = token.partition("^")
+            p = None if base.strip() == "x" else int(base.strip())
+            e = None if exp.strip() == "x" else int(exp.strip())
+        else:
+            p = None if token == "x" else int(token)
+            e = 1
+        if p is not None and p < 2:
+            raise ValueError("prime must be >= 2: %r" % token)
+        if e is not None and e < 1:
+            raise ValueError("exponent must be positive: %r" % token)
+        if p is not None:
+            if p in seen:
+                raise ValueError("prime %d appears twice: a fibre is a set" % p)
+            seen.add(p)
+        tokens.append((p, e))
+    return tokens
+
+
 class FilterEngine:
     def __init__(self, data):
         self.data = data
@@ -273,7 +251,7 @@ class FilterEngine:
         self.fibre_visible = {}
         self.n_min = int(self.n.min())
         self.n_max = int(self.n.max())
-        self.omega_range = int(data["Z"].max())
+        self.omega_range = int(data["Omega"].max())
         self.w_max = int(data["omega"].max())
         self.fiber_mask = None
         self._expr_cache = {}
@@ -288,6 +266,11 @@ class FilterEngine:
         self.highlight_mode = False
         self.preset_idx = 0
         self.color_count = "Omega"
+        # Per-axis override, one entry per axis of the active preset. Each is
+        # either None (use the preset's key) or a numeric carrier field; an
+        # override replaces that axis in coordinates(). Selecting a preset
+        # clears all three, so a preset always names its own axes.
+        self.axis_overrides = [None, None, None]
         # Columns from a user dataset, {field: MaskedArray over the carrier},
         # masked where the file said nothing. Separate from self.data on purpose:
         # nothing here may ever overwrite a canonical column, and the refusal at
@@ -309,6 +292,11 @@ class FilterEngine:
         # is which on every call rather than only at load time.
         self.macros, self.macro_kind, self.macro_errors = macro_store.load()
         self._forget_carrier_caches()
+        # The loader deserialises the factorization once at load; seed the fibre
+        # cache from that instead of re-parsing every string here. Popped out of
+        # the data dict so a consumer that iterates engine.data (session export,
+        # rule help, the ragged-column check) never sees a CSR tuple.
+        self._fibre_cache = data.pop("factorization_csr", None)
         # Row index by n, for membership tests that have to be exact. A ray is
         # a short list of specific integers, so isin over the whole carrier is
         # both slower and less clear than a dict lookup per term.
@@ -351,7 +339,7 @@ class FilterEngine:
         self._n_index = {int(v): i for i, v in enumerate(self.n)}
         self.n_min = int(self.n.min())
         self.n_max = int(self.n.max())
-        self.omega_range = int(self.data["Z"].max())
+        self.omega_range = int(self.data["Omega"].max())
         self.w_max = int(self.data["omega"].max())
         self._realign_user_columns()
         # Both are keyed on the factorization list, which just changed shape.
@@ -373,7 +361,6 @@ class FilterEngine:
         derived from the carrier goes through here when the carrier changes, so
         a fourth such cache cannot be added and quietly missed.
         """
-        self._moment_cache = None
         self._fibre_cache = None
         self._extremes_cache = None
 
@@ -1336,9 +1323,10 @@ class FilterEngine:
         ns = {
             "n": d["n"],
             "K": d["K"],
-            "Omega": d["Z"].astype(np.int64),
+            "M1": d["M1"],
+            "M2": d["M2"],
+            "Omega": d["Omega"].astype(np.int64),
             "omega": d["omega"],
-            "log_n": d["log_n"],
         }
         for key in (
             "K_exact",
@@ -1360,6 +1348,7 @@ class FilterEngine:
             d["n"], self.series[series_name]
         )
         ns["in_fibre"] = lambda nm: self.fibre_mask(nm)
+        ns["fibre"] = lambda pattern, mode="contains": self.fibre_match(pattern, mode)
         ns["in_fiber"] = lambda: (
             self.fiber_mask if self.fiber_mask is not None
             else np.zeros(len(self.n), dtype=bool)
@@ -1409,18 +1398,59 @@ class FilterEngine:
         self._expr_cache[key] = mask
         return mask
 
+    def axis_keys(self):
+        """(x, y, z) effective axis keys: per-axis override, or preset key."""
+        cols = PRESETS[self.preset_idx][0]
+        return tuple(o if o is not None else c
+                     for o, c in zip(self.axis_overrides, cols))
+
+    def numeric_axis_fields(self):
+        """Every carrier field an axis may be overridden with, sorted.
+
+        A one-dimensional numeric column aligned to the carrier. Factorization,
+        K_exact and the CSR-like leftovers are excluded by dtype; anything else
+        numeric can stand on an axis.
+        """
+        n = len(self.n)
+        out = []
+        for key, val in self.data.items():
+            arr = np.asarray(val)
+            if arr.ndim == 1 and arr.size == n and arr.dtype.kind in "iuf":
+                out.append(key)
+        return sorted(out)
+
+    def set_axis_override(self, idx, key):
+        """Replace one axis of the active preset with a numeric carrier field.
+
+        `idx` is the axis position (0=x, 1=y, 2=z). `key` may be None to go
+        back to the preset's own column for that axis. Does not touch the rule
+        epoch -- changing what is *plotted* selects nothing.
+        """
+        i = int(idx)
+        if not 0 <= i < 3:
+            raise ValueError("axis index must be 0, 1 or 2")
+        if key is None:
+            self.axis_overrides[i] = None
+            return
+        key = str(key)
+        if key not in self.numeric_axis_fields():
+            raise ValueError("axis %d: %r is not a carrier column" % (i, key))
+        self.axis_overrides[i] = key
+
     def preset_columns(self):
-        """The (x, y, z) axis keys of the active view preset."""
-        return PRESETS[self.preset_idx][0]
+        """The (x, y, z) axis keys of the active view preset, overrides applied."""
+        return self.axis_keys()
 
     def preset_labels(self):
-        """(x, y, z) display labels of the active preset, for the 3D axes.
+        """(x, y, z) display labels of the active axis keys, for the 3D axes.
 
-        Literal, with no substitution: both modes are logarithmic in x by
-        construction, so there is no live scale whose name they would have to
-        pick up.
+        The preset's own labels are literal -- the separation view's x is M1
+        but is called "ln n", by design -- and an overridden axis is labelled
+        with the column that now stands there.
         """
-        return tuple(PRESETS[self.preset_idx][1])
+        labs = PRESETS[self.preset_idx][1]
+        return tuple(o if o is not None else lab
+                     for o, lab in zip(self.axis_overrides, labs))
 
     def preset_count(self):
         """How many view presets exist (the number keys are 1..this)."""
@@ -1521,39 +1551,23 @@ class FilterEngine:
         return other
 
     def _parse_fibres(self):
-        """Flatten every factorization into (row, prime, exponent) triples.
+        """The carrier's flattened factorization as CSR (offsets, primes, exps).
 
-        Cached because it is a full pass over every row's factorization string
-        and the intrinsic view needs it on every scale change. Returned as CSR
-        (offsets into one flat prime/exponent pair list) rather than a dict per
-        row, so a 100k-row carrier stays a few MB of numpy instead of 100k
-        python objects.
+        Built by the loader, which deserialises the on-disk strings once at
+        load; this accessor only holds that cached CSR and rebuilds it from the
+        merged factorization strings after a merge. Returned as CSR (offsets
+        into one flat prime/exponent pair list) rather than a dict per row, so
+        a 100k-row carrier stays a few MB of numpy instead of 100k python
+        objects.
         """
-        if self._fibre_cache is not None:
-            return self._fibre_cache
-        import numpy as _np
-
-        texts = self.data["factorization"]
-        offsets = _np.zeros(len(texts) + 1, dtype=_np.int64)
-        primes, exps = [], []
-        for i, text in enumerate(texts):
-            pairs = parse_factorization(text)
-            for p, e in pairs:
-                primes.append(p)
-                exps.append(e)
-            offsets[i + 1] = len(primes)
-        cache = (
-            offsets,
-            _np.asarray(primes, dtype=_np.int64),
-            _np.asarray(exps, dtype=_np.float64),
-        )
-        self._fibre_cache = cache
-        return cache
+        if self._fibre_cache is None:
+            self._fibre_cache = build_fibre_csr(self.data["factorization"])
+        return self._fibre_cache
 
     def fibre_pairs(self, idx):
         """The exact arithmetic fibre F(n) = {(p_i, e_i)} of one row.
 
-        The moments are a lossy projection of this; the point of exposing it is
+        M1 and M2 are a lossy projection of this; the point of exposing it is
         that the projection cannot be inverted, so the exact factorization has
         to stay reachable.
         """
@@ -1562,86 +1576,114 @@ class FilterEngine:
         lo, hi = int(offsets[i]), int(offsets[i + 1])
         return [(int(primes[k]), int(exps[k])) for k in range(lo, hi)]
 
-    def moments(self):
-        """(M1, M2) with M_k(n) = sum_i e_i (ln p_i)^k.
+    def fibre_match(self, pattern, mode="contains"):
+        """Rows whose factorisation matches a pattern, read straight off the CSR.
 
-        M1 = ln n exactly, by construction: sum_i e_i ln p_i = ln prod p_i^e_i.
-        That identity is the default view's x axis and is asserted in the
-        selftest rather than assumed here.
+        The four modes are the set_fibre ones -- contains, starts, ends, ray --
+        asked of the CSR instead of through a named set, so the rule language
+        can reach the same question one-shot: ``fibre('2^2 3^2', 'starts')``.
+        ``x`` is a wildcard for either side of a token (``x^2`` is any prime
+        at exponent 2, ``2^x`` is the prime 2 with any exponent). ``ray`` needs
+        every token exact, because it is the powers of a number; the other
+        three keep the typed exponents exact and differ only in where the
+        remaining primes may sit.
 
-        Returned as a list of float64 arrays, index M_k at k-1.
+        A mode or pattern the carrier cannot express raises ValueError, which
+        the rule evaluator reports as "invalid rule" rather than crashing.
         """
-        if self._moment_cache is not None:
-            return self._moment_cache
-        import numpy as _np
-
+        tokens = _fibre_pattern(pattern)
+        if not tokens:
+            raise ValueError("empty fibre pattern")
+        mode = (mode or "contains").strip().lower()
+        mode = FIBRE_MODE_ALIASES.get(mode, mode)
+        if mode == "anywhere":
+            mode = "contains"
+        if mode == "ray":
+            if any(p is None or e is None for p, e in tokens):
+                raise ValueError("ray needs exact primes and exponents")
+            base, terms, _pairs = ray_from_fibre(
+                "*".join("%s^%s" % (p, e) for p, e in tokens))
+            return np.isin(self.n, terms)
+        if mode not in FIBRE_WILDCARD_MODES:
+            raise ValueError("fibre mode %r: expected one of starts, ends, "
+                             "contains, ray" % mode)
         offsets, primes, exps = self._parse_fibres()
-        rows = _np.repeat(
-            _np.arange(len(offsets) - 1, dtype=_np.int64),
-            _np.diff(offsets),
-        )
-        ln_p = _np.log(primes.astype(_np.float64))
         n_rows = len(offsets) - 1
-        out = []
-        for k in range(1, MOMENT_ORDERS + 1):
-            weight = exps * (ln_p ** k)
-            # bincount over row ids accumulates the per-factor contributions.
-            out.append(_np.bincount(rows, weights=weight, minlength=n_rows))
-        self._moment_cache = out
+        rows = np.repeat(np.arange(n_rows, dtype=np.int64), np.diff(offsets))
+
+        def bincount(sel):
+            return np.bincount(rows[sel], minlength=n_rows) > 0
+
+        if mode == "contains":
+            out = np.ones(n_rows, dtype=bool)
+            for p, e in tokens:
+                if p is not None and e is not None:
+                    sel = (primes == p) & (exps == e)
+                elif p is None and e is not None:
+                    sel = exps == e
+                elif p is not None:
+                    sel = primes == p
+                else:
+                    continue  # x^x matches every row, so it narrows nothing
+                out &= bincount(sel)
+            return out
+
+        # starts / ends: the tokens match the first / last k factors in order.
+        # A token bound an absent rank reads False because the default prime is
+        # 0 and the default exponent is 0.0, neither of which an exact token or
+        # a positive exponent can hit. Each row has nfacs its own number of
+        # factors, so "last k positions" is an offset from that count (nfac-k+j),
+        # not from k -- an ends token is simply its rank counted from the back.
+        k = len(tokens)
+        pos = np.arange(len(primes), dtype=np.int64) - offsets[rows]
+        if mode == "starts":
+            wanted_for = lambda j: np.full(len(primes), j, dtype=np.int64)
+        else:
+            nfac = np.diff(offsets)
+            wanted_for = lambda j: (nfac[rows] - k + j).astype(np.int64)
+        out = np.ones(n_rows, dtype=bool)
+        for j, (p, e) in enumerate(tokens):
+            at = pos == wanted_for(j)
+            pj = np.zeros(n_rows, dtype=np.int64)
+            ej = np.zeros(n_rows, dtype=np.float64)
+            rj = rows[at]
+            pj[rj] = primes[at]
+            ej[rj] = exps[at]
+            if p is not None and e is not None:
+                this = (pj == p) & (ej == e)
+            elif p is None and e is not None:
+                this = ej == e
+            elif p is not None:
+                this = pj == p
+            else:
+                this = np.ones(n_rows, dtype=bool)
+            out &= this
         return out
 
-    def moment_column(self, key):
-        """M1 / M2 as an axis column, indexed 1..MOMENT_ORDERS."""
-        order = int(key[1:])
-        if order < 1 or order > MOMENT_ORDERS:
-            raise KeyError("no moment %r" % key)
-        return self.moments()[order - 1]
-
     def axis_column(self, key):
-        """Numeric array for one axis key, honouring the live toggles."""
+        """Float64 array for one axis key: a carrier field, verbatim.
+
+        Every axis key is a column now -- M1 and M2 are stored, Omega is read
+        under its own name and the separator view's x is M1 -- so there is no
+        synthesis to dispatch on; the only special case left is K, whose closure
+        kept the eager-conversion cost away from the keys that never use it.
+        """
         d = self.data
 
         def k():
-            # Raw K(n). Resolved through a closure rather than hoisted to the
-            # top of the method: most keys never need it, and this array is
-            # one element per point, so converting it eagerly would cost a
-            # full copy on every axis_column("log_n") or axis_column("omega").
             return np.asarray(d["K"], dtype=np.float64)
 
         if key == "K":
             return k()
-        if key in ("M1", "M2"):
-            return self.moment_column(key)
-        if key == "log_n":
-            # The separation view's x. This is ln n, the same number as M1, and
-            # it is a *different key* only so the two views can name the same
-            # quantity differently: the Moment-Fibre view's x is the first
-            # moment of the fibre, and the identity M1 = ln n is what makes that
-            # view injective, so there it is called M1. The separation view's
-            # triple is (ln n, K, Omega) -- a size axis, the statistic, and a
-            # count -- and calling its x M1 would import a moment framing that
-            # view is not about. Key and label are separate, so the naming
-            # choice needs no second computation.
-            #
-            # The two arrays are equal to ln n, not to each other bit-for-bit:
-            # M1 is a summation (bincount of e_i * ln p_i) and this column is
-            # np.log(n), so they differ by up to 1 ulp -- measured 1.8e-15
-            # absolute, 2.2e-16 relative, on 19694 of 99999 rows. That is
-            # unobservable in practice: picking projects to pixels and takes
-            # the nearest within 14px, and 1 ulp of x moves a projected point
-            # by ~3e-13px. Asserted in the selftest so a change to either route
-            # is caught rather than assumed.
-            return d["log_n"].astype(np.float64)
-        if key == "omega":
-            return d["omega"].astype(np.float64)
-        if key == "Omega":
-            return d["Z"].astype(np.float64)
         return np.asarray(d[key], dtype=np.float64)
 
     def set_preset(self, idx):
         idx = int(idx)
         self.preset_idx = max(0, min(len(PRESETS) - 1, idx))
+        # A preset names its own axes; an override from a previous mode must
+        # not leak across the switch and silently plot tau where M2 was asked
+        # for.
+        self.axis_overrides = [None, None, None]
 
     def coordinates(self):
-        cols, _labs, _opts = PRESETS[self.preset_idx]
-        return np.column_stack([self.axis_column(c) for c in cols])
+        return np.column_stack([self.axis_column(c) for c in self.axis_keys()])

@@ -660,6 +660,46 @@ class VolumeWindow(QMainWindow):
             "View mode: the three coordinates each mode plots. Also switch live "
             "with the number keys 1-%d." % len(names))
 
+        # The three axis pickers override one axis of the active preset with
+        # any numeric carrier field. A preset still selects all three axes at
+        # once; picking here replaces one of them until the preset is switched
+        # again, because set_preset clears every override (filter_engine
+        # set_preset). The "preset" entry restores the preset's own column for
+        # that axis. The engine owns the field list, so a column added to the
+        # schema lands here without an edit.
+        fields = self.engine.numeric_axis_fields()
+        self.axis_pickers = []
+        axis_widgets = []
+        for idx, name in enumerate("XYZ"):
+            combo = QComboBox()
+            combo.addItem("preset", None)
+            for key in fields:
+                combo.addItem(key, key)
+            want = self.engine.axis_keys()[idx]
+            for r in range(combo.count()):
+                if combo.itemData(r) == want:
+                    combo.setCurrentIndex(r)
+                    break
+            # Fixed width: the longest field name would otherwise stretch the
+            # bar and with it the window's minimum width, which is what the
+            # geometry checks measure. The full name is in the tooltip.
+            combo.setFixedWidth(84)
+            combo.setToolTip(
+                "Axis %s of the active view mode. Choosing a field overrides "
+                "that axis on the preset; 'preset' restores the preset's own "
+                "column. All currently numeric fields: %s."
+                % (name, ", ".join(fields)))
+            combo.currentIndexChanged.connect(
+                lambda _i, ax=idx, cb=combo: self._on_axis_pick(ax, cb))
+            self.axis_pickers.append(combo)
+            axis_widgets += [QLabel(name), combo]
+        self.axis_cluster = self._add_bar_cluster(
+            axis_widgets,
+            "The X, Y and Z axes of the active view mode. Each box lists every "
+            "numeric carrier field; choosing one overrides that axis on the "
+            "active preset, and 'preset' puts the preset's own column back. "
+            "Switching the view mode resets all three to the new preset's axes.")
+
         # Which count the colour ramp encodes. It was a checkbox above the Omega level
         # picker and it is the one thing from that popover that survives: it
         # paints and does not filter, so there is no rule that replaces it. It
@@ -2793,18 +2833,44 @@ class VolumeWindow(QMainWindow):
                 self._apply_preset(i)
                 return
 
+    def _on_axis_pick(self, idx, combo):
+        """Override one axis of the active preset from its combo box.
+
+        A preset switch wiped the overrides, so picking resets nothing about
+        the mode; it only re-fits the camera to the new axis, the same way
+        _apply_preset does after an axis change.
+        """
+        key = combo.currentData()
+        try:
+            self.engine.set_axis_override(idx, key)
+        except ValueError:
+            return
+        self._refresh_focus()
+        self.canvas.reset_view()
+
     def _sync_preset_controls(self):
         """Sync controls that depend on the active view preset.
 
         There is no size scale to keep in step: both modes are logarithmic in
         x by construction, so a mode switch is the only thing that can move
-        the axes and this is it.
+        the axes and this is it. The axis pickers follow the preset's axis
+        keys -- overrides are wiped by set_preset, so after a mode switch they
+        always read the preset's own columns.
         """
         i = self.engine.preset_idx
         if 0 <= i < len(self.mode_buttons):
             btn = self.mode_buttons[i]
             if not btn.isChecked():
                 btn.setChecked(True)
+        keys = self.engine.axis_keys()
+        for idx, combo in enumerate(self.axis_pickers):
+            want = keys[idx]
+            combo.blockSignals(True)
+            for r in range(combo.count()):
+                if combo.itemData(r) == want:
+                    combo.setCurrentIndex(r)
+                    break
+            combo.blockSignals(False)
 
     def _sync_size_widgets(self):
         """Push self.size_index into the bar's label and end-of-scale buttons."""

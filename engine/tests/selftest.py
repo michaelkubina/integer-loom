@@ -1,5 +1,5 @@
-"""Headless numeric checks for the carrier: schema, rules, moments, series,
-and what the documents claim about all of it.
+"""Headless numeric checks for the carrier: schema, rules, the moments' role
+as columns, series, and what the documents claim about all of it.
 
 Split out of main.py, which was 95% test code. Nothing here touches Qt or
 vispy -- it is the part that can run with no display at all.
@@ -20,7 +20,7 @@ would have got through this one too:
 def run(engine, data):
     """Run the suite. Returns the number of failures, for main() to exit on."""
     import numpy as np
-    print("rows: %d" % data["n_rows"])
+    print("rows: %d" % len(engine.n))
     for name in engine.macro_names():
         rows = engine.evaluate_rule("%s()" % name)
         print("  %-24s %7d" % (name + "()",
@@ -40,7 +40,7 @@ def run(engine, data):
 
     part = engine.evaluate_rule("perfect() or abundant() or deficient()")
     ck("perfect + abundant + deficient = rows",
-       part is not None and int(part.sum()) == data["n_rows"])
+       part is not None and int(part.sum()) == len(data["n"]))
     perf = engine.evaluate_rule("perfect()")
     ck("perfect numbers in the carrier",
        perf is not None and int(perf.sum()) == 4)
@@ -121,9 +121,9 @@ def run(engine, data):
        "expr=%r" % engine.focus_expression())
     om_focus = engine.focus_mask()
     ck("a rule on Omega narrows the focus and says so",
-       int(om_focus.sum()) == int((data["Z"] <= 4).sum())
+       int(om_focus.sum()) == int((data["Omega"] <= 4).sum())
        and "Omega <= 4" in (engine.focus_expression() or ""),
-       "focus=%d want=%d" % (int(om_focus.sum()), int((data["Z"] <= 4).sum())))
+       "focus=%d want=%d" % (int(om_focus.sum()), int((data["Omega"] <= 4).sum())))
     engine.set_highlight_mode(True)
     ck("set_highlight_mode toggles flag", engine.highlight_mode is True)
     ck("highlight mode does not change what the filter selects",
@@ -135,7 +135,7 @@ def run(engine, data):
     # Omega and omega are independent columns, so a rule on one does not touch
     # the other. This was the old sub-layer independence claim; it is now a
     # property of the language rather than of two picker states.
-    om3 = np.asarray(data["Z"], dtype=np.int64) == 3
+    om3 = np.asarray(data["Omega"], dtype=np.int64) == 3
     w2 = np.asarray(data["omega"], dtype=np.int64) == 2
     engine.set_rule_text("Omega == 3 and omega != 2")
     om3_kept = int((engine.focus_mask() & om3).sum()) == int((om3 & ~w2).sum())
@@ -225,8 +225,9 @@ def run(engine, data):
     engine.set_preset(0)
     default_xyz = np.asarray(engine.coordinates())
     # The default preset is the Moment-Fibre projection (M1, K, M2), so its
-    # reference is built from the moments, not from the old n layout.
-    _m1, _m2 = engine.moments()
+    # reference is the M1/M2 columns themselves.
+    _m1 = np.asarray(data["M1"], dtype=np.float64)
+    _m2 = np.asarray(data["M2"], dtype=np.float64)
     ref_xyz = np.column_stack([
         _m1,
         np.asarray(data["K"], dtype=np.float64),
@@ -238,7 +239,7 @@ def run(engine, data):
     lpf_ok = lpf is not None and len(np.asarray(lpf)) == len(engine.n)
     n_f = np.asarray(data["n"], dtype=np.float64)
     k_f = np.asarray(data["K"], dtype=np.float64)
-    big_f = np.asarray(data["Z"], dtype=np.float64)
+    big_f = np.asarray(data["Omega"], dtype=np.float64)
     ln_f = np.log(n_f)
     engine.set_preset(0)
     # Every mode gets its true axis equation: the big-Omega column is the
@@ -280,13 +281,12 @@ def run(engine, data):
 
     # Both modes are logarithmic in x, and that is why there is no size
     # scale any more. Check it as a property of the coordinates rather than
-    # as a property of a control: mode 0's x is M1 = ln n, and mode 1's x
-    # is ln n written out, so the two agree numerically while coming from
-    # different keys.
+    # as a property of a control: mode 0's x is M1 and mode 1's x is that
+    # same column wearing the label "ln n", so the two agree numerically.
     log_ok = True
     mode_refs = {
         0: (_m1, k_f, _m2),
-        1: (np.asarray(data["log_n"], dtype=np.float64), k_f, big_f),
+        1: (np.asarray(data["M1"], dtype=np.float64), k_f, big_f),
     }
     for mode, want in mode_refs.items():
         engine.set_preset(mode)
@@ -306,23 +306,26 @@ def run(engine, data):
     # z, not in the size axis.
     sep_is_log = bool(np.allclose(sep_x, ln_f, rtol=1e-12, atol=1e-12)
                       and sep_labels[0] == "ln n")
-    # The separation x and mode 0's M1 are the same NUMBER, ln n, reached by
-    # two different routes: M1 is a bincount of e_i*ln(p_i), the log_n
-    # column is np.log(n). So they are equal to rounding, not to the bit --
-    # measured up to 1 ulp. Pin that explicitly rather than assert a loose
-    # tolerance and let a real divergence hide inside it: bound the
-    # deviation at a couple of ulps, count how many rows differ, and fail
-    # if either the magnitude or the labelling is wrong. The same number
-    # wearing two names is the design (the moment view calls its x M1
-    # because the identity is what makes it injective; the separation view
-    # calls it ln n because its triple is not a moment triple), so this
-    # check is that the two names still denote one value.
+    # The separation x and mode 0's M1 are the same number, ln n, reached by
+    # two different routes: the stored M1 column was summed by the generator
+    # as e_i*ln(p_i), and np.log(n) is the closed form. So they are equal to
+    # rounding, not to the bit -- measured in ulps. Pin that explicitly rather
+    # than assert a loose tolerance and let a real divergence hide inside it:
+    # bound the deviation at a few ulps, count how many rows differ, and fail
+    # if either the magnitude or the labelling is wrong. (A buggy M1 -- say a
+    # log_10, or exponents weighted by something else than e_i -- is off by
+    # many ulps, so the couple of extra ulps the two summation routes cost is
+    # safely below what a divergence would produce.) The same number wearing
+    # the two names is the design (the moment view calls its x M1 because the
+    # identity is what makes it injective; the separation view calls it ln n
+    # because its triple is not a moment triple), so this check is that the
+    # two names still denote one value.
     m1_col = engine.axis_column("M1")
-    logn_col = engine.axis_column("log_n")
+    logn_col = ln_f
     ulp = np.abs(m1_col - logn_col) / np.spacing(logn_col)
     differing = int((m1_col != logn_col).sum())
     max_ulp = float(ulp.max()) if len(ulp) else 0.0
-    same_number = (max_ulp <= 2.0
+    same_number = (max_ulp <= 4.0
                    and bool(np.allclose(m1_col, logn_col, rtol=1e-12,
                                         atol=1e-12)))
     engine.set_preset(0)
@@ -337,7 +340,7 @@ def run(engine, data):
        log_ok and sep_is_log and sep_matches_m1
        and same_number and labels_distinguish,
        "mode-refs=%s sep-x==ln(n) and labelled %r=%s sep-x==M1=%s | "
-       "M1 vs log_n: %d/%d rows differ, max %.1f ulp | x labels %r / %r"
+       "M1 vs ln n: %d/%d rows differ, max %.1f ulp | x labels %r / %r"
        % (sorted(mode_refs), sep_labels[0], sep_is_log, sep_matches_m1,
           differing, len(m1_col), max_ulp, mode0_x_label, mode1_x_label))
 
@@ -389,7 +392,7 @@ def run(engine, data):
                            if lo1[2] - 1e-9 <= l <= lo1[2] + spn1[2] + 1e-9)
     ribbon_ok = bool(ribbon_levels) and bool(len(pts1))
     for z in ribbon_levels:
-        sel = np.asarray(data["Z"], dtype=np.int64)[engine.focus_mask()] == z
+        sel = np.asarray(data["Omega"], dtype=np.int64)[engine.focus_mask()] == z
         if int(sel.sum()) < 2:
             continue
         # A constant-Omega sheet is a flat slab: its z must not vary with x.
@@ -450,9 +453,11 @@ def run(engine, data):
     # ---- Moment-Fibre: M_k(n) = sum_i e_i (ln p_i)^k -------------------
     # The spec's load-bearing identity is M1 = ln n, because that is what
     # makes x a genuine total log prime mass rather than a re-derivation of
-    # n. Test it three ways: the identity, the reconstruction exp(M1) = n,
-    # and per-point against the fibre parsed by hand.
-    M1, M2 = engine.moments()
+    # n. M1 and M2 are carrier columns now, so test them as such: the
+    # identity, the reconstruction exp(M1) = n, and per-point against the
+    # fibre parsed by hand.
+    M1 = np.asarray(data["M1"], dtype=np.float64)
+    M2 = np.asarray(data["M2"], dtype=np.float64)
     ln_f = np.log(n_f)
     m1_ident = (np.allclose(M1, ln_f, rtol=0, atol=1e-9)
                 and float(np.abs(M1 - ln_f).max()) < 1e-9)
@@ -473,7 +478,7 @@ def run(engine, data):
 
     # Cauchy-Schwarz: (sum e_i ln p_i)^2 <= (sum e_i)(sum e_i (ln p_i)^2)
     # = Omega * M2. A genuine bound on the moment pair, not a tautology.
-    big_f_i = np.asarray(data["Z"], dtype=np.float64)
+    big_f_i = np.asarray(data["Omega"], dtype=np.float64)
     cs_ok = bool(np.all(M2 >= (M1 ** 2) / np.maximum(big_f_i, 1.0) - 1e-9))
     ck("M2 respects the Cauchy-Schwarz bound M1^2/Omega",
        cs_ok,
@@ -483,9 +488,9 @@ def run(engine, data):
           float(np.min(M2 - (M1 ** 2) / np.maximum(big_f_i, 1.0)))))
 
     # The exact fibre must round-trip against the dataset's own string, and
-    # the moments must be recomputable from it by definition. This is the
-    # "lossy projection, not a replacement" guard: if the two ever drift,
-    # the view is no longer showing the factorization it claims to.
+    # the M1/M2 columns must be recomputable from it by definition. This is
+    # the "lossy projection, not a replacement" guard: if the two ever
+    # drift, the view is no longer showing the factorization it claims to.
     fib_ok, mom_ok = True, True
     probe = np.linspace(0, len(engine.n) - 1, 400).astype(int)
     for i in probe:
@@ -501,13 +506,44 @@ def run(engine, data):
             fib_ok = False
         if not (abs(m1h - M1[i]) < 1e-9 and abs(m2h - M2[i]) < 1e-9):
             mom_ok = False
-    # moments() must hand back exactly the two the engine claims, so a
-    # silent change in MOMENT_ORDERS cannot leave a caller unpacking three.
-    orders_ok = len(engine.moments()) == 2
     ck("the exact fibre round-trips to n, Omega and both moments",
-       fib_ok and mom_ok and orders_ok,
-       "probed=%d fibre-ok=%s moments-ok=%s moments-returned=%d"
-       % (len(probe), fib_ok, mom_ok, len(engine.moments())))
+       fib_ok and mom_ok,
+       "probed=%d fibre-ok=%s moments-ok=%s"
+       % (len(probe), fib_ok, mom_ok))
+
+    # ---- the fibre() rule: same questions as the fibre tool, one-shot -----
+    # Wildcards make the CSR masks the one place the semantics are pinned.
+    # ends counts ranks from the back of each row's factors, so {2^2,3^2} can
+    # only end a number whose last two prime-powers are exactly those: 36
+    # alone, in the 100k range. starts {2^2,3^2} is trivial (2 is the smallest
+    # prime), and '2^x 3^2' widens it to every prefix 2^e, then 3^2.
+    f_ends = engine.evaluate_rule("fibre('2^2 3^2','ends')")
+    f_any = engine.evaluate_rule("fibre('2^2 3^2','anywhere')")
+    f_xe = engine.evaluate_rule("fibre('x^2 3^2','starts')")
+    f_px = engine.evaluate_rule("fibre('2^x 3^2','starts')")
+    f_ray = engine.evaluate_rule("fibre('2^1 3^1','ray')")
+    _cl = lambda m: {int(v) for v in engine.n[m]}
+    ends36 = f_ends is not None and _cl(f_ends) == {36}
+    anyw = f_any is not None and len(_cl(f_any)) == 926
+    xe = f_xe is not None and _cl(f_xe) == _cl(engine.evaluate_rule("fibre('2^2 3^2','starts')"))
+    fpx = f_px is not None and len(_cl(f_px)) == 3704
+    ray = f_ray is not None and bool(_cl(f_ray) >= {6, 36, 216, 1296})
+    # a named set and the rule must answer the same for a concrete pattern
+    engine.set_fibre("st_rule_check", "2^2 3^2", mode="starts")
+    same_set = bool((engine.fibre_mask("st_rule_check")
+                     == engine.evaluate_rule("fibre('2^2 3^2','starts')")).all())
+    engine.remove_fibre("st_rule_check")
+    # unparseable patterns and bogus modes report "invalid rule", never crash
+    bad = (engine.evaluate_rule("fibre('2^2 3x','starts')") is None
+           and engine.evaluate_rule("fibre('2^2 3^2','backwards')") is None)
+    ck("fibre() rules: wildcards, the four modes and named-set agreement",
+       ends36 and anyw and xe and fpx and ray and same_set and bad,
+       "ends=%s endsmembers=%s anywhere=%d wildcard-xe-match=%s px=%d ray=%s "
+       "set-agree=%s bad-rules=%s"
+       % (ends36, sorted(_cl(f_ends)) if f_ends is not None else "-",
+          len(_cl(f_any)) if f_any is not None else -1, xe,
+          len(_cl(f_px)) if f_px is not None else -1,
+          ray, same_set, bad))
 
     # ---- the intrinsic mode is the default and re-expresses nothing ----
     engine.set_preset(0)
@@ -528,21 +564,50 @@ def run(engine, data):
        % (intrinsic_default, engine.preset_columns(), y_is_raw_k))
 
     # ---- raw coordinates: no offset, no rescale, no jitter -------------
-    # The spec is explicit that the coordinates are the moments themselves.
-    # So compare the canvas's own table against the moments with zero
-    # tolerance, and check the view transform is affine with one shared
-    # denominator, which is the only way to be sure no point is displaced
+    # The spec is explicit that the coordinates are the M1/M2 columns
+    # themselves. So compare the canvas's own table against those columns
+    # with zero tolerance, and check the view transform is affine with one
+    # shared denominator -- the only way to be sure no point is displaced
     # relative to another.
     engine.set_preset(0)
     xyz = np.asarray(engine.coordinates(), dtype=np.float64)
     raw_ok = (np.array_equal(xyz[:, 0], M1)
               and np.array_equal(xyz[:, 1], np.asarray(data["K"], dtype=np.float64))
               and np.array_equal(xyz[:, 2], M2))
-    ck("coordinates are the raw moments, unoffset and unrescaled",
+    ck("coordinates are the raw M1/M2 columns, unoffset and unrescaled",
        raw_ok,
        "x==M1=%s y==K=%s z==M2=%s" % (np.array_equal(xyz[:, 0], M1),
                                       np.array_equal(xyz[:, 1], np.asarray(data["K"], dtype=np.float64)),
                                       np.array_equal(xyz[:, 2], M2)))
+
+    # ---- per-axis override: any numeric field may stand on any axis --------
+    # The picker is three combos over numeric_axis_fields(); the engine side is
+    # that set_axis_override replaces one axis's key before coordinates(), and
+    # that the label follows the column (it is no longer the preset's literal
+    # label). A preset switch wipes every override, so the pickers always read
+    # the preset's own columns again.
+    engine.set_preset(0)
+    engine.set_axis_override(0, "sigma")
+    ov_xyz = np.asarray(engine.coordinates(), dtype=np.float64)
+    ov_keys = engine.axis_keys()
+    ov_label = engine.preset_labels()[0]
+    axis_changed = (ov_keys == ("sigma", "K", "M2")
+                    and np.array_equal(ov_xyz[:, 0],
+                                       np.asarray(data["sigma"], dtype=np.float64))
+                    and np.array_equal(ov_xyz[:, 1], np.asarray(data["K"], dtype=np.float64))
+                    and np.array_equal(ov_xyz[:, 2], M2)
+                    and ov_label == "sigma"
+                    and "sigma" in engine.numeric_axis_fields())
+    engine.set_axis_override(0, None)
+    back_keys = engine.axis_keys() == ("M1", "K", "M2")
+    engine.set_axis_override(2, "tau")
+    engine.set_preset(1)
+    wiped = engine.axis_keys() == ("M1", "K", "Omega")
+    engine.set_preset(0)
+    ck("an axis override swaps the column on that axis (and presets wipe it)",
+       axis_changed and back_keys and wiped,
+       "override=(%s) back=%s wiped=%s"
+       % (ov_keys, back_keys, wiped))
 
     # A collision-free view is what M1 forces (see the note below), so the
     # meaningful assertion is the transform: affine, one shared denominator,
@@ -707,7 +772,7 @@ def run(engine, data):
 
     # The colour ramp is a pure function of Omega, so it needs no GL.
     from vispy_canvas import omega_color_table as _OCT
-    om_i = np.asarray(data["Z"], dtype=np.int64)
+    om_i = np.asarray(data["Omega"], dtype=np.int64)
     z_max = int(om_i.max())
     table = _OCT(z_max)
     # Indexed Omega-1, one row per Omega value, equal arithmetic steps.
@@ -948,7 +1013,7 @@ def run(engine, data):
     # ---- which prime-factor count the colour ramp encodes -----------------
     # Omega counts repeats and omega does not, so they are different functions
     # of the carrier and a switch between them is a real change, not a relabel.
-    big = engine.data["Z"].astype(int)
+    big = engine.data["Omega"].astype(int)
     small = engine.data["omega"].astype(int)
     nlist = {int(v): k for k, v in enumerate(engine.n)}
     trio = [nlist.get(v) for v in (8, 12, 30)]
@@ -1431,7 +1496,7 @@ def run(engine, data):
     # for the same reason the engine does: the field narrows what is already
     # there, it does not replace it.
     _even = np.asarray(engine.data["n"]) % 2 == 0
-    _sq = np.asarray(engine.data["omega"]) == np.asarray(engine.data["Z"])
+    _sq = np.asarray(engine.data["omega"]) == np.asarray(engine.data["Omega"])
     _unf = engine.focus_mask()
     _want_focus = int((_even & _unf).sum())
     _want_hl = int((_even & _sq & _unf).sum())
@@ -2143,15 +2208,16 @@ def _series_row_ok(engine, rows0):
 
     i = int(np.where(engine.n == 8589869056)[0][0])
     ok = int(engine.data["sigma"][i]) == 2 * 8589869056 \
-        and engine.data["Z"][i] > 6
+        and engine.data["Omega"][i] > 6
     ok = ok and len(engine.n) == rows0 + 1
     # Every column a rule can name, plus the axes: an appended row missing any of
     # them is the ragged carrier that _ragged_columns reports.
-    for key in ("K", "K_exact", "sigma", "phi", "tau", "rad", "n_over_rad",
-                "phi_over_n", "sigma_over_n", "exponent_variance",
-                "max_exponent", "number_of_prime_power_factors",
+    for key in ("n", "K", "K_exact", "Omega", "omega", "sigma", "phi", "tau",
+                "rad", "n_over_rad", "phi_over_n", "sigma_over_n",
+                "exponent_variance", "max_exponent", "sum_exponents",
+                "number_of_prime_power_factors",
                 "smallest_prime_factor", "largest_prime_factor",
-                "divisor_entropy", "factorization", "X_log", "Y", "Z"):
+                "divisor_entropy", "factorization", "M1", "M2"):
         if key not in engine.data:
             return False
     # And the appended row answers the predicates that are now macros.

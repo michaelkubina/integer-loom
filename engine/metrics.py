@@ -48,11 +48,12 @@ def _safe_int64(vals):
 def metrics_for(n_array):
     """Full row dict (loader-compatible) for every unique n >= 2 in n_array.
 
-    Returns the same structure as dataset_loader.load_dataset (without n_rows
-    semantics beyond n) so appending rows to the carrier is a straight
-    concatenate per key. It must cover EVERY carrier column: _append_rows
-    concatenates per key it is given, so a key it does not produce keeps its old
-    length and the carrier goes ragged. The selftest asserts that coverage.
+    Returns the same structure as dataset_loader.load_dataset (the carrier
+    columns proper, without the engine's n_rows bookkeeping) so appending rows
+    to the carrier is a straight concatenate per key. It must cover EVERY
+    carrier column: _append_rows concatenates per key it is given, so a key it
+    does not produce keeps its old length and the carrier goes ragged. The
+    selftest asserts that coverage.
     """
     vals = np.asarray(list(dict.fromkeys(int(v) for v in n_array)), dtype=np.int64)
     vals = np.sort(vals[vals >= 2])
@@ -76,16 +77,10 @@ def metrics_for(n_array):
         if k in ("n", "K_exact", "factorization"):
             continue
         v = [r[k] for r in rows]
-        if k in ("K", "phi_over_n", "sigma_over_n", "exponent_variance",
-                 "divisor_entropy"):
+        if k in ("K", "M1", "M2", "phi_over_n", "sigma_over_n",
+                 "exponent_variance", "divisor_entropy"):
             out[k] = np.asarray(v, dtype=np.float64)
         else:
             out[k] = _safe_int64(v)
 
-    nf = vals.astype(np.float64)
-    out["log_n"] = np.log(nf)
-    out["X"] = nf
-    out["X_log"] = np.log(nf)
-    out["Y"] = out["K"]
-    out["Z"] = out["Omega"].astype(np.float64)
     return out

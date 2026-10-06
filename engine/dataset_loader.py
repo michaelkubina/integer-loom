@@ -1,9 +1,15 @@
 """Dataset loader for the K(n) Explorer engine.
 
-Loads spectral_geometry_dataset.csv, maps the real schema onto the engine's
-expected columns, and pre-computes the spatial axes X = n or log(n), Y = K(n),
-Z = Omega(n) as plain numpy arrays (fast to pass directly into VisPy Markers
-and the filter engine).
+Loads spectral_geometry_dataset.csv and maps the real schema onto the engine's
+expected columns. It invents nothing: the axes are the fields the file carries,
+M1 and M2 are columns rather than a computed view, and the factorization is
+deserialised exactly once at load into the CSR (offsets, primes, exps) the
+fibre machinery reads -- the engine no longer re-parses strings.
+
+The spatial axes the engine used to synthesise here (X = n or log(n), Y = K,
+Z = Omega, log_n, n_rows) are gone with the schema change: M1 = ln n is a
+column, Omega is read under its own name, and the view axes come from the
+carrier's fields.
 """
 
 from __future__ import annotations
@@ -13,7 +19,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-EXPECTED = ["n", "K", "Omega", "omega"]
+EXPECTED = [
+    "n", "K", "K_exact", "Omega", "omega",
+    "tau", "phi", "sigma", "rad",
+    "smallest_prime_factor", "largest_prime_factor",
+    "max_exponent", "number_of_prime_power_factors",
+    "exponent_variance", "divisor_entropy",
+    "factorization", "M1", "M2",
+]
 COLUMN_ALIASES = {
     "K": ["K_float", "K", "K(n)"],
     "factorization": ["prime_factorization", "factorization"],
@@ -31,49 +44,94 @@ def _resolve_column(cols, names):
     return None
 
 
-def _factor_extreme(factorization, want_largest):
-    """Largest / smallest prime in each factorization string.
+def parse_factorization(text, allow_braces=False):
+    """Exact arithmetic fibre of one n, as a list of (prime, exponent) pairs.
 
-    Handles the shapes the dataset emits -- ``2·3·5``, ``2^2·3``, and bare
-    integers for primes -- and returns 1 for the (unused) value of 1.
+    The dataset writes factorizations as ``2^1*3^1`` but ``·`` and a bare
+    ``p`` (meaning p^1) also occur, and the loader falls back to the decimal
+    n for a prime. Raises ValueError on anything else rather than silently
+    dropping a prime, because a dropped factor would quietly corrupt every
+    moment downstream.
+
+    `allow_braces` additionally accepts the shapes a person types into a
+    field -- ``{2^1, 3^1}``, ``2, 3, 5``, ``2 3 5`` -- by treating ``{``,
+    ``}``, ``,`` and whitespace as separators. It is off by default because
+    the dataset's own strings never contain them, and a permissive parser on a
+    path that feeds the moments would quietly accept a typo as a different n.
+    Two things are rejected in both modes because a fibre is a *set* of pairs:
+    a repeated prime (which would silently multiply two exponents) and a
+    non-positive prime or exponent.
     """
-    out = np.ones(len(factorization), dtype=np.int64)
+    raw = str(text).strip()
+    if not raw:
+        raise ValueError("empty factorization")
+    if allow_braces:
+        raw = (raw.replace("{", " ").replace("}", " ")
+                  .replace(",", " ").replace("\n", " ").replace("\t", " "))
+        raw = " ".join(t for t in raw.split() if t)
+        raw = raw.replace(" ", "\xb7")
+    pairs = []
+    seen = set()
+    for token in raw.replace("*", "\xb7").replace("\xc2\xb7", "\xb7").split("\xb7"):
+        token = token.strip()
+        if not token:
+            continue
+        if "^" in token:
+            base, _, exp = token.partition("^")
+            p, e = int(base), int(exp)
+        else:
+            p, e = int(token), 1
+        if p == 0:
+            raise ValueError("0 is not a prime: %r" % token)
+        if p < 0:
+            raise ValueError("prime must be positive: %r" % token)
+        if p < 2:
+            # n = 1 (or a stray 1): no prime mass, so it contributes nothing.
+            continue
+        if e < 1:
+            raise ValueError("exponent must be positive: %r" % token)
+        if p in seen:
+            raise ValueError("prime %d appears twice: a fibre is a set of pairs" % p)
+        seen.add(p)
+        pairs.append((p, e))
+    if not pairs:
+        raise ValueError("no usable prime factors in %r" % str(text))
+    pairs.sort()
+    return pairs
+
+
+def build_fibre_csr(factorization):
+    """Flatten every factorization string into CSR (offsets, primes, exps).
+
+    Built once at load because it is a full pass over every row's string and
+    the fibre machinery needs it whole: seeds the engine's fibre cache so
+    nothing re-parses the on-disk spelling again. exps stay float64 -- they are
+    logs of primes' exponents after a scale change, and set_fibre hands the
+    same dtype back.
+    """
+    offsets = np.zeros(len(factorization) + 1, dtype=np.int64)
+    primes, exps = [], []
     for i, text in enumerate(factorization):
-        best = 0
-        for token in str(text).replace("*", "·").split("·"):
-            token = token.strip()
-            if not token:
-                continue
-            base = token.split("^")[0]
-            try:
-                p = int(base)
-            except ValueError:
-                continue
-            if p > 1 and (p > best if want_largest else best == 0 or p < best):
-                best = p
-        out[i] = best if best > 1 else 1
-    return out
-
-
-def _sigma_table(m):
-    """sigma(k) = sum of divisors for every k <= m (divisor-iteration sieve)."""
-    s = np.zeros(m + 1, dtype=np.int64)
-    for d in range(1, m + 1):
-        s[d::d] += d
-    return s
+        for p, e in parse_factorization(text):
+            primes.append(p)
+            exps.append(e)
+        offsets[i + 1] = len(primes)
+    return (
+        offsets,
+        np.asarray(primes, dtype=np.int64),
+        np.asarray(exps, dtype=np.float64),
+    )
 
 
 def load_dataset(path=None):
-    """Load the CSV, map aliases and pre-compute the axes.
+    """Load the CSV, map aliases and return the carrier as a dict.
 
-    Returns a dict with numpy arrays: n, K, K_exact, Omega, omega, log_n, X,
-    Y, Z, factorization (list of str), and n_rows, plus the columns the CSV
-    provides: sigma / phi / tau / rad / n_over_rad / phi_over_n / sigma_over_n
-    / exponent_variance / max_exponent / sum_exponents /
-    number_of_prime_power_factors / smallest_prime_factor /
-    largest_prime_factor / divisor_entropy. sigma is the one column the loader
-    still synthesises, because perfect() and its neighbours need it and a
-    carrier without it is still a legal thing to open.
+    Returns a dict with the EXPECTED fields as numpy arrays (factorization as
+    a list of str), plus the optional extra columns the CSV carries
+    (phi_over_n / sigma_over_n / n_over_rad / sum_exponents), plus the
+    factorization CSR under ``factorization_csr`` for the engine's fibre
+    cache. The maximum n is read from the data itself, never guessed from the
+    filename, and every fallback is gone: the required columns are required.
     """
     p = Path(path) if path is not None else DATASETS_DIR / "spectral_geometry_dataset_100k.csv"
     if not p.exists():
@@ -130,31 +188,16 @@ def load_dataset(path=None):
         ("largest_prime_factor", np.int64),
         ("smallest_prime_factor", np.int64),
         ("divisor_entropy", np.float64),
+        ("M1", np.float64),
+        ("M2", np.float64),
     ):
         val = opt(key, dtype)
         if val is not None:
             out[key] = val
 
-    if "sigma" not in out:
-        out["sigma"] = _sigma_table(int(n.max()))[n]
-
     fcol = _resolve_column(cols, COLUMN_ALIASES["factorization"])
-    if fcol is not None:
-        out["factorization"] = df[fcol].astype(str).tolist()
-    else:
-        out["factorization"] = [str(int(x)) for x in n]
-    if "largest_prime_factor" not in out:
-        out["largest_prime_factor"] = _factor_extreme(out["factorization"], True)
-    if "smallest_prime_factor" not in out:
-        out["smallest_prime_factor"] = _factor_extreme(out["factorization"], False)
-
-    n_float = n.astype(np.float64)
-    out["log_n"] = np.log(n_float)
-    out["X"] = n_float
-    out["X_log"] = np.log(n_float)
-    out["Y"] = out["K"]
-    out["Z"] = out["Omega"].astype(np.float64)
-    out["n_rows"] = int(len(n))
+    out["factorization"] = df[fcol].astype(str).tolist()
+    out["factorization_csr"] = build_fibre_csr(out["factorization"])
     return out
 
 # The folder the dataset picker reads. CSVs dropped in here are listed by name,

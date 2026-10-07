@@ -106,8 +106,7 @@ def build_fibre_csr(factorization):
     Built once at load because it is a full pass over every row's string and
     the fibre machinery needs it whole: seeds the engine's fibre cache so
     nothing re-parses the on-disk spelling again. exps stay float64 -- they are
-    logs of primes' exponents after a scale change, and set_fibre hands the
-    same dtype back.
+    logs of primes' exponents after a scale change.
     """
     offsets = np.zeros(len(factorization) + 1, dtype=np.int64)
     primes, exps = [], []

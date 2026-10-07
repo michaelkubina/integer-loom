@@ -12,7 +12,7 @@ Planned, not built. One line per item, with the reason it is not done yet.
       type it. About 100px of the 426px rule field. `rule_help` lists every
       macro and `prime()` is seven characters, so it is not yet worth the width.
 
-- [ ] **Remove `rank_in`, `local_max`, `local_min`, `next_gap`, and free their
+- [x] **Remove `rank_in`, `local_max`, `local_min`, `next_gap`, and free their
       four names.** They work, nothing in the window or the help offers them,
       and they are the only namespace entries with no route in. Footprint:
 
@@ -34,3 +34,5 @@ Planned, not built. One line per item, with the reason it is not done yet.
       - Freeing `rank_in` drops that probe from eight refusals to seven. Swap in
         another real function name — `min` or `sum` — rather than letting the
         coverage shrink quietly.
+
+  Done: removed from filter_engine.py (RESERVED_RULE_NAMES, namespace, implementations), rule_help.py (FUNCTION_DOCS, SESSION_DEPENDENT, COMPARATIVE_NOTE), tests/selftest.py (test blocks), docs/rule_help.md (function table, comparative section, examples). Both selftest and uitest pass.

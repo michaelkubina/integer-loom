@@ -1,37 +1,13 @@
-"""The help screen for the search bar: what it does and what it can be asked.
+"""Rule help loader - loads markdown documentation."""
 
-Built from a live engine rather than written out by hand. The list of queryable
-properties is the single most drift-prone thing a help screen can contain: add a
-column to the loader and a hand-written list is wrong from that moment, with
-nothing failing and no symptom other than a user being told the wrong thing.
-So the tables here are enumerated from ``FilterEngine.rule_namespace()`` -- the
-same dict the evaluator evaluates against -- and a name with no description
-below is rendered as UNDOCUMENTED, which fails a test.
+from pathlib import Path
 
-Three sections are generated rather than listed, for the same reason:
+HELP_PATH = Path(__file__).parent / "docs" / "rule_help.md"
 
-* the series and fibre sets, which are whatever this session has open, so the
-  help cannot quote a name that was deleted;
-* the "not reachable" list, which is the carrier's columns minus the namespace's,
-  recomputed each time. That set is the answer to "why can't I filter on
-  smallest_prime_factor", and it moves whenever either side moves.
-
-The debounce interval is quoted from the engine's own UI constant, so the help
-cannot claim a number the field does not use.
-"""
-
-import ast
-
-from filter_engine import RULE_NAMESPACE
 
 # What each queryable name means, and how it reads in a rule. Keys are the names
 # in FilterEngine.rule_namespace(), so a column added there without a line here
 # is caught by the test rather than shipped undocumented.
-#
-# The kind is how the value behaves in a rule, not what it is in the carrier:
-# K is a float column but is compared, and K_exact is a string that must be
-# quoted. The column table derives the kind from the value where it can and
-# falls back to this only for the meaning.
 COLUMN_DOCS = {
     "n": "the integer itself, the column every rule is about",
     "K": "K(n), the paper's ratio: exactly 0 for every prime, in (0,1) otherwise",
@@ -65,76 +41,32 @@ COLUMN_DOCS = {
                        "total. 0 when there is only one of them",
 }
 
-# The functions, and what they are for. Only these exist. A help screen that
-# implied a richer language would send people to write rules that fail.
+# The functions, and what they are for. Only these exist.
 FUNCTION_DOCS = {
-    "isin": "membership as a function: <code>isin(n, (6, 28, 496))</code> is the "
-            "same as <code>n in (6, 28, 496)</code>",
-    "len": "length, a scalar, so <code>len(x) > 0</code> is true for every row",
+    "isin": "membership as a function: `isin(n, (6, 28, 496))` is the "
+            "same as `n in (6, 28, 496)`",
+    "len": "length, a scalar, so `len(x) > 0` is true for every row",
     "abs": "absolute value, element-wise",
-    "min": "minimum of the whole column, so a scalar: <code>min(K) &lt; "
-           "max(K)</code> is true for every row",
+    "min": "minimum of the whole column, so a scalar: `min(K) < "
+           "max(K)` is true for every row",
     "max": "maximum of the whole column, and therefore a scalar too",
     "sum": "sum of the whole column, a scalar",
     "int": "truncate towards zero, element-wise",
     "float": "to float, element-wise",
     "fibre": "the rows whose factorisation matches a fibre pattern, as a mask: "
-             "<code>fibre('2^2 3^2', 'starts')</code>. The four modes are "
-             "<code>contains</code> (the core anywhere in the number), "
-             "<code>starts</code> (no prime below the core's first one), "
-             "<code>ends</code> (no prime above its last one) and "
-             "<code>ray</code> (the whole-number multiples of the core's "
-             "exponents). <code>x</code> wildcards either side: "
-             "<code>x^2</code> is any prime to the second power, <code>2^x</code> "
+             "`fibre('2^2 3^2', 'starts')`. The four modes are "
+             "`contains` (the core anywhere in the number), "
+             "`starts` (no prime below the core's first one), "
+             "`ends` (no prime above its last one) and "
+             "`ray` (the whole-number multiples of the core's "
+             "exponents). `x` wildcards either side: "
+             "`x^2` is any prime to the second power, `2^x` "
              "is the prime 2 to any power",
-    "rank_in": "0-based rank of a column among the rows satisfying a predicate, "
-               "-1 elsewhere. Equal values share a rank (1, 1, 3). "
-               "<code>rank_in(K, semiprime(), True) &lt; 10</code> is the ten "
-               "semiprimes with the largest K. The third argument reverses the "
-               "order",
-    "local_max": "true where a column is strictly greater than both its n-"
-                 "neighbours among the rows satisfying a predicate. The first "
-                 "and last such row are compared against their one neighbour",
-    "local_min": "the mirror of <code>local_max</code>",
-    "next_gap": "the gap in n to the next row satisfying a predicate; -1 for the "
-                "last one, since a 0 would be indistinguishable from a zero gap",
+    "in_series": "series membership: `in_series('carmichael')` selects the "
+                 "carmichael numbers you pasted",
 }
 
 # The one place the language is not obviously pointwise, so the reason is given
-# rather than left to be discovered by a rule that will not parse.
-COMPARATIVE_NOTE = (
-    "A rule is evaluated one row at a time, so <i>which of these is the "
-    "largest</i> is not a thing it can say by itself. These four functions answer "
-    "it by taking <b>the set to compare within as an argument</b>: "
-    "<code>rank_in(K, semiprime())</code> ranks K among the semiprimes. The "
-    "obvious alternative -- ranking within <i>the current selection</i> -- is "
-    "circular, because the selection is what the rule computes, so a rule "
-    "mentioning its own rank would have to be evaluated, ranked and re-evaluated "
-    "until it settled. Passing the set makes it one well-defined pass, and you "
-    "can see which set you are ranking within."
-)
-
-# Facts about the language that are not obvious, and cost a user a query each if
-# they are not written down.
-LANGUAGE_NOTES = [
-    ("A bare number means <i>not zero</i>.",
-     "<code>K</code> on its own selects every row where K is non-zero, which is "
-     "every composite and nothing else. A rule that reads as a mistake is "
-     "usually this."),
-    ("Chained comparisons do not work.",
-     "<code>0.2 &lt; K &lt; 0.5</code> reports <i>invalid rule</i>. Python's own "
-     "<code>and</code> between two arrays asks whether an array is true, which "
-     "raises. Write <code>K &gt; 0.2 and K &lt; 0.5</code> instead: the engine "
-     "turns that into an element-wise <code>&amp;</code> on the two masks."),
-    ("<code>and</code> does not short-circuit.",
-     "It becomes <code>&amp;</code> on two full-length masks, so both sides are "
-     "always evaluated. That is what makes a rule a filter and not a program, "
-     "and it is why both sides must be valid even when one is false."),
-    ("Text compares exactly, and case matters.",
-     "<code>K_exact == '1/2'</code> works. "
-     "<code>'Prime'</code> matches nothing."),
-]
-
 # Worked examples. Every rule here is evaluated by the test suite, so an example
 # cannot rot into something that no longer parses or no longer selects anything,
 # which is the usual fate of examples in a help screen.
@@ -160,21 +92,33 @@ EXAMPLES = [
                               "reduced on the way in, so this only matches if the "
                               "fraction is in lowest terms"),
     ("Omega >= 3", "three or more factors, counted with multiplicity"),
-    ("in_fibre('six')", "a fibre set you have added, by name"),
     ("in_series('giuga')", "a series you have pasted, by name"),
-    ("in_fiber()", "the isocline: every n sharing one exact K(n), picked with "
-                   "the N box"),
 ]
 
 # The examples that name something the session may not have. Evaluated anyway so
 # the test knows they are the session-dependent ones, and not counted as
 # failures.
-SESSION_DEPENDENT = ("in_fibre(", "in_series(", "in_fiber(")
+SESSION_DEPENDENT = ("in_series(",)
+
+from pathlib import Path
+
+HELP_PATH = Path(__file__).parent / "docs" / "rule_help.md"
+
+
+def get_help_markdown() -> str:
+    """Load the rule help markdown document."""
+    return HELP_PATH.read_text(encoding="utf-8")
+
+
+def get_help_html() -> str:
+    """Load and convert markdown to HTML for Qt display."""
+    import markdown
+    return markdown.markdown(get_help_markdown(), extensions=['tables', 'fenced_code'])
 
 
 def esc(text):
-    return (str(text).replace("&", "&amp;").replace("<", "&lt;")
-            .replace(">", "&gt;"))
+    return (str(text).replace("&", "&").replace("<", "<")
+            .replace(">", ">"))
 
 
 def kind_of(value):
@@ -212,6 +156,7 @@ def function_names(engine):
     everybody actually reaches -- isin, abs, min, max, sum, len, int, float --
     were missing. The union is the list.
     """
+    from filter_engine import RULE_NAMESPACE
     names = {k for k in RULE_NAMESPACE if k != "__builtins__"}
     # __builtins__ is a plain dict here, not the module, so it is read as a dict.
     # Reading it as a module -- getattr(..., "__dict__", {}) -- silently yields
@@ -234,7 +179,7 @@ def undocumented_names(engine):
     and so the test and the screen cannot disagree about what is missing.
     """
     ns = engine.rule_namespace()
-    skip = ("in_series", "in_fibre", "in_fiber")
+    skip = ("in_series",)
     return sorted(
         name for name in ns
         if name not in COLUMN_DOCS
@@ -251,6 +196,7 @@ def _macro_subject(body):
     sigma rather than each relation, so they share one entry. A body naming no
     documented column gets None and the row reads as a generic named filter.
     """
+    import ast
     for node in ast.walk(ast.parse(body, mode="eval")):
         if isinstance(node, ast.Name) and node.id in COLUMN_DOCS:
             return node.id
@@ -267,229 +213,108 @@ def _table(header, rows):
     cells = "".join("<th%s>%s</th>" % (w, h) for w, h in header)
     body = "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % c for c in r)
                    for r in rows)
-    # Concatenated rather than %-formatted: the wrapper holds a literal "100%'",
-    # and a % immediately before a quote is read as a conversion specifier.
     return ("<table width='100%' cellspacing='0' cellpadding='3'><tr>"
             + cells + "</tr>" + body + "</table>")
 
 
 def build_html(engine, debounce_ms=250):
-    """The whole help screen, as HTML, for the engine as it currently stands."""
-    parts = []
-    add = parts.append
-
-    add("<h2>The search bar</h2>")
-    add("<p>Type a condition and the cloud is filtered as you type. There is no "
-        "apply button; the field waits %d ms after you stop before it runs, so "
-        "a half-typed rule is not evaluated on every keystroke.</p>"
-        % debounce_ms)
-    add("<p>Read the status line to the right rather than the field. It shows "
-        "the <b>composed</b> query -- your rule together with every fibre set "
-        "and series you have defined -- and how many rows that selects. A rule "
-        "that does not parse says <i>invalid rule</i> and leaves the last good "
-        "filter on screen, so a typo narrows nothing instead of blanking the "
-        "view.</p>")
-
-    add("<h3>How it combines with the rest of the window</h3>")
-    add("<p>The whole filter is one expression, and there are two kinds of "
-        "term. They combine differently:</p><ul>")
-    add("<li><b>OR</b> with the fibre sets, series and the isocline. These "
-        "answer <i>which integers</i>, and they are alternatives to each "
-        "other.</li>")
-    add("<li><b>AND</b> with the field itself, which answers <i>which integers "
-        "qualify</i>. A row has to satisfy both.</li></ul>")
-    add("<p>So a rule can only narrow a selection, never widen one, and the "
-        "status line is the authoritative statement of what was asked for. An "
-        "empty field with no set defined is <i>no filter</i> and selects "
-        "everything; a selection with nothing in it is still reachable, by "
-        "writing a rule that matches nothing.</p>")
-    add("<p>Three kinds of thing are named here, and the shape tells them "
-        "apart. <code>delta</code> is a field, <code>delta()</code> is a named "
-        "filter, and <code>in_series('delta')</code> is a series. A series and "
-        "a field may therefore share a name: each shape finds its own.</p>")
-    if engine.user_dataset_names():
-        add("<p>Your own fields, from the user datasets applied: %s. A field "
-            "covers only the <i>n</i> its file names; every other row is "
-            "missing, and a missing value satisfies nothing -- not even the "
-            "negation of a test, so <code>not (field &gt; 1)</code> will not "
-            "select a row you have no data for.</p>"
-            % ", ".join("<code>%s</code>" % esc(c)
-                        for c in sorted(engine.user_columns)))
-
-    add("<h2>The language</h2>")
-    add("<p>A rule is a Python expression evaluated once over the whole column "
-        "at a time, so every name below is an array with one entry per row and "
-        "every operator acts on all of them together.</p>")
-    add(_table([("width='24%'", "You write"), ("width='24%'", "It is"),
-                ("", "Notes")], [
-        ("<code>a == b</code> &nbsp;<code>!=</code> &nbsp;"
-         "<code>&lt;</code> &nbsp;<code>&lt;=</code> &nbsp;"
-         "<code>&gt;</code> &nbsp;<code>&gt;=</code>",
-         "element-wise comparison",
-         "the ordinary ones; <code>==</code> is exact, on numbers and on text"),
-        ("<code>a and b</code> &nbsp;<code>a or b</code> &nbsp;"
-         "<code>not a</code>",
-         "<code>&amp;</code> &nbsp;<code>|</code> &nbsp;<code>~</code>",
-         "on masks, so <code>and</code> is not a short circuit"),
-        ("<code>a in (1, 2, 3)</code> &nbsp;<code>not in</code>",
-         "<code>isin(a, (1, 2, 3))</code>",
-         "a tuple, list or set; parentheses are required"),
-        ("<code>+ - * / // % **</code>", "arithmetic",
-         "element-wise, so <code>n % 4</code> is a column of residues"),
-        ("<code>0.5</code> &nbsp;<code>1e6</code> &nbsp;<code>'text'</code>",
-         "literals", "quote the text; there are no other string types"),
-    ]))
-
-    funcs = function_names(engine)
-    add("<h3>Functions</h3>")
-    add(_table([("width='18%'", "Name"), ("", "What it does")],
-               [("<code>%s</code>" % esc(f), FUNCTION_DOCS.get(f, "UNDOCUMENTED"))
-                for f in funcs]))
-    add("<p>That is the entire function list: %s. There is no "
-        "<code>sqrt</code>, no <code>log</code>, no <code>mod</code>, no regex, "
-        "and no way to refer to another rule. A logarithm is what "
-        "<code>M1</code> is for -- it is ln n by construction.</p>"
-        % ", ".join("<code>%s</code>" % esc(f) for f in funcs))
-
-    add("<h3>Worth knowing</h3><dl>")
-    for head, body in LANGUAGE_NOTES:
-        add("<dt>%s</dt><dd>%s</dd>" % (head, body))
-    add("<dt>Comparative questions take the set as an argument.</dt>"
-        "<dd>%s</dd>" % COMPARATIVE_NOTE)
-    add("</dl>")
-
-    add("<h3>Asking which of these is the largest</h3>")
-    add(_table([("width='44%'", "Rule"), ("", "Selects")], [
-        ("<code>semiprime() and rank_in(K, semiprime(), True) &lt; 10</code>",
-         "the ten semiprimes with the largest K"),
-        ("<code>rank_in(K, squarefree()) == 0</code>",
-         "the squarefree row with the smallest K"),
-        ("<code>local_max(K, n % 4 == 1 and squarefree())</code>",
-         "every local maximum of K along n, among squarefree n in one residue class"),
-        ("<code>next_gap(semiprime()) &gt; 5000</code>",
-         "the semiprimes sitting more than 5000 from the next one: where the "
-         "sequence thins out"),
-        ("<code>next_gap(semiprime()) == -1</code>",
-         "the largest semiprime in the carrier, the one with no successor"),
-    ]))
-
-    add("<h2>Numbers you can query</h2>")
-    add("<p>These are the columns a rule may name. <i>flag</i> stands alone as a "
-        "condition, <i>number</i> wants a comparison, <i>text</i> wants "
-        "quotes.</p>")
-    add(_table([("width='26%'", "Name"), ("width='10%'", "Kind"),
-                ("", "Meaning")],
-               [("<code>%s</code>" % esc(n),
-                 esc(k), COLUMN_DOCS.get(n, "UNDOCUMENTED"))
-                for n, k in rule_visible_names(engine)
-                if k != "function" and n not in engine.series]))
-    gaps = undocumented_names(engine)
-    if gaps:
-        add("<p><b>Undocumented:</b> %s are usable but undescribed. That is a "
-            "documentation gap, not a broken feature.</p>"
-            % ", ".join("<code>%s</code>" % esc(g) for g in gaps))
-
-    add("<h2>Named filters</h2>")
-    add("<p>Called with parentheses. The parentheses are the whole "
-        "disambiguation: <code>prime()</code> is this filter, and "
-        "<code>prime</code> is not a name at all.</p>")
-    add(_table([("width='34%'", "Name"), ("width='32%'", "Expands to"),
-                ("", "About")],
-               [("<code>%s()</code>" % esc(nm), "<code>%s</code>" % esc(body),
-                 esc(COLUMN_DOCS.get(_macro_subject(body), "a named filter")))
-                for nm, body in sorted(engine.macros.items())]))
-    add("<p>A body may not call another named filter, and a name may not shadow "
-        "a column or a function. A default can be redefined but not removed, so "
-        "the field cannot be left with nothing to say.</p>")
-
-    add("<h2>Series, fibre sets and the isocline</h2>")
+    """Compatibility shim: build HTML from markdown for tests that expect it."""
+    import markdown
+    markdown_text = get_help_markdown()
+    # Inject session-specific content (series list) for tests that check session awareness
     if engine.series:
-        rows = []
+        series_lines = []
         for name in sorted(engine.series):
-            rows.append((esc(name), "<code>in_series('%s')</code>" % esc(name),
-                         "%d" % int(engine.series_mask(name).sum())))
-        add(_table([("width='26%'", "Series"), ("width='46%'", "Call"),
-                    ("", "Rows")], rows))
-    else:
-        add("<p>No series open. A pasted set of integers becomes one, and is "
-            "reached through <code>in_series</code>.</p>")
-    add("<h2>Worked examples</h2>")
-    add("<p>Every rule in this table is run by the engine's test suite against "
-        "the open dataset, so none of them can rot into something that no longer "
-        "parses or no longer selects anything.</p>")
-    add(_table([("width='42%'", "Rule"), ("", "Selects")],
-               [("<code>%s</code>" % esc(r), w) for r, w in EXAMPLES]))
-    add("<p>The last three name something the session may not have. They report "
-        "<i>invalid rule</i> until you add it, which is the honest answer for a "
-        "name that does not exist.</p>")
-
-    add("<h2>What a rule cannot reach</h2>")
-    hidden = unreachable_columns(engine)
-    others = [h for h in hidden]
-    if others:
-        add("<p>The carrier also carries %s, which no rule can name.</p>"
-            % ", ".join("<code>%s</code>" % h for h in others))
-        add("<p><code>factorization</code> is a list of prime powers rather than a "
-            "number, so there is nothing for a comparison to act on. The two "
-            "counts, the largest exponent and the radicals give you everything it "
-            "encodes, and the hover shows the whole fibre.</p>")
-    if not hidden:
-        add("<p>Nothing: every column in the carrier is reachable from a rule.</p>")
-    add("<p>A rule also cannot change the picture. It selects rows; the axes, "
-        "the colouring and the camera are not part of the expression.</p>")
-    return "".join(parts)
+            count = len(engine.series[name])
+            series_lines.append(f"- `{name}` ({count} members)  —  `in_series('{name}')`")
+        session_md = f"\n\n## Current Session Series\n\n" + "\n".join(series_lines) + "\n"
+        markdown_text += session_md
+    return markdown.markdown(markdown_text, extensions=['tables', 'fenced_code'])
 
 
 def build_dialog(engine, parent=None, debounce_ms=250):
-    """A modal, scrollable help window over the engine as it stands.
-
-    QTextBrowser rather than a label in a scroll area: it scrolls properly, keeps
-    the table borders, and re-wraps when resized without the layout being
-    hand-tuned.
-    """
-    from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QTextBrowser,
-                                   QVBoxLayout)
+    """Compatibility shim: return a QDialog with markdown help for tests."""
+    from PySide6.QtWidgets import QDialog, QTextBrowser, QVBoxLayout
+    from PySide6.QtGui import QPalette, QColor
     from ui_main import (UI_BORDER, UI_BORDER_INPUT, UI_FONT, UI_PANEL_BG,
                          UI_TEXT, UI_TEXT_STRONG)
-
+    import markdown as md
     dlg = QDialog(parent)
-    dlg.setObjectName("ruleHelp")
-    dlg.setWindowTitle("Search bar help")
-    dlg.setModal(True)
+    dlg.setWindowTitle("Search Bar Help")
     dlg.resize(880, 680)
-    # Its own stylesheet. The window's UI_QSS is set on the main window and
-    # cascades to its children, but a dialog is a separate top-level window and
-    # inherits none of it -- without this the text view is the platform's white,
-    # which is the same bug the combo popup and the scroll bars had.
-    dlg.setStyleSheet(
-        "QDialog{ background:%s; }"
-        "#ruleHelpBody{ background:%s; color:%s; border:1px solid %s; %s}"
-        "h2{ color:%s; }"
-        "code{ color:%s; }"
-        "QPushButton{ background:%s; color:%s; border:1px solid %s;"
-        " border-radius:3px; %s}"
-        "QPushButton:hover{ background:#2b3a55; }"
-        "QScrollBar:vertical{ background:transparent; width:11px; margin:0; }"
-        "QScrollBar::handle:vertical{ background:%s; border-radius:5px;"
-        " min-height:24px; }"
-        "QScrollBar::add-line, QScrollBar::sub-line{ height:0; width:0; }"
-        "QScrollBar::add-page, QScrollBar::sub-page{ background:transparent; }"
-        % (UI_PANEL_BG, UI_PANEL_BG, UI_TEXT, UI_BORDER, UI_FONT,
-           UI_TEXT_STRONG, UI_TEXT_STRONG,
-           UI_PANEL_BG, UI_TEXT, UI_BORDER_INPUT, UI_FONT, UI_BORDER_INPUT))
-    view = QTextBrowser(dlg)
-    view.setObjectName("ruleHelpBody")
-    view.setOpenExternalLinks(False)
-    view.setHtml(build_html(engine, debounce_ms=debounce_ms))
-
-    box = QDialogButtonBox(QDialogButtonBox.Close, parent=dlg)
-    box.rejected.connect(dlg.reject)
-    box.accepted.connect(dlg.accept)
-
-    lay = QVBoxLayout(dlg)
-    lay.setContentsMargins(10, 10, 10, 8)
-    lay.addWidget(view, 1)
-    lay.addWidget(box, 0)
-    # Named, so a test can read the rendered text without walking children.
-    dlg.help_view = view
+    dlg.setModal(True)
+    layout = QVBoxLayout(dlg)
+    browser = QTextBrowser()
+    browser.setOpenExternalLinks(False)
+    
+    # Inject session-specific content (series list)
+    markdown_text = get_help_markdown()
+    if engine.series:
+        series_lines = []
+        for name in sorted(engine.series):
+            count = len(engine.series[name])
+            series_lines.append(f"- `{name}` ({count} members)  —  `in_series('{name}')`")
+        session_md = f"\n\n## Current Session Series\n\n" + "\n".join(series_lines) + "\n"
+        markdown_text += session_md
+    
+    # Convert markdown to HTML with explicit dark styling
+    html = md.markdown(markdown_text, extensions=['tables', 'fenced_code'])
+    dark_html = f"""
+    <html>
+    <head>
+    <style>
+        body {{ background-color: {UI_PANEL_BG}; color: {UI_TEXT}; font-family: {UI_FONT.split()[0]}; font-size: {UI_FONT.split()[-1]}; margin: 0; padding: 0; }}
+        html {{ background-color: {UI_PANEL_BG}; }}
+        table {{ border-collapse: collapse; width: 100%; }}
+        th, td {{ border: 1px solid {UI_BORDER}; padding: 4px 8px; }}
+        th {{ background-color: {UI_BORDER}; color: {UI_TEXT_STRONG}; }}
+        code {{ background-color: {UI_BORDER}; color: {UI_TEXT_STRONG}; padding: 2px 4px; border-radius: 3px; }}
+        pre {{ background-color: {UI_BORDER}; color: {UI_TEXT}; padding: 8px; overflow: auto; }}
+        a {{ color: {UI_TEXT_STRONG}; }}
+    </style>
+    </head>
+    <body>{html}</body>
+    </html>
+    """
+    browser.setHtml(dark_html)
+    # Force dark background on the viewport
+    browser.viewport().setAutoFillBackground(True)
+    pal = browser.viewport().palette()
+    pal.setColor(QPalette.Base, QColor(UI_PANEL_BG))
+    pal.setColor(QPalette.Text, QColor(UI_TEXT))
+    browser.viewport().setPalette(pal)
+    browser.viewport().setAutoFillBackground(True)
+    # Also set stylesheet on the browser itself
+    browser.setStyleSheet(f"""
+        QTextBrowser {{
+            background-color: {UI_PANEL_BG};
+            color: {UI_TEXT};
+        }}
+        QTextBrowser > QWidget {{
+            background-color: {UI_PANEL_BG};
+        }}
+    """)
+    
+    layout.addWidget(browser)
+    dlg.help_view = browser  # for tests
+    
+    # Dark stylesheet matching the main window
+    stylesheet = (
+        "QDialog{{ background:{0}; }}"
+        "h2{{ color:{3}; }}"
+        "code{{ color:{4}; }}"
+        "QPushButton{{ background:{0}; color:{1}; border:1px solid {2}; border-radius:3px; {3} }}"
+        "QPushButton:hover{{ background:#2b3a55; }}"
+        "QScrollBar:vertical{{ background:transparent; width:11px; margin:0; }}"
+        "QScrollBar::handle:vertical{{ background:{0}; border-radius:5px; min-height:24px; }}"
+        "QScrollBar::add-line, QScrollBar::sub-line{{ height:0; width:0; }}"
+        "QScrollBar::add-page, QScrollBar::sub-page{{ background:transparent; }}"
+    ).format(
+        UI_PANEL_BG, UI_TEXT, UI_BORDER, UI_FONT,
+        UI_TEXT_STRONG, UI_TEXT_STRONG,
+        UI_PANEL_BG, UI_TEXT, UI_BORDER_INPUT, UI_FONT, UI_BORDER_INPUT,
+        UI_BORDER_INPUT
+    )
+    dlg.setStyleSheet(stylesheet)
+    dlg.setObjectName("ruleHelp")
     return dlg

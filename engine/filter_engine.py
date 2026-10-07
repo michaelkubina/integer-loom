@@ -34,7 +34,6 @@ def _wrapping_name(node):
 # and only the language's own function names are written down here.
 RESERVED_RULE_NAMES = frozenset((
     "isin", "in_series", "fibre",
-    "rank_in", "local_max", "local_min", "next_gap",
     "len", "abs", "min", "max", "sum", "float", "int",
 ))
 
@@ -121,7 +120,6 @@ PRESETS = [
 ]
 
 
-# The two kinds of fibre set, and the only two. Named in the UI as well, so the
 # "extension" is the name the first version of this had; accepted on load so a
 # store written by that version still opens, and folded onto "anywhere", which
 # is the same question under a name that sits next to its two siblings.
@@ -228,12 +226,6 @@ class FilterEngine:
         self.series = {}
         self.series_colors = {}
         self.series_visible = {}
-        # Named fibre sets, each a fibre string plus a mode ("ray" or
-        # "extension"). The *text* is the source of truth and the members are
-        # derived from it, never stored: a set's membership depends on which
-        # carrier is loaded, so persisting the integer list would go stale the
-        # moment the dataset changed. Recomputing from the text is what makes
-        # "carry the filter across a dataset switch" work.
         self.n_min = int(self.n.min())
         self.n_max = int(self.n.max())
         self.omega_range = int(data["Omega"].max())
@@ -691,7 +683,7 @@ class FilterEngine:
 
         Two kinds of term, and the split is forced rather than stylistic:
 
-        * *Which integers* -- series, fibre sets, the K-fibre -- union together.
+        * *Which integers* -- series, the K-fibre -- union together.
           These name sets, and alternative answers to "which integers" are
           alternatives.
         * *Which integers qualify* -- the free-text field -- ANDs with them.
@@ -897,104 +889,6 @@ class FilterEngine:
             node.elts = [self._transform(e, expand_macros) for e in node.elts]
             return node
         return node
-
-    def rank_within(self, values, pred, reverse=False):
-        """0-based competition rank of `values` among the rows where `pred` holds.
-
-        The pointwise language could not ask a comparative question, so the
-        canonical one -- *which of these are the largest* -- was inexpressible and
-        had to be done outside the engine. `rank_in(K, semiprime(), True) < 10`
-        is now "the ten semiprimes with the largest K".
-
-        `pred` is an **argument**, not "the current focus", and that is the whole
-        design. A rank over the focus would be circular: the focus is what the
-        rule computes, and a rule mentioning its own rank would have to be
-        evaluated, ranked and re-evaluated until it settled. Passing the predicate
-        makes it one well-defined pass, and it is more honest besides -- the
-        reader can see which set they are ranking within.
-
-        Competition ranking: equal values share a rank and the next distinct value
-        skips accordingly, so 5,5,5,7 ranks 0,0,0,3. Rows failing the predicate
-        get -1, which is not a rank and cannot be compared usefully -- so
-        `rank_in(K, pred) < 10` never selects them by accident, and `>= 0` is how
-        you ask "is in the set at all".
-        """
-        vals = np.asarray(values, dtype=np.float64)
-        keep = np.asarray(pred).astype(bool)
-        out = np.full(len(vals), -1, dtype=np.int64)
-        idx = np.flatnonzero(keep)
-        if not len(idx):
-            return out
-        sub = vals[idx]
-        if reverse:
-            sub = -sub
-        order = np.argsort(sub, kind="stable")
-        srt = sub[order]
-        # searchsorted('left') on the *full* sorted array, duplicates included:
-        # the number of entries strictly below each value. That is competition
-        # ranking. Taking the index into np.unique instead would be *dense*
-        # ranking and would give 0,0,0,1 -- counting distinct values rather than
-        # rows, which disagrees with every other ranking a reader has met.
-        ranks_sorted = np.searchsorted(srt, srt, side="left")
-        back = np.empty(len(idx), dtype=np.int64)
-        back[order] = ranks_sorted
-        out[idx] = back
-        return out
-
-    def local_extremum(self, values, pred, want_max=True, strict=True):
-        """Rows where `values` is a local maximum or minimum among the pred rows.
-
-        Neighbours are in *n* order, which is the only order the carrier has -- and
-        it is the order a question about a function of n is asked in. The gap
-        between two qualifying rows is not checked, so this is local in the
-        sequence and not in the value: two enormous gaps count the same as two
-        small ones. `next_gap` is the companion for that.
-
-        The first and last qualifying rows have one neighbour and are compared
-        against it alone, which is the honest reading: a row at the edge of the
-        data cannot be interior to anything.
-
-        A NaN is never extremal. A missing value is neither smaller nor larger
-        than anything, and letting one win would be a silent yes.
-        """
-        vals = np.asarray(values, dtype=np.float64)
-        keep = np.asarray(pred).astype(bool)
-        out = np.zeros(len(vals), dtype=bool)
-        idx = np.flatnonzero(keep)
-        if len(idx) < 2:
-            return out
-        sub = vals[idx]
-        ok = np.isfinite(sub)
-        if want_max:
-            better = (lambda a, b: a > b) if strict else (lambda a, b: a >= b)
-        else:
-            better = (lambda a, b: a < b) if strict else (lambda a, b: a <= b)
-        for j in range(1, len(idx) - 1):
-            if not (ok[j - 1] and ok[j] and ok[j + 1]):
-                continue
-            if better(sub[j], sub[j - 1]) and better(sub[j], sub[j + 1]):
-                out[idx[j]] = True
-        # The edges, against the single neighbour they have.
-        for j, other in ((0, 1), (len(idx) - 1, len(idx) - 2)):
-            if ok[j] and ok[other] and better(sub[j], sub[other]):
-                out[idx[j]] = True
-        return out
-
-    def next_gap(self, pred):
-        """For each row where `pred` holds, the n-gap to the next such row.
-
-        The last qualifying row has no next one and gets -1 rather than 0: a 0
-        would be indistinguishable from a gap of zero, which is not a thing. This
-        is how you find where a sequence *stops* -- the rows with a large gap are
-        where the phenomenon thins out or ends.
-        """
-        n = np.asarray(self.data["n"], dtype=np.int64)
-        keep = np.asarray(pred).astype(bool)
-        out = np.full(len(n), -1, dtype=np.int64)
-        idx = np.flatnonzero(keep)
-        if len(idx) < 2:
-            return out
-        out[idx[:-1]] = n[idx[1:]] - n[idx[:-1]]
         return out
 
     def focus_statistics(self, mask=None):
@@ -1078,14 +972,6 @@ class FilterEngine:
             d["n"], self.series[series_name]
         )
         ns["fibre"] = lambda pattern, mode="contains": self.fibre_match(pattern, mode)
-        # The comparative functions. Each takes the set to compare within as an
-        # argument rather than reading the current focus, because a rank over the
-        # focus is circular: the focus is what the rule computes. See
-        # rank_within.
-        ns["rank_in"] = self.rank_within
-        ns["local_max"] = lambda v, p: self.local_extremum(v, p, want_max=True)
-        ns["local_min"] = lambda v, p: self.local_extremum(v, p, want_max=False)
-        ns["next_gap"] = self.next_gap
         for name, col in self.user_columns.items():
             ns[name] = col
         return ns
@@ -1304,9 +1190,10 @@ class FilterEngine:
     def fibre_match(self, pattern, mode="contains"):
         """Rows whose factorisation matches a pattern, read straight off the CSR.
 
-        The four modes are the set_fibre ones -- contains, starts, ends, ray --
-        asked of the CSR instead of through a named set, so the rule language
-        can reach the same question one-shot: ``fibre('2^2 3^2', 'starts')``.
+        The four modes (contains, starts, ends, ray) are the ones from the
+        former set_fibre, asked of the CSR instead of through a named set, so
+        the rule language can reach the same question one-shot:
+        ``fibre('2^2 3^2', 'starts')``.
         ``x`` is a wildcard for either side of a token (``x^2`` is any prime
         at exponent 2, ``2^x`` is the prime 2 with any exponent). ``ray`` needs
         every token exact, because it is the powers of a number; the other

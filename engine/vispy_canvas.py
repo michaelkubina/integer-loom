@@ -743,11 +743,6 @@ class VolumeCanvas(SceneCanvas):
             if colour is None:
                 colour = np.array([0.2, 1.0, 0.45])
             return np.asarray(colour, dtype=float), 0.6
-        if key.startswith("fibre:"):
-            colour = self.engine.fibre_colors.get(key.split(":", 1)[1])
-            return np.asarray(
-                colour if colour is not None else DEFAULT_MARKER_COLOR,
-                dtype=float), 0.6
         return DEFAULT_MARKER_COLOR, 0.0
 
     def _sync_channel_markers(self, npos, ids, descs, omega_colors, marked):

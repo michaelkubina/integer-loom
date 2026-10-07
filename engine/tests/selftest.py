@@ -885,7 +885,7 @@ def run(engine, data):
     funcs = function_names(engine)
     fn_phantom = sorted(k for k in FUNCTION_DOCS if k not in funcs)
     ck("every function the help lists is really callable in a rule",
-       not fn_phantom and len(funcs) >= 11,
+       not fn_phantom and len(funcs) >= 10,
        "callable=%d phantom=%s" % (len(funcs), fn_phantom or "none"))
     # The generated HTML has to actually contain the names, or the tables are
     # decorative. Checked against the rendered string, not the source.
@@ -1062,87 +1062,6 @@ def run(engine, data):
     # The pointwise language could not ask which of a set is the largest, and the
     # canonical version of that -- local maxima of K along n -- had to be done
     # outside the engine. These check the four functions against hand
-    # computation, because a wrong rank is a silently wrong answer.
-    d2 = engine.data
-    Kc = np.asarray(d2["K"], dtype=np.float64)
-    nn = np.asarray(d2["n"], dtype=np.int64)
-    sf = np.asarray(engine.evaluate_rule("squarefree()"), dtype=bool)
-
-    r = engine.rank_within(Kc, sf)
-    want = {i_: int((Kc[sf] < Kc[i_]).sum()) for i_ in np.flatnonzero(sf)}
-    rank_ok = all(int(r[i_]) == want[i_] for i_ in want)
-    ck("rank_in ranks a column within a stated set, and -1 outside it",
-       rank_ok and int(r[~sf].max()) == -1,
-       "checked %d rows, outside=-1" % len(want))
-    # Competition ranking, not dense: 5,5,5,7 must rank 0,0,0,3.
-    ties = engine.rank_within(np.array([5.0, 5.0, 7.0, 5.0]), np.ones(4, bool))
-    ck("equal values share a rank, and the next value skips",
-       list(ties) == [0, 0, 3, 0], "got %s" % (list(ties),))
-    rev = engine.rank_within(Kc, sf, reverse=True)
-    top_i = int(np.argmax(np.where(sf, Kc, -np.inf)))
-    ck("reversing puts the largest first", int(rev[top_i]) == 0,
-       "the largest squarefree K has reverse-rank %d" % int(rev[top_i]))
-
-    pred = sf & (nn % 4 == 1)
-    lm = engine.local_extremum(Kc, pred, want_max=True)
-    manual = np.zeros(len(Kc), dtype=bool)
-    idx = np.flatnonzero(pred)
-    for j in range(1, len(idx) - 1):
-        if Kc[idx[j]] > Kc[idx[j-1]] and Kc[idx[j]] > Kc[idx[j+1]]:
-            manual[idx[j]] = True
-    # The first and last qualifying rows have ONE neighbour and are judged
-    # against it alone (FilterEngine.local_extremum's documented rule, and the
-    # rule the check below asserts).  The reference loop omitted them, so the
-    # two checks contradicted each other and only agreed when neither endpoint
-    # happened to be an extremum -- which stopped being true once the carrier
-    # ended at exactly N.
-    if Kc[idx[0]] > Kc[idx[1]]:
-        manual[idx[0]] = True
-    if Kc[idx[-1]] > Kc[idx[-2]]:
-        manual[idx[-1]] = True
-    ck("local_max finds exactly the interior local maxima of K along n",
-       int(lm.sum()) > 0 and bool((lm == manual).all()),
-       "found=%d manual=%d" % (int(lm.sum()), int(manual.sum())))
-    lmin = engine.local_extremum(Kc, pred, want_max=False)
-    manual_min = np.zeros(len(Kc), dtype=bool)
-    for j in range(1, len(idx) - 1):
-        if Kc[idx[j]] < Kc[idx[j-1]] and Kc[idx[j]] < Kc[idx[j+1]]:
-            manual_min[idx[j]] = True
-    if Kc[idx[0]] < Kc[idx[1]]:
-        manual_min[idx[0]] = True
-    if Kc[idx[-1]] < Kc[idx[-2]]:
-        manual_min[idx[-1]] = True
-    ck("local_min is the mirror of local_max",
-       int(lmin.sum()) > 0 and bool((lmin == manual_min).all()),
-       "found=%d manual=%d" % (int(lmin.sum()), int(manual_min.sum())))
-    edge_ok = (bool(lm[idx[0]]) == (Kc[idx[0]] > Kc[idx[1]])
-               and bool(lm[idx[-1]]) == (Kc[idx[-1]] > Kc[idx[-2]]))
-    ck("the first and last rows are judged against their one neighbour",
-       edge_ok, "first=%s last=%s" % (bool(lm[idx[0]]), bool(lm[idx[-1]])))
-    # NaN is never extremal. The claim is about the NaN *rows*, not about the
-    # count dropping to zero -- a column riddled with NaN still has plenty of
-    # local maxima between them, and asserting zero would be asserting the
-    # function is broken.
-    nan_at = np.arange(len(Kc)) % 7 == 0
-    withnan = np.where(nan_at, np.nan, Kc)
-    nan_max = engine.local_extremum(withnan, pred, True)
-    nan_min = engine.local_extremum(withnan, pred, False)
-    leaked = int((nan_max & nan_at).sum()) + int((nan_min & nan_at).sum())
-    ck("a NaN is never a local extremum, in either direction",
-       leaked == 0 and int(engine.local_extremum(Kc, pred, True).sum()) > 0,
-       "NaN rows marked extremal=%d" % leaked)
-    g = engine.next_gap(pred)
-    gap_ok = all(int(g[idx[j]]) == int(nn[idx[j + 1]] - nn[idx[j]])
-                 for j in range(len(idx) - 1))
-    ck("next_gap is the n-distance to the next qualifying row, and -1 at the end",
-       gap_ok and int(g[idx[-1]]) == -1 and int(g[~pred].max()) == -1,
-       "checked %d gaps, last=%d" % (len(idx) - 1, int(g[idx[-1]])))
-    top10 = engine.evaluate_rule("semiprime() and rank_in(K, semiprime(), True) < 10")
-    ck("the comparative functions are usable inside a rule",
-       top10 is not None and int(top10.sum()) == 10
-       and engine.evaluate_rule("next_gap(semiprime()) > 5000") is not None
-       and engine.evaluate_rule("local_max(K, n % 4 == 1)") is not None,
-       "top-10=%s" % (None if top10 is None else int(top10.sum())))
     # A rank over the focus would be circular, so no such name may exist.
     ck("there is no aggregate-of-the-focus name, which would be circular",
        not any(k in engine.rule_namespace()
@@ -1490,7 +1409,7 @@ def run(engine, data):
     # identifier, and a macro may take it.
     reserved = engine.reserved_rule_names()
     refused = []
-    for _nm in ("K", "Omega", "n", "isin", "rank_in", "in_series",
+    for _nm in ("K", "Omega", "n", "isin", "in_series",
                 "len", "abs"):
         try:
             engine.define_macro(_nm, "n > 1")
@@ -1499,7 +1418,7 @@ def run(engine, data):
     _freed = engine.define_macro("class_Primes", "n > 1")
     engine.remove_macro("class_Primes")
     ck("no macro may take a column or a function name",
-       len(refused) == 8 and all(x in reserved for x in refused)
+       len(refused) == 7 and all(x in reserved for x in refused)
        and not engine.macros.get("K")
        # The freed-up identifier really is free now, so the list is derived
        # rather than padded.

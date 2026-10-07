@@ -1274,18 +1274,19 @@ class VolumeWindow(QMainWindow):
             pass
 
     def _on_rule_help(self):
-        """Open the help for the bar, built from the engine as it stands.
+        """Open the help for the bar, loaded from markdown documentation."""
+        from rule_help import get_help_markdown
+        from PySide6.QtWidgets import QTextBrowser, QDialog, QVBoxLayout
 
-        The content is generated per open rather than once at startup, because
-        half of it is the current session's state: which series and fibre sets
-        exist, what each class currently holds, and what the carrier cannot
-        expose. A help screen written once at launch would describe a different
-        session by the time it was needed.
-        """
-        from rule_help import build_dialog
-
-        dlg = build_dialog(self.engine, self, debounce_ms=self._rule_debounce_ms)
-        self.rule_help_dialog = dlg      # kept alive, so Escape can close it
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Search Bar Help")
+        dlg.resize(880, 680)
+        dlg.setModal(True)
+        layout = QVBoxLayout(dlg)
+        browser = QTextBrowser()
+        browser.setOpenExternalLinks(False)
+        browser.setMarkdown(get_help_markdown())
+        layout.addWidget(browser)
         dlg.exec()
 
     def _set_rule_status(self, text, ok):
@@ -2181,7 +2182,7 @@ class VolumeWindow(QMainWindow):
         """Swap the carrier, on a worker thread. Returns True on success.
 
         Everything the filter is made of is carried across: the rule text, the
-        mode, the preset, the user datasets, the isocline, the rays and the
+        mode, the preset, the user datasets, the rays and the
         series. A user dataset is re-aligned by lookup rather than trusted --
         a column may name integers the smaller carrier does not carry, and
         those are dropped and reported rather than materialised.
@@ -2342,8 +2343,7 @@ class VolumeWindow(QMainWindow):
         """Adopt a different carrier, carrying the whole filter across.
 
         Everything the user has set is kept -- the rule text, the mode, the
-        preset, the point size, which user datasets are applied, the isocline, the
-        rays and the series -- because a
+        preset, the point size, the rays and the series -- because a
         dataset switch is a comparison, and a comparison where the filter reset
         itself is not one.
 
@@ -2355,19 +2355,12 @@ class VolumeWindow(QMainWindow):
           padded with the new levels, so "I am looking at Omega 1-3" survives
           and "I was looking at Omega 18, which does not exist here" becomes a
           consistent request rather than a dangling one.
-        * The isocline's integer, if it is not in the new carrier. The box is
-          cleared rather than left holding an n that selects nothing, because a
-          spin box showing a number that matches nothing reads as a broken tool.
         """
         old = self.engine
         # Everything the user has set, read off the old engine before it goes.
-        # The fibre sets and series need their *definitions* carried, not just
+        # The series need their *definitions* carried, not just
         # their visibility: a new FilterEngine has neither, and carrying the tick
         # state alone left "six" silently gone after a switch.
-        fib_defs = {name: (rec["text"], rec["mode"],
-                            old.fibre_colors.get(name),
-                            old.fibre_visible.get(name, True))
-                    for name, rec in old.fibres.items()}
         ser_defs = {name: (np.asarray(vals, dtype=np.int64),
                            old.series_colors.get(name),
                            old.series_visible.get(name, True))
@@ -2378,7 +2371,6 @@ class VolumeWindow(QMainWindow):
         # thing a switch can do to them.
         ud_defs = {name: (n_vals, fields)
                    for name, (n_vals, fields) in old.user_data.items()}
-        fib_n = getattr(old, "fiber_n", None)
         rule_text = old.rule_text
         highlight = old.highlight_mode
         preset = old.preset_idx
@@ -2398,16 +2390,6 @@ class VolumeWindow(QMainWindow):
             except Exception as exc:
                 print("rebind: series %r not carried: %s" % (name, exc))
                 continue
-        for name, (text, mode, colour, on) in fib_defs.items():
-            try:
-                engine.set_fibre(name, text, mode=mode, color=colour)
-            except ValueError as exc:
-                print("rebind: fibre set %r not carried: %s" % (name, exc))
-                continue
-            engine.fibre_visible[name] = on
-        # a fibre set's membership is a property of the carrier, so it is
-        # recomputed from the carried text against the new one
-        engine.rebind_fibres()
         # Same for a user dataset, and the count of what the new carrier does
         # not carry is reported rather than left to be discovered by a rule
         # matching nothing.
@@ -2493,16 +2475,12 @@ class VolumeWindow(QMainWindow):
 
             before = set(self.engine.series)
             n = load(self.engine)
-            r, rfail = load_fibres(self.engine)
-            for name in self.engine.fibres:
-                self._add_fibre_row(name)
             for name in self.engine.series:
                 self._add_series_row(name)
             if n or set(self.engine.series) != before:
                 self._refresh_bounds()
             self.ds_status.setText(
-                "Loaded %d saved series and %d fibre set(s)."
-                % (n, r) if (n or r) else "No saved series or fibre sets found."
+                "Loaded %d saved series." % n if n else "No saved series found."
             )
         except Exception as exc:
             self.ds_status.setText("Reload failed: %s" % exc)

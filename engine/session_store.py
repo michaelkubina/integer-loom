@@ -20,14 +20,14 @@ than an instrument:
   ever contains one would silently shift every column after it, and a file that
   is wrong in a way that still parses is the worst kind.
 
-* **the rule.** A series and a fibre set survive a restart; the query that ties
-  them together did not. The query is the most valuable thing in a session, so it
+* **the rule.** A series survives a restart; the query that ties
+  it together did not. The query is the most valuable thing in a session, so it
   is written to `engine/session.json` with the preset, the colour count and the
   display mode, and restored on the next launch.
 
-This store is deliberately *not* in `engine/series/` or `engine/fibres/`: those
-belong to the definitions they describe, and a session is a different thing that
-merely references them by name. A session that references a deleted fibre set
+This store is deliberately *not* in `engine/series/`: that
+belongs to the definitions it describes, and a session is a different thing that
+merely references them by name. A session that references a deleted series
 still opens, and simply says the rule is invalid.
 """
 

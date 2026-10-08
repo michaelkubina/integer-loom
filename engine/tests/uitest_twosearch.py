@@ -89,6 +89,42 @@ def run(ctx):
         0 < n_focus < n_rows,
         "drawn=%d excluded=%d of %d" % (n_focus, n_rows - n_focus, n_rows))
 
+    # ---- Focus mode: the channels hold the reduced set, minus the marks ----
+    # The class channels are alive for their unmarked members here: that is
+    # what "drawn normally" means. The marked points belong to marked_layer
+    # alone in both modes -- a point in both would render as two overlapping
+    # translucent discs, which reads as brighter rather than as marked.
+    mk_f, _ = _drawn(canvas.marked_layer)
+    # Counted by POSITION as well as by rows. The channel rows are
+    # focus - marked by construction, so a rows-only check passes even when the
+    # marked rows are also drawn by their class channel. Compared as float32
+    # hex keys rather than by broadcasting: the obvious
+    # `isclose(marked[:, None, :], pos[None, :, :])` is a
+    # (41538, 161102, 3) array, which is 150 GiB and raised MemoryError. Set
+    # intersection on a rounded key is O(n) and asks the same question.
+    marked_n = np.asarray(
+        canvas._norm(canvas.engine.coordinates())[
+            np.asarray(canvas.populations["marked"], int)],
+        dtype=np.float32) if len(canvas.populations["marked"]) else np.zeros((0, 3), np.float32)
+    marked_keys = {tuple(np.round(p, 4)) for p in marked_n}
+    ch_rows = 0
+    ch_drawn = 0
+    for mk in canvas.markers.values():
+        if not mk.visible:
+            continue
+        data = getattr(mk, "_data", None)
+        if data is None or len(data) == 0:
+            continue
+        ch_rows += len(data)
+        pos = np.asarray([tuple(r["a_position"]) for r in data],
+                         dtype=np.float32)
+        ch_drawn += sum(1 for p in pos if tuple(np.round(p, 4)) in marked_keys)
+    chk("Focus draws the reduced set in channels, minus the marked points",
+        mk_f == n_hl and ch_rows == n_focus - n_hl and ch_drawn == 0,
+        "marked-layer=%d highlighted=%d channel-rows=%d want=%d "
+        "channel-copies-of-marked=%d"
+        % (mk_f, n_hl, ch_rows, n_focus - n_hl, ch_drawn))
+
     # ---- Context mode: reduced set faint, highlight over it ---------------
     win.mode_highlight.setChecked(True)
     app.processEvents()
@@ -103,42 +139,22 @@ def run(ctx):
         "backdrop=%d want=%d (focus %d - highlighted %d), carrier=%d"
         % (bd_n, n_focus - n_hl, n_focus, n_hl, n_rows))
 
-    # A channel must not also draw its own marked points, or they render twice:
-    # two overlapping translucent discs read as brighter, not as marked.
-    #
-    # Counted by POSITION, not by layer. The number of visible channels is not
-    # one -- the marked points still belong to a class, and that class layer is
-    # alive for its unmarked members -- so "one visible channel" was the wrong
-    # assertion and could not have caught a doubled point. What has to hold is
-    # that no vertex of any channel coincides with a marked vertex.
-    # Counted by POSITION, not by layer. The number of visible channels is not
-    # one -- the marked points still belong to a class, and that class layer is
-    # alive for its unmarked members -- so "one visible channel" was the wrong
-    # assertion and could not have caught a doubled point. What has to hold is
-    # that no vertex of any channel lands on a marked point's position.
-    # Compared as float32 hex keys rather than by broadcasting: the obvious
-    # `isclose(marked[:, None, :], pos[None, :, :])` is a (41538, 161102, 3)
-    # array, which is 150 GiB and raised MemoryError. Set intersection on a
-    # rounded key is O(n) and asks the same question.
-    marked_n = np.asarray(
-        canvas._norm(canvas.engine.coordinates())[
-            np.asarray(canvas.populations["marked"], int)],
-        dtype=np.float32) if len(canvas.populations["marked"]) else np.zeros((0, 3), np.float32)
-    marked_keys = {tuple(np.round(p, 4)) for p in marked_n}
-    ch_drawn = 0
+    # ---- Context mode: the channels stand down over the backdrop ----------
+    # The unmarked reduced set is the backdrop's alone. A channel disc left on
+    # at full opacity sits over the faint one, and the screen reads as Focus
+    # while the backdrop still holds exactly the right rows -- which is why
+    # this counts the channels and not just the backdrop.
+    ch_rows = 0
     for mk in canvas.markers.values():
         if not mk.visible:
             continue
         data = getattr(mk, "_data", None)
-        if data is None or len(data) == 0 or not marked_keys:
-            continue
-        pos = np.asarray([tuple(r["a_position"]) for r in data],
-                         dtype=np.float32)
-        ch_drawn += sum(1 for p in pos if tuple(np.round(p, 4)) in marked_keys)
-    chk("a marked point is drawn once, by the marked layer and no channel",
-        mk_n == n_hl and ch_drawn == 0,
-        "marked-layer=%d highlighted=%d channel-copies=%d"
-        % (mk_n, n_hl, ch_drawn))
+        if data is not None:
+            ch_rows += len(data)
+    chk("Context fades the reduced set: no channel draws over the backdrop",
+        ch_rows == 0 and mk_n == n_hl,
+        "channel-rows=%d marked-layer=%d highlighted=%d"
+        % (ch_rows, mk_n, n_hl))
 
     # The mark is white in both modes, and near-opaque: turbo reaches yellow and
     # red at the top of its ramp, and a translucent mark vanishes into both.

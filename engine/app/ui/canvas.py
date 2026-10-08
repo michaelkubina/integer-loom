@@ -314,6 +314,10 @@ class VolumeCanvas(SceneCanvas):
         number of overlapping translucent copies of a point is exactly one.
         """
         marked = np.asarray(marked, dtype=bool)
+        # In Context mode the unmarked reduced set is the backdrop's alone, so
+        # the channels stand down: a full-alpha channel disc over the faint
+        # one makes the fade invisible and Context reads as Focus.
+        faded = bool(self.engine.highlight_mode)
         live = {key for key, _label in descs}
         for key in list(self.markers):
             if key not in live:
@@ -325,7 +329,8 @@ class VolumeCanvas(SceneCanvas):
                 mk = visuals.Markers(parent=self.view.scene, scaling=False)
                 mk.set_gl_state("translucent", depth_test=False)
                 self.markers[key] = mk
-            rows = np.flatnonzero((ids == i) & ~marked)
+            rows = (np.array([], dtype=int) if faded
+                    else np.flatnonzero((ids == i) & ~marked))
             colour, boost = self._channel_look(key)
             if omega_colors is not None and len(rows):
                 # The table is already RGBA, one row per count value: passing it

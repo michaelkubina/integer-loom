@@ -22,7 +22,7 @@ def run(ctx):
     # volume by ~81 degrees from the view the user had just chosen. Asserted as
     # *the same axis* rather than a hard-coded vector, so a deliberate change to
     # FLY_UP has to be made in both cameras or not at all.
-    from app.ui.canvas import FLY_UP, FLY_UP_AXIS
+    from app.ui.camera import FLY_UP, FLY_UP_AXIS
     tt_up = np.asarray(win.canvas.turntable._get_dim_vectors()[0], dtype=float)
     win.mode_toggle.setChecked(True)
     app.processEvents()

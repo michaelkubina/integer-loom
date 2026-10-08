@@ -48,6 +48,8 @@ $M_1 = \ln n$ so that $\exp(M_1) = n$ reconstructs the carrier.
 | `main.py` | entry point and argument parsing |
 | `app/ui/window.py` | window, view modes, control wiring |
 | `app/ui/canvas.py` | the 3-D scene |
+| `app/ui/camera.py` | free-fly camera: shared up axis, mouse look, flight |
+| `app/ui/colors.py` | point colours: lightening blend, count ramp |
 | `app/core/filter_engine.py` | boolean mask layers |
 | `app/data/dataset_generator.py`, `app/data/dataset_loader.py` | where a row is computed (`core_row`), and its inverse |
 | `app/data/series_store.py` | named sets, as text so membership re-derives |

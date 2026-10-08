@@ -82,7 +82,7 @@ See `AGENTS.md` for the rules on working here.
 
 A PySide6 + vispy application for exploring the $(M_1, K, M_2)$ volume; the
 code lives under `engine/app/` in three packages: `core/` (the engine),
-`data/` (read/write) and `ui/` (window, canvas, help).
+`data/` (read/write) and `ui/` (window, canvas, camera, colours, help).
 
 ```
 cd engine
@@ -106,6 +106,8 @@ The pieces:
 | `main.py` | entry point and argument parsing |
 | `app/ui/window.py` | window, view modes, control wiring |
 | `app/ui/canvas.py` | the 3-D scene; mode 0 plots $M_1=\ln n$, mode 1 plots $M_2$ |
+| `app/ui/camera.py` | free-fly camera: shared up axis, mouse look, flight |
+| `app/ui/colors.py` | point colours: lightening blend, count ramp table |
 | `app/core/filter_engine.py` | boolean mask layers; fifteen default classes from the loader flags, plus lazy cached custom expressions |
 | `app/data/dataset_generator.py` / `app/data/dataset_loader.py` | the one place a row is computed (`core_row`), and its inverse |
 | `app/data/series_store.py` | named integer sets plus colours, under `engine/series/` |

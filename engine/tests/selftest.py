@@ -385,7 +385,7 @@ def run(engine, data):
     # The rim helper is dormant at width 0, but it is what a re-enabled border
     # would use, so it stays correct rather than rotting: same hue as the fill,
     # lighter, opaque.
-    from app.ui.canvas import _lighten, _rim_color
+    from app.ui.colors import _lighten, _rim_color
     rim_arr = _rim_color(face)
     rim_ok = (rim_arr is not None
               and rim_arr.shape == (len(face), 4)
@@ -714,7 +714,7 @@ def run(engine, data):
        "symbol=%r valid-set=%d" % (DEFAULT_MARKER_SYMBOL, len(_SSV)))
 
     # The colour ramp is a pure function of Omega, so it needs no GL.
-    from app.ui.canvas import omega_color_table as _OCT
+    from app.ui.colors import omega_color_table as _OCT
     om_i = np.asarray(data["Omega"], dtype=np.int64)
     z_max = int(om_i.max())
     table = _OCT(z_max)

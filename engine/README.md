@@ -66,7 +66,7 @@ $M_1 = \ln n$ so that $\exp(M_1) = n$ reconstructs the carrier.
 
 ## Generated files
 
-`datasets/`, `series/`, `fibres/` and `session.json` are written at runtime.
+`datasets/`, `series/` and `userdata/session.json` are written at runtime.
 Editing them by hand is possible but they will be overwritten.
 
 `macros/` and `userdata/` are the other way round: the file is the store.

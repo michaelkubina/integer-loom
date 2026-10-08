@@ -22,7 +22,7 @@ than an instrument:
 
 * **the rule.** A series survives a restart; the query that ties it together
   did not. The query is the most valuable thing in a session, so it is written
-  to `engine/session.json` with the preset, the colour count, the display mode
+  to `engine/userdata/session.json` with the preset, the colour count, the display mode
   and the carrier it was written against, and restored on the next launch.
 
 This store is deliberately *not* in `engine/series/`: that
@@ -36,7 +36,7 @@ import json
 from pathlib import Path
 
 ENGINE_DIR = Path(__file__).resolve().parents[2]
-SESSION_PATH = ENGINE_DIR / "session.json"
+SESSION_PATH = ENGINE_DIR / "userdata" / "session.json"
 
 
 def export_focus(engine, path):

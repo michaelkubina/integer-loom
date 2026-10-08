@@ -20,10 +20,10 @@ than an instrument:
   ever contains one would silently shift every column after it, and a file that
   is wrong in a way that still parses is the worst kind.
 
-* **the rule.** A series survives a restart; the query that ties
-  it together did not. The query is the most valuable thing in a session, so it
-  is written to `engine/session.json` with the preset, the colour count and the
-  display mode, and restored on the next launch.
+* **the rule.** A series survives a restart; the query that ties it together
+  did not. The query is the most valuable thing in a session, so it is written
+  to `engine/session.json` with the preset, the colour count, the display mode
+  and the carrier it was written against, and restored on the next launch.
 
 This store is deliberately *not* in `engine/series/`: that
 belongs to the definitions it describes, and a session is a different thing that
@@ -39,7 +39,7 @@ ENGINE_DIR = Path(__file__).resolve().parent
 SESSION_PATH = ENGINE_DIR / "session.json"
 
 
-def export_focus(engine, path, mask=None):
+def export_focus(engine, path):
     """Write the current selection to `path` as CSV. Returns rows written.
 
     The comment block is `#`-prefixed, which both pandas and numpy skip by
@@ -48,7 +48,7 @@ def export_focus(engine, path, mask=None):
     """
     import numpy as np
 
-    sel = engine.focus_mask() if mask is None else mask
+    sel = engine.focus_mask()
     if sel is None:
         raise ValueError("the current rule does not parse, so there is no "
                          "selection to export")
@@ -86,9 +86,9 @@ def export_focus(engine, path, mask=None):
     return len(rows)
 
 
-def save_session(engine, extra=None, path=None):
+def save_session(engine, extra=None):
     """Record the query and the view state. Returns the dict written."""
-    path = Path(path or SESSION_PATH)
+    path = SESSION_PATH
     doc = {
         "rule_text": engine.rule_text,
         "preset_idx": int(engine.preset_idx),
@@ -96,21 +96,21 @@ def save_session(engine, extra=None, path=None):
         "highlight": bool(engine.highlight_mode),
     }
     if extra:
-        doc.update({k: v for k, v in extra.items() if k != "dataset"})
+        doc.update(extra)
         doc["dataset"] = str(extra.get("dataset", "") or "")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
     return doc
 
 
-def load_session(path=None):
+def load_session():
     """The saved session, or None. Never raises: a corrupt file is a missing one.
 
     A session is a convenience, not a dependency. If it is unreadable the window
     must still open -- the alternative is a startup that crashes over a file
     nobody was looking at.
     """
-    path = Path(path or SESSION_PATH)
+    path = SESSION_PATH
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
     except Exception:

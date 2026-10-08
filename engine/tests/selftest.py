@@ -1518,9 +1518,9 @@ def run(engine, data):
        "refused=%d/2 unknown_calls(clean)=%s"
        % (unknown, engine.unknown_calls("isin(n, (6,))")))
 
-    # The store round-trips, and a save writes the defaults from the engine's
-    # table rather than from what the file said -- so saving cannot be the thing
-    # that changed one.
+    # The store round-trips, and a save writes back the engine's registry:
+    # the customs from this session, the defaults exactly as load() read them,
+    # so saving cannot be the thing that changes a default.
     import json as _json
     import tempfile as _tempfile
     import macro_store as _ms

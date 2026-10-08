@@ -10,12 +10,13 @@ immutability rule:
   engine would be claiming it is protected while it is not.
 - `custom` — made here. Renamed, redefined and deleted freely.
 
-`save()` writes the defaults back from the engine's own table and never from
-what the file said. So a default cannot be altered by using the application,
-and a file edited outside it cannot make the application change one either:
-the next save overwrites that entry from the table. What someone does to the
-file by hand is not something to account for; what the application does to the
-file is, and it writes only what it is allowed to.
+`save()` writes the engine's own registry: the defaults exactly as `load()`
+read them, the customs as this session defined them. So a default cannot be
+altered by using the application -- `define_macro` and `remove_macro` both
+refuse on the name -- and saving is never the thing that changes one. The
+file is the source for both kinds: a hand edit before startup is what the app
+runs with, and one made during a session is overwritten by the registry the
+app already holds.
 
 A missing file is a normal empty store, not an error. A malformed one is
 reported rather than swallowed, because a store that cannot be read must not be
@@ -25,7 +26,9 @@ series_store.load follows.
 
 from __future__ import annotations
 
+import ast
 import json
+import keyword
 from pathlib import Path
 
 MACROS_DIR = Path(__file__).resolve().parent / "macros"
@@ -42,7 +45,7 @@ def load(path=None):
     validated and the bad ones are dropped with the reason, so one broken entry
     costs that entry and not the store.
 
-    Returns ([], {}, []) for a missing file. Raises ValueError for a file that
+    Returns ({}, {}, []) for a missing file. Raises ValueError for a file that
     cannot be parsed at all, because there is no partial answer to give and a
     silently empty registry would leave the search bar with no macros and no
     reason why.
@@ -68,11 +71,20 @@ def load(path=None):
         if not isinstance(name, str) or not isinstance(body, str):
             errors.append("an entry has no name or no body: %r" % (raw,))
             continue
-        if not name.isidentifier():
+        if not name.isidentifier() or keyword.iskeyword(name):
             errors.append("%r is not a usable name" % name)
             continue
         if name in macros:
             errors.append("%r is defined twice; the first is kept" % name)
+            continue
+        # The half of define_macro's contract this layer can check without an
+        # engine: a body has to be an expression. Reserved names and chaining
+        # need the rule namespace, so they stay the engine's to refuse.
+        try:
+            ast.parse(body.strip(), mode="eval")
+        except SyntaxError:
+            errors.append("%r has a body that is not an expression: %r"
+                          % (name, body))
             continue
         # An unknown kind is read as custom, the more permissive of the two.
         # Reading it as default would make an unrecognised file silently
@@ -83,11 +95,11 @@ def load(path=None):
 
 
 def save(macros, kind, path=None):
-    """Write the store: the defaults from `kind`, the customs from `macros`.
+    """Write the store from the engine's registry: body and kind per name.
 
-    Split deliberately. A default's body is written from the engine's table, so
-    saving can never be the thing that changed it -- only a hand edit can, and
-    the next save puts it back.
+    One pass for both kinds, because for a default the registry *is* what
+    load() read: the app refuses to define or remove one, so saving cannot be
+    the thing that changes a default -- only the file, its source, can.
     """
     p = Path(path or MACROS_PATH)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -98,11 +110,3 @@ def save(macros, kind, path=None):
     p.write_text(json.dumps({"macros": entries}, indent=2) + "\n",
                  encoding="utf-8")
     return p
-
-
-def stores_in_folder(directory=None):
-    """Every .json in the macros folder, for a picker that does not exist yet."""
-    d = Path(directory or MACROS_DIR)
-    if not d.is_dir():
-        return []
-    return sorted(d.glob("*.json"))

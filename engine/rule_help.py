@@ -1,4 +1,10 @@
-"""Rule help loader - loads markdown documentation."""
+"""Rule help: the markdown source, its tables, and the session's help dialog.
+
+The markdown in docs/rule_help.md is the content; COLUMN_DOCS, FUNCTION_DOCS
+and EXAMPLES are the tables the tests check against the live engine, so the
+help cannot document a language the evaluator does not speak. build_html is
+the rendering path the tests read, build_dialog the one the user opens.
+"""
 
 from pathlib import Path
 
@@ -66,7 +72,6 @@ FUNCTION_DOCS = {
                  "carmichael numbers you pasted",
 }
 
-# The one place the language is not obviously pointwise, so the reason is given
 # Worked examples. Every rule here is evaluated by the test suite, so an example
 # cannot rot into something that no longer parses or no longer selects anything,
 # which is the usual fate of examples in a help screen.
@@ -99,10 +104,6 @@ EXAMPLES = [
 # the test knows they are the session-dependent ones, and not counted as
 # failures.
 SESSION_DEPENDENT = ("in_series(",)
-
-from pathlib import Path
-
-HELP_PATH = Path(__file__).parent / "docs" / "rule_help.md"
 
 
 def get_help_markdown() -> str:
@@ -168,13 +169,9 @@ def undocumented_names(engine):
     and so the test and the screen cannot disagree about what is missing.
     """
     ns = engine.rule_namespace()
-    skip = ("in_series",)
     return sorted(
         name for name in ns
-        if name not in COLUMN_DOCS
-        and name not in skip
-        and name not in engine.series
-        and not callable(ns[name])
+        if name not in COLUMN_DOCS and not callable(ns[name])
     )
 
 
@@ -184,27 +181,30 @@ def unreachable_columns(engine):
     return sorted(k for k in engine.data if k not in ns)
 
 
-def build_html(engine, debounce_ms=250):
-    """Compatibility shim: build HTML from markdown for tests that expect it."""
+def _session_series_md(engine) -> str:
+    """The session's series as a markdown section, shared by both builders so
+    the dialog and the tests' HTML cannot describe different sessions."""
+    if not engine.series:
+        return ""
+    lines = ["- `%s` (%d members)  —  `in_series('%s')`"
+             % (name, len(engine.series[name]), name)
+             for name in sorted(engine.series)]
+    return "\n\n## Current Session Series\n\n" + "\n".join(lines) + "\n"
+
+
+def build_html(engine):
+    """Render the help for this session as HTML, the string the tests read."""
     import markdown
-    markdown_text = get_help_markdown()
-    # Inject session-specific content (series list) for tests that check session awareness
-    if engine.series:
-        series_lines = []
-        for name in sorted(engine.series):
-            count = len(engine.series[name])
-            series_lines.append(f"- `{name}` ({count} members)  —  `in_series('{name}')`")
-        session_md = f"\n\n## Current Session Series\n\n" + "\n".join(series_lines) + "\n"
-        markdown_text += session_md
-    return markdown.markdown(markdown_text, extensions=['tables', 'fenced_code'])
+    text = get_help_markdown() + _session_series_md(engine)
+    return markdown.markdown(text, extensions=['tables', 'fenced_code'])
 
 
-def build_dialog(engine, parent=None, debounce_ms=250):
+def build_dialog(engine, parent=None):
     """The help dialog: markdown rendered dark, built for this session."""
     from PySide6.QtWidgets import QDialog, QTextBrowser, QVBoxLayout
     from PySide6.QtGui import QPalette, QColor
-    from ui_main import (UI_BORDER, UI_BORDER_INPUT, UI_FONT, UI_PANEL_BG,
-                         UI_TEXT, UI_TEXT_STRONG)
+    from ui_main import (UI_BORDER, UI_FONT, UI_PANEL_BG, UI_TEXT,
+                         UI_TEXT_STRONG)
     import markdown as md
     dlg = QDialog(parent)
     dlg.setWindowTitle("Search Bar Help")
@@ -213,36 +213,27 @@ def build_dialog(engine, parent=None, debounce_ms=250):
     layout = QVBoxLayout(dlg)
     browser = QTextBrowser()
     browser.setOpenExternalLinks(False)
-    
-    # Inject session-specific content (series list)
-    markdown_text = get_help_markdown()
-    if engine.series:
-        series_lines = []
-        for name in sorted(engine.series):
-            count = len(engine.series[name])
-            series_lines.append(f"- `{name}` ({count} members)  —  `in_series('{name}')`")
-        session_md = f"\n\n## Current Session Series\n\n" + "\n".join(series_lines) + "\n"
-        markdown_text += session_md
-    
-    # Convert markdown to HTML with explicit dark styling
-    html = md.markdown(markdown_text, extensions=['tables', 'fenced_code'])
-    dark_html = f"""
-    <html>
-    <head>
-    <style>
-        body {{ background-color: {UI_PANEL_BG}; color: {UI_TEXT}; font-family: {UI_FONT.split()[0]}; font-size: {UI_FONT.split()[-1]}; margin: 0; padding: 0; }}
+
+    text = get_help_markdown() + _session_series_md(engine)
+    html = md.markdown(text, extensions=['tables', 'fenced_code'])
+    # One stylesheet for both places it is used: the <style> block below, which
+    # the document parses when set, and setDefaultStyleSheet afterwards. UI_FONT
+    # is a ready-made declaration pair ("font-family:...; font-size:...;"), so
+    # it is spliced in as declarations, not as the value of a single property.
+    css = f"""
+        body {{ background-color: {UI_PANEL_BG}; color: {UI_TEXT}; {UI_FONT}
+                margin: 0; padding: 0; }}
         html {{ background-color: {UI_PANEL_BG}; }}
         table {{ border-collapse: collapse; width: 100%; }}
         th, td {{ border: 1px solid {UI_BORDER}; padding: 4px 8px; }}
         th {{ background-color: {UI_BORDER}; color: {UI_TEXT_STRONG}; }}
+        h2 {{ color: {UI_TEXT_STRONG}; }}
         code {{ background-color: {UI_BORDER}; color: {UI_TEXT_STRONG}; padding: 2px 4px; border-radius: 3px; }}
         pre {{ background-color: {UI_BORDER}; color: {UI_TEXT}; padding: 8px; overflow: auto; }}
         a {{ color: {UI_TEXT_STRONG}; }}
-    </style>
-    </head>
-    <body>{html}</body>
-    </html>
     """
+    dark_html = f"<html><head><style>{css}</style></head>" \
+                f"<body>{html}</body></html>"
     browser.setHtml(dark_html)
     # Force dark background on the viewport and document
     browser.setStyleSheet(f"""
@@ -257,28 +248,15 @@ def build_dialog(engine, parent=None, debounce_ms=250):
     pal.setColor(QPalette.Base, QColor(UI_PANEL_BG))
     pal.setColor(QPalette.Text, QColor(UI_TEXT))
     browser.viewport().setPalette(pal)
-    browser.viewport().setAutoFillBackground(True)
-    
-    # Also set the document's default style sheet
-    doc = browser.document()
-    doc.setDefaultStyleSheet(f"""
-        body {{ background-color: {UI_PANEL_BG}; color: {UI_TEXT}; font-family: {UI_FONT.split()[0]}; font-size: {UI_FONT.split()[-1]}; margin: 0; padding: 0; }}
-        html {{ background-color: {UI_PANEL_BG}; }}
-        table {{ border-collapse: collapse; width: 100%; }}
-        th, td {{ border: 1px solid {UI_BORDER}; padding: 4px 8px; }}
-        th {{ background-color: {UI_BORDER}; color: {UI_TEXT_STRONG}; }}
-        code {{ background-color: {UI_BORDER}; color: {UI_TEXT_STRONG}; padding: 2px 4px; border-radius: 3px; }}
-        pre {{ background-color: {UI_BORDER}; color: {UI_TEXT}; padding: 8px; overflow: auto; }}
-        a {{ color: {UI_TEXT_STRONG}; }}
-    """)
-    
+    browser.document().setDefaultStyleSheet(css)
+
     layout.addWidget(browser)
     dlg.help_view = browser  # for tests
-    
+
     # Dark stylesheet matching the main window
     stylesheet = (
         "QDialog{{ background:{0}; }}"
-        "h2{{ color:{3}; }}"
+        "h2{{ color:{4}; }}"
         "code{{ color:{4}; }}"
         "QPushButton{{ background:{0}; color:{1}; border:1px solid {2}; border-radius:3px; {3} }}"
         "QPushButton:hover{{ background:#2b3a55; }}"
@@ -286,12 +264,7 @@ def build_dialog(engine, parent=None, debounce_ms=250):
         "QScrollBar::handle:vertical{{ background:{0}; border-radius:5px; min-height:24px; }}"
         "QScrollBar::add-line, QScrollBar::sub-line{{ height:0; width:0; }}"
         "QScrollBar::add-page, QScrollBar::sub-page{{ background:transparent; }}"
-    ).format(
-        UI_PANEL_BG, UI_TEXT, UI_BORDER, UI_FONT,
-        UI_TEXT_STRONG, UI_TEXT_STRONG,
-        UI_PANEL_BG, UI_TEXT, UI_BORDER_INPUT, UI_FONT, UI_BORDER_INPUT,
-        UI_BORDER_INPUT
-    )
+    ).format(UI_PANEL_BG, UI_TEXT, UI_BORDER, UI_FONT, UI_TEXT_STRONG)
     dlg.setStyleSheet(stylesheet)
     dlg.setObjectName("ruleHelp")
     return dlg

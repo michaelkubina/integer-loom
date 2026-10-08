@@ -266,7 +266,16 @@ class FilterEngine:
         # Named filters live in macros/macros.json, loaded here. The kind is not
         # decoration: a default is immutable, so the registry has to know which
         # is which on every call rather than only at load time.
-        self.macros, self.macro_kind, self.macro_errors = macro_store.load()
+        # A broken store must not look like an empty one, but it must also not
+        # keep the engine from opening: load() raises for an unreadable file,
+        # and the reason -- entry-level drops included -- is reported here the
+        # way series_store's failures are, printed rather than swallowed.
+        try:
+            self.macros, self.macro_kind, store_errors = macro_store.load()
+        except ValueError as exc:
+            self.macros, self.macro_kind, store_errors = {}, {}, [str(exc)]
+        if store_errors:
+            print("macro store: %s" % "; ".join(store_errors))
         # The loader deserialises the factorization once at load; seed the fibre
         # cache from that instead of re-parsing every string here. Popped out of
         # the data dict so a consumer that iterates engine.data (session export,

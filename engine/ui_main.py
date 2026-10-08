@@ -1116,7 +1116,6 @@ class VolumeWindow(QMainWindow):
         self.rule_export_btn.clicked.connect(self._on_export_focus)
         row.addWidget(self.rule_export_btn, 0)
         bar.setFixedWidth(900)
-        self._rule_debounce_ms = self._rule_timer.interval()
         return bar
 
     def _on_store_macro(self):
@@ -1276,8 +1275,7 @@ class VolumeWindow(QMainWindow):
     def _on_rule_help(self):
         """Open the help for the bar, from rule_help's dark dialog."""
         from rule_help import build_dialog
-        build_dialog(self.engine, self,
-                     debounce_ms=self._rule_debounce_ms).exec()
+        build_dialog(self.engine, self).exec()
 
     def _set_rule_status(self, text, ok):
         self.rule_status.setText(text)

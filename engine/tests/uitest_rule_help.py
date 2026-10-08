@@ -26,12 +26,18 @@ from collections import Counter
 
 
 def _light_pixels(img, step=2):
-    """Count near-white pixels, by the same rule the popover style check uses."""
+    """Count near-white surface pixels -- the light-theme page this must not be.
+
+    The bound is the channel minimum, not the average: the darkest decision the
+    rule makes is between UI_TEXT_STRONG (#e8eef7, min channel 232), which dense
+    code and table text paints correctly, and a platform light page (#ffffff /
+    #efefef, measured on an unstyled dialog), which this check exists to catch.
+    """
     c = Counter(img.pixelColor(x, y).name()
                 for y in range(0, img.height(), step)
                 for x in range(0, img.width(), step))
     return sum(n for col, n in c.items()
-               if (lambda rgb: sum(rgb) / 3.0 > 150 and max(rgb) - min(rgb) < 30)(
+               if (lambda rgb: min(rgb) >= 235 and max(rgb) - min(rgb) < 30)(
                    (int(col[1:3], 16), int(col[3:5], 16), int(col[5:7], 16))))
 
 
@@ -44,7 +50,7 @@ def _open_help(win, app):
     separately, by their own signals.
     """
     from rule_help import build_dialog
-    dlg = build_dialog(win.engine, win, debounce_ms=win._rule_debounce_ms)
+    dlg = build_dialog(win.engine, win)
     dlg.show()
     app.processEvents()
     return dlg

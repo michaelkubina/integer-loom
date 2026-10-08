@@ -393,7 +393,7 @@ def load_userdata(path, carrier_n=None, reserved=()):
 
 
 def sanitize_name(name):
-    """A dataset filename stem using the project's dash convention.
+    """A file stem using the project's dash convention.
 
     Spaces become dashes; other non-alphanumeric characters become dashes;
     consecutive dashes are collapsed; leading/trailing dashes are trimmed.

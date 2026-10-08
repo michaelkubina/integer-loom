@@ -191,9 +191,9 @@ def run(ctx):
             "status=%r kind=%r" % (win.rule_status.text(),
                                    win.engine.macro_kind.get("uitest_semiprime_above_100")))
 
-        # A save must not be able to change an engine macro. It writes the
-        # defaults from its own table, so this only fails if save() was wired to
-        # the file's contents instead.
+        # A save must not be able to change an engine macro: it writes the
+        # engine's own registry, and for a default that registry is what
+        # load() read, the app having no operation that edits one.
         written = {e["name"]: e for e in json.loads(
             open(store, encoding="utf-8").read())["macros"]}
         chk("a save re-states every engine macro unchanged",

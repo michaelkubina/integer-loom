@@ -37,6 +37,21 @@ class DatasetError(RuntimeError):
     pass
 
 
+def _ints(df, col, name):
+    """A required integer column, with an empty cell refused.
+
+    A missing cell widens the column to float64, and the int64 cast would then
+    materialise it as INT64_MIN with only a RuntimeWarning -- a sentinel row
+    every downstream filter would treat as a value.
+    """
+    vals = df[col]
+    empty = int(vals.isna().sum())
+    if empty:
+        raise DatasetError("%s: %d empty value(s); integer columns are "
+                           "required" % (name, empty))
+    return vals.to_numpy(dtype=np.int64)
+
+
 def _resolve_column(cols, names):
     for name in names:
         if name in cols:
@@ -150,25 +165,25 @@ def load_dataset(path=None):
     out = {}
 
     ncol = _resolve_column(cols, ["n"])
-    n = df[ncol].to_numpy(dtype=np.int64)
-    out["n"] = n
+    out["n"] = _ints(df, ncol, "n")
 
     kcol = _resolve_column(cols, COLUMN_ALIASES["K"])
     out["K"] = df[kcol].to_numpy(dtype=np.float64)
-    out["K_exact"] = df[kcol.replace("_float", "_exact")].to_numpy(
-        dtype=object
-    ) if (kcol.endswith("_float") and kcol.replace("_float", "_exact") in cols) else out["K"]
+    # K_exact is required, so it is read under its own name: the float K is
+    # not a stand-in for it, and an all-integral column must stay strings or
+    # `K_exact == '0'` would compare int against str and match nothing.
+    out["K_exact"] = df[_resolve_column(cols, ["K_exact"])].astype(str).to_numpy()
 
-    out["Omega"] = df[_resolve_column(cols, ["Omega"])].to_numpy(dtype=np.int64)
-    out["omega"] = df[_resolve_column(cols, ["omega"])].to_numpy(dtype=np.int64)
+    out["Omega"] = _ints(df, _resolve_column(cols, ["Omega"]), "Omega")
+    out["omega"] = _ints(df, _resolve_column(cols, ["omega"]), "omega")
 
     def opt(name, dtype=None, fallback=None):
         col = _resolve_column(cols, [name])
         if col is None:
             return fallback
+        if dtype is np.int64:
+            return _ints(df, col, name)
         vals = df[col]
-        if dtype == bool and vals.dtype == object:
-            vals = vals.map(lambda v: str(v).strip().lower() in ("true", "1", "yes"))
         return vals.to_numpy(dtype=dtype) if dtype is not None else vals.to_numpy(dtype=object)
 
     for key, dtype in (
@@ -224,8 +239,9 @@ def probe(path):
 
     Returns {name, path, rows, size_mb, ok, missing, n_max_known}. `ok` is
     whether the header carries every required column, checked against the same
-    alias table load_dataset uses -- so the picker can say "this file is not a
-    dataset" instead of letting a load fail five seconds in.
+    header parse and alias table load_dataset uses -- a comma split is not
+    enough (an R-style quoted header spells every column with quotes), and the
+    picker must refuse exactly the files a load would refuse, no others.
 
     `n_max_known` stays None: reading it would mean parsing the file, which is
     the expensive part this function exists to avoid.
@@ -237,11 +253,7 @@ def probe(path):
     }
     try:
         out["size_mb"] = p.stat().st_size / (1 << 20)
-        with open(p, "r", encoding="utf-8", errors="replace") as fh:
-            header = fh.readline()
-        if not header.strip():
-            raise ValueError("the file is empty")
-        cols = {c.strip() for c in header.strip().split(",")}
+        cols = set(pd.read_csv(p, nrows=0).columns)
     except Exception as exc:
         out["error"] = "%s: %s" % (type(exc).__name__, exc)
         return out

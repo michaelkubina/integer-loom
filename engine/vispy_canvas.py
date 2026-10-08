@@ -27,7 +27,6 @@ app.use_app("pyside6")
 # channel was painted in the ramp colour regardless of what this said. Fifteen
 # hand-picked RGBA triples that nothing read.
 HIGHLIGHT_COLOR = np.array([1.0, 1.0, 1.0])
-FIBER_COLOR = np.array([0.0, 1.0, 1.0])
 DEFAULT_MARKER_COLOR = np.array([0.75, 0.75, 0.75])
 BACKDROP_COLOR = np.array([0.55, 0.58, 0.62])
 BACKDROP_ALPHA = 0.16
@@ -731,10 +730,8 @@ class VolumeCanvas(SceneCanvas):
         The size boost is what makes the priority legible in a view coloured by
         Omega rather than by channel: there the colours agree, so a strictly
         increasing size by precedence is the only place the ordering shows.
-        fibre > K-fibre > series > neutral.
+        series > neutral.
         """
-        if key == "fiber":
-            return FIBER_COLOR, 1.4
         if key == "neutral":
             return HIGHLIGHT_COLOR, 1.2
         if key.startswith("series:"):

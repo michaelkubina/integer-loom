@@ -908,7 +908,8 @@ def run(engine, data):
     macro_missing = [nm for nm, body in engine.macros.items()
                      if ("<code>%s()</code>" % _esc(nm)) not in html
                      # The body is compared ESCAPED: the help writes it through
-                     # esc(), so `sigma > 2 * n` is in the HTML as
+                     # html.escape when the markdown is converted,
+                     # so `sigma > 2 * n` is in the HTML as
                      # `sigma &gt; 2 * n` and a raw comparison would report two
                      # working macros as missing.
                      or ("<code>%s</code>" % _esc(body)) not in html]
@@ -951,7 +952,7 @@ def run(engine, data):
     hidden = unreachable_columns(engine)
     ck("the help's unreachable list is the carrier minus the namespace",
        hidden == sorted(k for k in engine.data
-                        if k != "n_rows" and k not in ns)
+                        if k not in ns)
        and all(("<code>%s</code>" % h) in html for h in hidden),
        "unreachable=%d %s" % (len(hidden), hidden[:4]))
     ck("the help says how the rule combines with the panels, and names both "
@@ -1817,8 +1818,8 @@ def _series_clipping_works(engine):
 def _ragged_columns(engine):
     """Carrier keys whose length no longer matches the row count.
 
-    filter_engine._append_rows concatenates per key it is handed, so a producer
-    that omits a key leaves that column at its old length and the carrier goes
+    _append_rows used to concatenate per key it was handed, so a producer
+    that omitted a key left that column at its old length and the carrier went
     silently ragged. metrics.metrics_for had lost divisor_entropy and the two
     prime-factor columns to a stale duplicate, which is exactly this shape: the
     key existed, every other row was appended, and only n looked right.

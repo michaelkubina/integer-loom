@@ -31,7 +31,7 @@ A rule is a Python expression evaluated once over the whole column at a time, so
 |-----------|-------|-------|
 | `a == b` `!=` `<` `<=` `>` `>=` | element-wise comparison | the ordinary ones; `==` is exact, on numbers and on text |
 | `a and b` `a or b` `not a` | `<code>&</code> | `<code>|</code>` `<code>~</code>` | on masks, so `and` is not a short circuit |
-| `a in (1, 2, 3)` `not in` | `isin(a, (1, 2, 3))` | a tuple, list or set; parentheses are required |
+| `a in (1, 2, 3)` `not in` | `isin(a, (1, 2, 3))` | any membership test is `isin`, on a literal or a column; a literal needs parentheses |
 | `+ - * / // % **` | arithmetic | element-wise, so `n % 4` is a column of residues |
 | `0.5` `1e6` `'text'` | literals | quote the text; there are no other string types |
 

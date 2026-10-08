@@ -28,10 +28,10 @@ def _wrapping_name(node):
     return node.func.id if _wraps_a_search(node) else "?"
 
 
-# One list, for both phases of ENGINE_TASK.md: a macro may not take a name here
-# (phase 1), and a user-defined column may not either (phase 2). Deriving it
-# beats keeping it, so the column and class halves are computed from the engine
-# and only the language's own function names are written down here.
+# One list, for both the macro registry and user columns: a macro may not take
+# a name here, and a user-defined column may not either. Deriving it beats
+# keeping it, so the column half is computed from the engine and only the
+# language's own function names are written down here.
 RESERVED_RULE_NAMES = frozenset((
     "isin", "in_series", "fibre",
     "len", "abs", "min", "max", "sum", "float", "int",
@@ -174,9 +174,6 @@ def _gcd(a, b):
     return a
 
 
-FIBRE_WILDCARD_MODES = {"starts", "ends", "contains"}
-
-
 def _fibre_pattern(text):
     """A fibre pattern as (prime_or_None, exponent_or_None) tokens.
 
@@ -229,7 +226,6 @@ class FilterEngine:
         self.n_min = int(self.n.min())
         self.n_max = int(self.n.max())
         self.omega_range = int(data["Omega"].max())
-        self.w_max = int(data["omega"].max())
         self._expr_cache = {}
         # Bumped by anything the rule *text* cannot express. `in_series('name')`
         # is a call, not a literal: two different series produce the identical
@@ -258,10 +254,11 @@ class FilterEngine:
         # them. The dense masked column is DERIVED from this and the carrier's n,
         # never the other way round, so every carrier change re-derives it by
         # lookup and cannot leave a column at the old length. That failure is not
-        # hypothetical: _append_rows loops over the keys metrics_for returned,
-        # so a column added by hand kept 99,999 rows while n grew to 100,001,
-        # and every rule naming it then compared mismatched arrays and answered
-        # None -- which reads as "invalid rule" rather than as a broken column.
+        # hypothetical: appending rows used to loop over the keys metrics_for
+        # returned, so a column added by hand kept 99,999 rows while n grew to
+        # 100,001, and every rule naming it then compared mismatched arrays and
+        # answered None -- which reads as "invalid rule" rather than as a broken
+        # column.
         self.user_data = {}
         # Series raw storage: full user-provided integer lists (including out-of-range)
         # so series can be re-clipped when carrier bounds change.
@@ -270,62 +267,28 @@ class FilterEngine:
         # decoration: a default is immutable, so the registry has to know which
         # is which on every call rather than only at load time.
         self.macros, self.macro_kind, self.macro_errors = macro_store.load()
-        self._forget_carrier_caches()
         # The loader deserialises the factorization once at load; seed the fibre
         # cache from that instead of re-parsing every string here. Popped out of
         # the data dict so a consumer that iterates engine.data (session export,
-        # rule help, the ragged-column check) never sees a CSR tuple.
+        # rule help, the ragged-column check) never sees a CSR tuple. The cache
+        # lives for the engine's life: the carrier is never changed in place,
+        # a dataset switch builds a new engine.
         self._fibre_cache = data.pop("factorization_csr", None)
-        # Row index by n, for membership tests that have to be exact. A ray is
-        # a short list of specific integers, so isin over the whole carrier is
-        # both slower and less clear than a dict lookup per term.
-        self._n_index = {int(v): i for i, v in enumerate(self.n)}
-
-    def _append_rows(self, extra):
-        """Extend the carrier with new rows, re-sorted by n, masks rebuilt."""
-        import numpy as _np
-
-        order = _np.argsort(
-            _np.concatenate([self.data["n"], extra["n"]]), kind="stable"
-        )
-        for key in extra:
-            if key == "n_rows":
-                continue
-            cur = self.data[key]
-            merged = cur + extra[key] if isinstance(cur, list) else _np.concatenate([cur, extra[key]])
-            self.data[key] = [merged[i] for i in order] if isinstance(cur, list) else merged[order]
-        self.data["n_rows"] = len(self.data["n"])
-        self.n = self.data["n"]
-        self._n_index = {int(v): i for i, v in enumerate(self.n)}
-        self.n_min = int(self.n.min())
-        self.n_max = int(self.n.max())
-        self.omega_range = int(self.data["Omega"].max())
-        self.w_max = int(self.data["omega"].max())
-        self._realign_user_columns()
-        # Both are keyed on the factorization list, which just changed shape.
-        self._forget_carrier_caches()
-
-    def _forget_carrier_caches(self):
-        """Drop everything derived from the carrier, not from the filter.
-
-        Three caches and one rule: anything computed from self.n or from the
-        factorization column has to be dropped when either of those changes,
-        because its length silently stops matching the row count. That is not a
-        performance concern -- a stale spf/lpf from a smaller carrier compared
-        against a bigger mask raises a broadcast error, or worse, broadcasts
-        happily against a carrier of the same size but different contents.
-
-        Named rather than inlined so the invariant is stated once: anything
-        derived from the carrier goes through here when the carrier changes, so
-        a fourth such cache cannot be added and quietly missed.
-        """
-        self._fibre_cache = None
 
     def _normalise_series(self, name, values):
         name = str(name).strip()
         if not name:
             raise ValueError("series name required")
-        ints = np.array(sorted({int(v) for v in values if int(v) >= 2}), dtype=np.int64)
+        # A fractional 2.7 used to become 2 -- silently selecting an integer
+        # the user never named, which is exactly what a series must not invent.
+        ints = []
+        for v in values:
+            i = int(v)
+            if not isinstance(v, (int, np.integer)) and float(v) != i:
+                raise ValueError("series values must be integers, not %r" % (v,))
+            if i >= 2:
+                ints.append(i)
+        ints = np.array(sorted(set(ints)), dtype=np.int64)
         if not ints.size:
             raise ValueError("no integers to add")
         return name, ints
@@ -392,9 +355,6 @@ class FilterEngine:
         self.series_colors.pop(name, None)
         self.series_visible.pop(name, None)
         self._bump_rule_epoch()
-        self.series_colors.pop(name, None)
-        self.series_visible.pop(name, None)
-        self._bump_rule_epoch()
 
     def series_mask(self, name=None):
         if name not in self.series:
@@ -409,16 +369,19 @@ class FilterEngine:
         so storing them is cheap and switching carrier cannot desynchronise them.
         Refuses a field name a rule already uses: a canonical column, a macro or
         a rule function. Refusing rather than overwriting is the point -- a user
-        dataset never replaces a canonical field.
+        dataset never replaces a canonical field. Re-registering the SAME
+        dataset name is an update, not a collision, and is checked first: its
+        own fields are in the namespace like everyone else's, so the canonical
+        check has to come after them or it would claim a user field is
+        canonical.
         """
         n_values = np.asarray(n_values, dtype=np.int64)
         others = {f for other, (_n, fs) in self.user_data.items() if other != str(name)
                   for f in fs}
+        mine = set(self.user_data.get(str(name), (None, {}))[1])
         for field in columns:
-            if field in self.reserved_rule_names() or field in self.macros:
-                raise ValueError(
-                    "%r is already a name a rule can use. Rename the field; a "
-                    "user dataset never replaces a canonical one." % field)
+            if field in mine:
+                continue
             if field in others:
                 # user_columns is keyed by field name alone, so two datasets
                 # offering the same field would silently share one column, and
@@ -426,6 +389,10 @@ class FilterEngine:
                 raise ValueError(
                     "%r is already a field of another user dataset. Rename it; "
                     "two datasets cannot both provide %r." % (field, field))
+            if field in self.reserved_rule_names() or field in self.macros:
+                raise ValueError(
+                    "%r is already a name a rule can use. Rename the field; a "
+                    "user dataset never replaces a canonical one." % field)
         self.user_data[str(name)] = (n_values,
                                      {f: np.asarray(v) for f, v in columns.items()})
         self._realign_user_columns()
@@ -565,7 +532,7 @@ class FilterEngine:
     def reserved_rule_names(self):
         """Every name a macro or a user column may not take.
 
-        One list, shared by both halves of ENGINE_TASK.md. A shadow is refused
+        One list, shared by macros and user columns. A shadow is refused
         rather than resolved because the failure is silent: a `K` that means
         something else still answers, and answers plausibly, so nothing reports
         the collision except this check.
@@ -745,7 +712,9 @@ class FilterEngine:
         """
         generated, rule = self.describe_focus_parts()
         if not generated:
-            return "nothing selected" if not rule else rule
+            # parts() answers "no filter" when there is nothing at all, so an
+            # empty generated half always comes with a rule beside it.
+            return rule
         return generated + ("  and  " + rule if rule else "")
 
     def describe_focus_parts(self):
@@ -830,17 +799,19 @@ class FilterEngine:
         if isinstance(node, ast.Compare):
             node.left = self._transform(node.left, expand_macros)
             if len(node.ops) == 1 and isinstance(node.ops[0], (ast.In, ast.NotIn)):
-                comp = node.comparators[0]
-                if isinstance(comp, (ast.Tuple, ast.List, ast.Set)):
-                    comp = self._transform(comp, expand_macros)
-                    call = ast.Call(
-                        func=ast.Name(id="isin", ctx=ast.Load()),
-                        args=[node.left, comp],
-                        keywords=[],
-                    )
-                    if isinstance(node.ops[0], ast.NotIn):
-                        call = ast.UnaryOp(op=ast.Invert(), operand=call)
-                    return call
+                # EVERY membership test becomes isin, not just the literal
+                # tuple/list/set: Python's `in` on an array column answers
+                # one positional .any() for the whole rule, so `n in K` selected
+                # everything or nothing instead of asking per row.
+                comp = self._transform(node.comparators[0], expand_macros)
+                call = ast.Call(
+                    func=ast.Name(id="isin", ctx=ast.Load()),
+                    args=[node.left, comp],
+                    keywords=[],
+                )
+                if isinstance(node.ops[0], ast.NotIn):
+                    call = ast.UnaryOp(op=ast.Invert(), operand=call)
+                return call
             ops = []
             comps = []
             for op, comp in zip(node.ops, node.comparators):
@@ -889,7 +860,6 @@ class FilterEngine:
             node.elts = [self._transform(e, expand_macros) for e in node.elts]
             return node
         return node
-        return out
 
     def focus_statistics(self, mask=None):
         """Count, and the min/median/max/mean of each coordinate, over a selection.
@@ -911,11 +881,17 @@ class FilterEngine:
 
         This is deliberately *not* part of the rule language. An aggregate over
         the focus cannot be a term in the expression that defines the focus --
-        see rank_within for why -- so it lives here, on the surface that can be
-        downstream of the filter without being inside it. The caller computes it
-        once per focus change, not per mouse-move.
+        so it lives here, on the surface that can be downstream of the filter
+        without being inside it. The caller computes it once per focus change,
+        not per mouse-move.
+
+        None when focus_mask() is None, i.e. the rule does not parse: there is
+        no selection to summarise, and a count of 0 with the carrier's own
+        medians beside it would be two claims that contradict each other.
         """
         sel = self.focus_mask() if mask is None else np.asarray(mask)
+        if sel is None:
+            return None
         out = {"count": int(np.count_nonzero(sel))}
         for key in self.preset_columns():
             try:
@@ -947,8 +923,8 @@ class FilterEngine:
         describe a language the evaluator no longer speaks, or the reverse.
 
         Values are the real columns, so a caller can read dtype and range. The
-        three lambdas are the named predicates; everything else is a column or a
-        class mask.
+        two lambdas are the named predicates; everything else is a column,
+        canonical or user-defined.
         """
         d = self.data
         ns = {
@@ -991,21 +967,24 @@ class FilterEngine:
             tree = self._transform(tree)
             ast.fix_missing_locations(tree)
             result = eval(compile(tree, "<rule>", "eval"), dict(RULE_NAMESPACE), ns)
+            # filled(False) before asarray, because asarray on a MaskedArray
+            # DROPS the mask and hands back the underlying data -- every absent
+            # row would then read as whatever filler the column carried. Filling
+            # False is the only safe default: an absent value satisfies no
+            # condition, including the negation of one.
+            arr = np.asarray(np.ma.filled(result, False))
+            if arr.dtype == bool:
+                mask = arr
+            elif np.issubdtype(arr.dtype, np.number):
+                mask = (arr != 0).astype(bool)
+            else:
+                return None
+            # Shaping lives inside the try: a result of the wrong shape (a
+            # column of columns, a ragged list) used to raise out of here,
+            # past the callers that only expect None or a mask.
+            mask = np.broadcast_to(mask, (len(self.n),)).copy()
         except Exception:
             return None
-        # filled(False) before asarray, because asarray on a MaskedArray DROPS
-        # the mask and hands back the underlying data -- every absent row would
-        # then read as whatever filler the column carried. Filling False is the
-        # only safe default: an absent value satisfies no condition, including
-        # the negation of one.
-        arr = np.asarray(np.ma.filled(result, False))
-        if arr.dtype == bool:
-            mask = arr
-        elif np.issubdtype(arr.dtype, np.number):
-            mask = (arr != 0).astype(bool)
-        else:
-            return None
-        mask = np.broadcast_to(mask, (len(self.n),)).copy()
         self._expr_cache[key] = mask
         return mask
 
@@ -1150,7 +1129,7 @@ class FilterEngine:
     def color_count_max(self):
         """Highest value the chosen count reaches, i.e. the ramp's extent.
 
-        Not the axis extent and not omega_range/w_max: those drive the level
+        Not the axis extent and not omega_range: that drives the level
         pickers, and this drives only how many colours the ramp has.
         """
         return int(self.data[self.color_count_key()].max())
@@ -1165,11 +1144,10 @@ class FilterEngine:
         """The carrier's flattened factorization as CSR (offsets, primes, exps).
 
         Built by the loader, which deserialises the on-disk strings once at
-        load; this accessor only holds that cached CSR and rebuilds it from the
-        merged factorization strings after a merge. Returned as CSR (offsets
-        into one flat prime/exponent pair list) rather than a dict per row, so
-        a 100k-row carrier stays a few MB of numpy instead of 100k python
-        objects.
+        load; this accessor only holds that cached CSR. Returned as CSR
+        (offsets into one flat prime/exponent pair list) rather than a dict per
+        row, so a 100k-row carrier stays a few MB of numpy instead of 100k
+        python objects.
         """
         if self._fibre_cache is None:
             self._fibre_cache = build_fibre_csr(self.data["factorization"])
@@ -1277,17 +1255,9 @@ class FilterEngine:
 
         Every axis key is a column now -- M1 and M2 are stored, Omega is read
         under its own name and the separator view's x is M1 -- so there is no
-        synthesis to dispatch on; the only special case left is K, whose closure
-        kept the eager-conversion cost away from the keys that never use it.
+        synthesis to dispatch on and no special case to take.
         """
-        d = self.data
-
-        def k():
-            return np.asarray(d["K"], dtype=np.float64)
-
-        if key == "K":
-            return k()
-        return np.asarray(d[key], dtype=np.float64)
+        return np.asarray(self.data[key], dtype=np.float64)
 
     def set_preset(self, idx):
         idx = int(idx)

@@ -110,17 +110,6 @@ def get_help_markdown() -> str:
     return HELP_PATH.read_text(encoding="utf-8")
 
 
-def get_help_html() -> str:
-    """Load and convert markdown to HTML for Qt display."""
-    import markdown
-    return markdown.markdown(get_help_markdown(), extensions=['tables', 'fenced_code'])
-
-
-def esc(text):
-    return (str(text).replace("&", "&").replace("<", "<")
-            .replace(">", ">"))
-
-
 def kind_of(value):
     """How a name reads in a rule, derived from the value the engine holds."""
     import numpy as np
@@ -189,32 +178,10 @@ def undocumented_names(engine):
     )
 
 
-def _macro_subject(body):
-    """The COLUMN_DOCS key a macro body is about, for its help row.
-
-    The three abundance macros are relations on sigma, and COLUMN_DOCS describes
-    sigma rather than each relation, so they share one entry. A body naming no
-    documented column gets None and the row reads as a generic named filter.
-    """
-    import ast
-    for node in ast.walk(ast.parse(body, mode="eval")):
-        if isinstance(node, ast.Name) and node.id in COLUMN_DOCS:
-            return node.id
-    return None
-
-
 def unreachable_columns(engine):
     """Carrier columns no rule can name: the carrier minus the namespace."""
     ns = engine.rule_namespace()
-    return sorted(k for k in engine.data if k != "n_rows" and k not in ns)
-
-
-def _table(header, rows):
-    cells = "".join("<th%s>%s</th>" % (w, h) for w, h in header)
-    body = "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % c for c in r)
-                   for r in rows)
-    return ("<table width='100%' cellspacing='0' cellpadding='3'><tr>"
-            + cells + "</tr>" + body + "</table>")
+    return sorted(k for k in engine.data if k not in ns)
 
 
 def build_html(engine, debounce_ms=250):
@@ -233,7 +200,7 @@ def build_html(engine, debounce_ms=250):
 
 
 def build_dialog(engine, parent=None, debounce_ms=250):
-    """Compatibility shim: return a QDialog with markdown help for tests."""
+    """The help dialog: markdown rendered dark, built for this session."""
     from PySide6.QtWidgets import QDialog, QTextBrowser, QVBoxLayout
     from PySide6.QtGui import QPalette, QColor
     from ui_main import (UI_BORDER, UI_BORDER_INPUT, UI_FONT, UI_PANEL_BG,
@@ -277,22 +244,32 @@ def build_dialog(engine, parent=None, debounce_ms=250):
     </html>
     """
     browser.setHtml(dark_html)
-    # Force dark background on the viewport
+    # Force dark background on the viewport and document
+    browser.setStyleSheet(f"""
+        QTextBrowser {{
+            background-color: {UI_PANEL_BG};
+            color: {UI_TEXT};
+        }}
+    """)
+    browser.viewport().setStyleSheet(f"background-color: {UI_PANEL_BG};")
     browser.viewport().setAutoFillBackground(True)
     pal = browser.viewport().palette()
     pal.setColor(QPalette.Base, QColor(UI_PANEL_BG))
     pal.setColor(QPalette.Text, QColor(UI_TEXT))
     browser.viewport().setPalette(pal)
     browser.viewport().setAutoFillBackground(True)
-    # Also set stylesheet on the browser itself
-    browser.setStyleSheet(f"""
-        QTextBrowser {{
-            background-color: {UI_PANEL_BG};
-            color: {UI_TEXT};
-        }}
-        QTextBrowser > QWidget {{
-            background-color: {UI_PANEL_BG};
-        }}
+    
+    # Also set the document's default style sheet
+    doc = browser.document()
+    doc.setDefaultStyleSheet(f"""
+        body {{ background-color: {UI_PANEL_BG}; color: {UI_TEXT}; font-family: {UI_FONT.split()[0]}; font-size: {UI_FONT.split()[-1]}; margin: 0; padding: 0; }}
+        html {{ background-color: {UI_PANEL_BG}; }}
+        table {{ border-collapse: collapse; width: 100%; }}
+        th, td {{ border: 1px solid {UI_BORDER}; padding: 4px 8px; }}
+        th {{ background-color: {UI_BORDER}; color: {UI_TEXT_STRONG}; }}
+        code {{ background-color: {UI_BORDER}; color: {UI_TEXT_STRONG}; padding: 2px 4px; border-radius: 3px; }}
+        pre {{ background-color: {UI_BORDER}; color: {UI_TEXT}; padding: 8px; overflow: auto; }}
+        a {{ color: {UI_TEXT_STRONG}; }}
     """)
     
     layout.addWidget(browser)

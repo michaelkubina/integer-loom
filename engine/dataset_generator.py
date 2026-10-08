@@ -281,9 +281,10 @@ def selftest(spf, max_n):
         return p >= 2 and n % p == 0 and not any(n % q == 0
                                                  for q in range(2, min(p, 60)))
 
-    viol = [n for n in range(2, 20001) if not _is_spf(n)]
+    # The sweep cannot reach past the sieve: spf only has max_n+1 entries.
+    viol = [n for n in range(2, min(20001, len(spf))) if not _is_spf(n)]
     check("sieve is a true smallest-prime-factor", not viol,
-          "%d violations in 2..20000" % len(viol))
+          "%d violations in 2..%d" % (len(viol), min(20000, len(spf) - 1)))
     check("smallest/largest prime factor agree with the sieve",
           all(int(s) == int(spf[int(n)])
               and int(l) == max(p for p, _ in factor_exps(int(n), spf))
@@ -296,17 +297,21 @@ def selftest(spf, max_n):
     )
     check("prime factorization is ascending", order_ok)
 
+    # Like GOLDEN_K below, only the pins inside this range exist in df: the
+    # lookup indexes a row that was never generated otherwise.
     m1_golden = {12: 2.4849066497880004, 1000: 6.907755278982137,
                  65536: 11.090354888959125, 997: 6.904750769961838}
-    m1_bad = [n for n, g in m1_golden.items()
+    m1_pins = {n: g for n, g in m1_golden.items() if n <= max_n}
+    m1_bad = [n for n, g in m1_pins.items()
               if abs(float(df.loc[df["n"] == n, "M1"].iloc[0]) - g) > 1e-12]
-    check("golden M1 pairs (%d pins)" % len(m1_golden), not m1_bad,
+    check("golden M1 pairs (%d pins)" % len(m1_pins), not m1_bad,
           "mismatch at %s" % m1_bad)
     m2_golden = {12: 2.167854988648985, 1000: 9.212230223695308,
                  65536: 7.687248222691222}
-    m2_bad = [n for n, g in m2_golden.items()
+    m2_pins = {n: g for n, g in m2_golden.items() if n <= max_n}
+    m2_bad = [n for n, g in m2_pins.items()
               if abs(float(df.loc[df["n"] == n, "M2"].iloc[0]) - g) > 1e-12]
-    check("golden M2 pairs (%d pins)" % len(m2_golden), not m2_bad,
+    check("golden M2 pairs (%d pins)" % len(m2_pins), not m2_bad,
           "mismatch at %s" % m2_bad)
 
     # Only the pins inside this range exist in df. Comparing against the whole
@@ -318,13 +323,16 @@ def selftest(spf, max_n):
     check("golden K_exact pairs (%d pins)" % len(pins), not nmiss,
           "mismatch at %s" % nmiss)
 
-    posk = (df["K_float"] > 0).sum()
-    check("positive K = %d" % EXPECTED_COUNTS["positive_K"],
-          posk == EXPECTED_COUNTS["positive_K"], "(got %d)" % int(posk))
+    # A count over 2..N depends on N, so 921501 only means anything at 10^6 --
+    # the same reason the sample-size check above is gated.
+    if max_n == MAX:
+        posk = (df["K_float"] > 0).sum()
+        check("positive K = %d" % EXPECTED_COUNTS["positive_K"],
+              posk == EXPECTED_COUNTS["positive_K"], "(got %d)" % int(posk))
 
     # structural self-consistency spot checks on a deterministic sample
     rng = random.Random(1234)
-    idx = rng.sample(range(len(df)), 1500)
+    idx = rng.sample(range(len(df)), min(1500, len(df)))
     bad = 0
     for i in idx:
         nn = int(df["n"].iloc[i])
@@ -349,6 +357,9 @@ def main(argv=None):
     ap.add_argument("--max", type=int, default=MAX, help="exhaustive range end")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args(argv)
+
+    if args.max < START:
+        ap.error("--max must be >= %d (a dataset is exactly n = 2..N)" % START)
 
     spf = build_spf(args.max)
 

@@ -1274,20 +1274,10 @@ class VolumeWindow(QMainWindow):
             pass
 
     def _on_rule_help(self):
-        """Open the help for the bar, loaded from markdown documentation."""
-        from rule_help import get_help_markdown
-        from PySide6.QtWidgets import QTextBrowser, QDialog, QVBoxLayout
-
-        dlg = QDialog(self)
-        dlg.setWindowTitle("Search Bar Help")
-        dlg.resize(880, 680)
-        dlg.setModal(True)
-        layout = QVBoxLayout(dlg)
-        browser = QTextBrowser()
-        browser.setOpenExternalLinks(False)
-        browser.setMarkdown(get_help_markdown())
-        layout.addWidget(browser)
-        dlg.exec()
+        """Open the help for the bar, from rule_help's dark dialog."""
+        from rule_help import build_dialog
+        build_dialog(self.engine, self,
+                     debounce_ms=self._rule_debounce_ms).exec()
 
     def _set_rule_status(self, text, ok):
         self.rule_status.setText(text)
@@ -1331,8 +1321,6 @@ class VolumeWindow(QMainWindow):
             return
         hits = int(m.sum())
         generated, rule = self.engine.describe_focus_parts()
-        if not generated and not rule:
-            generated = "nothing selected"
         tail = ("  and  " + rule if rule else "") + \
                "  ->  %d point%s" % (hits, "" if hits == 1 else "s")
         from PySide6.QtGui import QFontMetrics
@@ -1448,6 +1436,10 @@ class VolumeWindow(QMainWindow):
         try:
             stats = self.engine.focus_statistics()
         except Exception:
+            self.insp_stats.setText("")
+            return
+        if stats is None:
+            # The rule does not parse, so there is no selection to describe.
             self.insp_stats.setText("")
             return
         total = len(self.engine.n)
@@ -2170,10 +2162,7 @@ class VolumeWindow(QMainWindow):
                               "info": info}
 
     def _set_ds_current_label(self, path=None):
-        try:
-            n_rows = int(self.engine.n_rows)
-        except Exception:
-            n_rows = len(self.engine.n)
+        n_rows = len(self.engine.n)
         label = "Open: %s" % (path or self.dataset_path or "the default set")
         self.ds_current.setText("%s\n%d rows, n up to %d"
                                 % (label, n_rows, self.engine.n_max))

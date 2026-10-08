@@ -67,7 +67,7 @@ def export_focus(engine, path, mask=None):
         cols.append((label, np.asarray(engine.axis_column(key))))
     d = engine.data
     for key, val in d.items():
-        if key == "n_rows" or key in seen:
+        if key in seen:
             continue
         cols.append((key, val))
 

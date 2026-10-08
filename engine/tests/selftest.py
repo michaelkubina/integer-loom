@@ -752,7 +752,8 @@ def run(engine, data):
     # the base's, which is exactly the powers of the base: m = prod p^(t*e) and
     # m = (prod p^e)^t = n^t. The exponents are divided by their gcd first, so
     # {2^2, 3^2} names the same ray as {2^1, 3^1} -- the direction, not the scale.
-    from app.core.filter_engine import parse_factorization as _pf, ray_from_fibre as _rff
+    from app.data.dataset_loader import parse_factorization as _pf
+    from app.core.rule_text import ray_from_fibre as _rff
     parses_ok = all(
         _pf(t, allow_braces=True) == want for t, want in (
         ("{2^1, 3^1}", [(2, 1), (3, 1)]),

@@ -154,7 +154,7 @@ def run(engine, data):
        "focus=%d want=%d" % (in_paste, want))
     engine.remove_dataset("pasted")
 
-    from filter_engine import PRESETS
+    from app.core.filter_engine import PRESETS
     preset_ok = True
     detail = ""
     for i, (cols, _labs, _opts) in enumerate(PRESETS):
@@ -299,7 +299,7 @@ def run(engine, data):
          "n_divisor_from_x", "preset_n_derived_axes")
     ) and len(engine.preset_labels_list()) == len(engine.preset_count() * [0]) \
         or len(engine.preset_labels_list()) == 2
-    from filter_engine import PRESETS
+    from app.core.filter_engine import PRESETS
     two_modes = len(PRESETS) == 2
     no_scale_keys = not any(
         key in cols for cols, _l, _o in PRESETS
@@ -356,7 +356,7 @@ def run(engine, data):
     # thin rim in a lighter version of the point's own colour, not to zero and
     # not to the default. Zero was once right and is what let a dense cloud
     # bleed into a single wash. Also pin the point-size scale.
-    from vispy_canvas import (
+    from app.ui.canvas import (
         POINT_SIZE_DEFAULT_INDEX as _PSI,
         POINT_SIZE_STEPS as _PSS,
         VolumeCanvas as _VC,
@@ -379,13 +379,13 @@ def run(engine, data):
     # thin lighter rim was tried here and reverted -- it separated overlapping
     # points but read as a halo, so the constant is the place to change if the
     # wash ever comes back.
-    from vispy_canvas import POINT_EDGE_WIDTH as _PEW
+    from app.ui.canvas import POINT_EDGE_WIDTH as _PEW
     none_ok = (fake.kw.get("edge_width") == _PEW == 0.0
                and fake.kw.get("edge_color") is None)
     # The rim helper is dormant at width 0, but it is what a re-enabled border
     # would use, so it stays correct rather than rotting: same hue as the fill,
     # lighter, opaque.
-    from vispy_canvas import _lighten, _rim_color
+    from app.ui.canvas import _lighten, _rim_color
     rim_arr = _rim_color(face)
     rim_ok = (rim_arr is not None
               and rim_arr.shape == (len(face), 4)
@@ -557,7 +557,7 @@ def run(engine, data):
     # so equal inputs stay equal and nothing can be nudged apart. _norm
     # only touches _lo and _spn, so the real method can be exercised
     # without standing up a GL canvas.
-    from vispy_canvas import VolumeCanvas as _VC2
+    from app.ui.canvas import VolumeCanvas as _VC2
 
     class _NormHost:
         _lo = np.array([0.0, 0.0, 0.0])
@@ -593,7 +593,7 @@ def run(engine, data):
     # it. Drive the one real builder through both presets and compare the
     # whole payload. format_point needs only self.engine, so it runs against
     # the real method with no GL canvas.
-    from vispy_canvas import VolumeCanvas as _VC3
+    from app.ui.canvas import VolumeCanvas as _VC3
     _FP = _VC3.format_point
 
     class _HoverHost:
@@ -707,14 +707,14 @@ def run(engine, data):
     # The symbol regression that bit us was a glyph name vispy does not know, which
     # raises only at marker construction. There is one symbol now, and it still
     # has to be a name vispy accepts.
-    from vispy_canvas import DEFAULT_MARKER_SYMBOL
+    from app.ui.canvas import DEFAULT_MARKER_SYMBOL
     from vispy.visuals.markers import symbol_shader_values as _SSV
     ck("the marker symbol is one vispy actually accepts",
        DEFAULT_MARKER_SYMBOL in set(_SSV),
        "symbol=%r valid-set=%d" % (DEFAULT_MARKER_SYMBOL, len(_SSV)))
 
     # The colour ramp is a pure function of Omega, so it needs no GL.
-    from vispy_canvas import omega_color_table as _OCT
+    from app.ui.canvas import omega_color_table as _OCT
     om_i = np.asarray(data["Omega"], dtype=np.int64)
     z_max = int(om_i.max())
     table = _OCT(z_max)
@@ -752,7 +752,7 @@ def run(engine, data):
     # the base's, which is exactly the powers of the base: m = prod p^(t*e) and
     # m = (prod p^e)^t = n^t. The exponents are divided by their gcd first, so
     # {2^2, 3^2} names the same ray as {2^1, 3^1} -- the direction, not the scale.
-    from filter_engine import parse_factorization as _pf, ray_from_fibre as _rff
+    from app.core.filter_engine import parse_factorization as _pf, ray_from_fibre as _rff
     parses_ok = all(
         _pf(t, allow_braces=True) == want for t, want in (
         ("{2^1, 3^1}", [(2, 1), (3, 1)]),
@@ -862,7 +862,7 @@ def run(engine, data):
     # A help screen that lies is worse than none, and the way it lies is by
     # omission: a column added to the loader and not to the help. So these
     # check the help against the engine rather than against a transcript of it.
-    from rule_help import (COLUMN_DOCS, EXAMPLES, SESSION_DEPENDENT,
+    from app.ui.rule_help import (COLUMN_DOCS, EXAMPLES, SESSION_DEPENDENT,
                            FUNCTION_DOCS, build_html,
                            rule_visible_names, unreachable_columns,
                            undocumented_names)
@@ -881,7 +881,7 @@ def run(engine, data):
     # is a bug this module already made once: the Functions table listed the
     # three engine predicates and claimed to be the whole list, while isin, abs
     # and the rest -- the ones a reader actually reaches for -- were absent.
-    from rule_help import function_names
+    from app.ui.rule_help import function_names
     funcs = function_names(engine)
     fn_phantom = sorted(k for k in FUNCTION_DOCS if k not in funcs)
     ck("every function the help lists is really callable in a rule",
@@ -982,7 +982,7 @@ def run(engine, data):
     _docs = ["README.md", "engine/README.md", "engine/UI_RULES.md",
              "engine/DATASET_SCHEMA.md"]
     _found = [d for d in _docs if (_root / d).exists()]
-    _src = sorted(_root.glob("engine/*.py"))
+    _src = [_root / "engine/main.py"] + sorted(_root.glob("engine/app/**/*.py"))
     _blob = "\n".join(p.read_text() for p in _src)
 
     # Check names, harvested from the ck()/chk() first argument rather than
@@ -1282,7 +1282,7 @@ def run(engine, data):
     # The nine live in macros/macros.json and are read back from it here, so this
     # check is against what the store actually holds rather than against a
     # constant that could have drifted from it.
-    from macro_store import load as load_macros
+    from app.data.macro_store import load as load_macros
     _store, _kind, _store_errors = load_macros()
     _defaults = sorted(n for n, k in _kind.items() if k == "default")
     # The integer route to each claim. K is a float that is exactly 0 at primes;
@@ -1523,7 +1523,7 @@ def run(engine, data):
     # so saving cannot be the thing that changes a default.
     import json as _json
     import tempfile as _tempfile
-    import macro_store as _ms
+    from app.data import macro_store as _ms
     _tmp = _tempfile.mkdtemp()
     _path = _tmp + "/macros.json"
     _body_before = dict(engine.macros)
@@ -1585,7 +1585,7 @@ def run(engine, data):
     # series is only ever reached through a call. The bare-name series injection
     # was the one thing that broke it, and a field/series name clash used to be
     # decided by injection order -- silently.
-    from dataset_loader import load_userdata, UserDataError
+    from app.data.dataset_loader import load_userdata, UserDataError
     import pandas as _pd
     import tempfile as _tf
     _ud = _tf.mkdtemp()

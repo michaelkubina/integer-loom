@@ -155,7 +155,7 @@ def run(ctx):
     import json
     import shutil
     import tempfile
-    import macro_store
+    from app.data import macro_store
     tmp = tempfile.mkdtemp(prefix="uitest-macro-")
     store = tmp + "/macros.json"
     shipped_defaults = dict(win.engine.macros)

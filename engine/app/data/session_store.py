@@ -35,7 +35,7 @@ import csv
 import json
 from pathlib import Path
 
-ENGINE_DIR = Path(__file__).resolve().parent
+ENGINE_DIR = Path(__file__).resolve().parents[2]
 SESSION_PATH = ENGINE_DIR / "session.json"
 
 

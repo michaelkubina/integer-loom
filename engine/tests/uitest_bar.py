@@ -12,7 +12,7 @@ def run(ctx):
     bar, cell = ctx.bar, ctx.cell
     from uitest import _has_popover_ancestor
     from PySide6.QtWidgets import QGroupBox, QPushButton, QWidget
-    from ui_main import VIEW_CUBE
+    from app.ui.window import VIEW_CUBE
 
     VIEW_CUBE_NAMES = tuple(VIEW_CUBE)
     # --- the action bar overlays the canvas instead of displacing it --------
@@ -151,7 +151,7 @@ def run(ctx):
     # "Regular" now and "Free-Fly" once the camera is flying. Checked state and
     # label have to agree: a checked button reading "Regular" would be two
     # sources of truth about one thing.
-    from ui_main import VIEW_MODES
+    from app.ui.window import VIEW_MODES
     chk("the mode toggle names the live mode at rest",
         win.mode_toggle.text() == VIEW_MODES[False][0]
         and win.mode_toggle.isChecked() is False

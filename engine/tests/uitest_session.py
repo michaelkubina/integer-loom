@@ -26,8 +26,8 @@ from pathlib import Path
 
 def run(ctx):
     import numpy as np
-    from ui_main import VolumeWindow
-    from vispy_canvas import VolumeCanvas
+    from app.ui.window import VolumeWindow
+    from app.ui.canvas import VolumeCanvas
 
     win, app, chk = ctx.win, ctx.app, ctx.chk
     engine = win.engine
@@ -76,7 +76,7 @@ def run(ctx):
        "%r" % empty_text.replace("\n", " | ")[:90])
 
     # ---- export ------------------------------------------------------------
-    from session_store import export_focus, load_session
+    from app.data.session_store import export_focus, load_session
 
     win.rule_edit.setText("semiprime() and K > 0.2")
     app.processEvents()
@@ -145,7 +145,7 @@ def run(ctx):
        doc is not None and doc.get("rule_text") == "semiprime() and K > 0.2",
        "saved rule=%r" % (None if doc is None else doc.get("rule_text")))
     # Restore it into a fresh engine and read it back.
-    from filter_engine import FilterEngine
+    from app.core.filter_engine import FilterEngine
     fresh = FilterEngine(engine.data)
     fresh.set_rule_text(doc["rule_text"])
     chk("what was saved is what a new engine can evaluate",
@@ -217,7 +217,7 @@ def run(ctx):
     # The radius the inspector quotes is the one the picker applies. A default
     # argument is the easy thing to get wrong twice: quoted 14 in the text and
     # 12 in the code is invisible until someone measures a pick.
-    from vispy_canvas import PICK_RADIUS_PX
+    from app.ui.canvas import PICK_RADIUS_PX
     class _Ev:
         pos = (0.0, 0.0)
         press_event = None
@@ -235,7 +235,7 @@ def run(ctx):
 
 def _restore_with(win, doc):
     """Run _restore_session against a doctored document, not the stored one."""
-    import session_store
+    from app.data import session_store
     real = session_store.SESSION_PATH
     tmp = Path(tempfile.mkdtemp(prefix="uitest-restore-"))
     session_store.SESSION_PATH = tmp / "session.json"

@@ -12,9 +12,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from dataset_loader import sanitize_name
+from app.data.dataset_loader import sanitize_name
 
-SERIES_DIR = Path(__file__).resolve().parent / "series"
+SERIES_DIR = Path(__file__).resolve().parents[2] / "series"
 MANIFEST = "manifest.json"
 # The manifest path is resolved from SERIES_DIR at use, not at import, so a test
 # (or a future "open a different store" control) can point the store elsewhere

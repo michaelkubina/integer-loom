@@ -66,7 +66,7 @@ from PySide6.QtWidgets import (
 
 from vispy.util import keys
 
-from vispy_canvas import (
+from app.ui.canvas import (
     PICK_RADIUS_PX,
     POINT_SIZE_DEFAULT_INDEX,
     POINT_SIZE_STEPS,
@@ -1164,7 +1164,7 @@ class VolumeWindow(QMainWindow):
         overwrite the first and both are identifiable later. A rule with
         characters a filename should not carry is flattened, not rejected.
         """
-        from session_store import export_focus
+        from app.data.session_store import export_focus
 
         base = "focus"
         text = (self.rule_edit.text() or "").strip()
@@ -1204,7 +1204,7 @@ class VolumeWindow(QMainWindow):
         must still leave a window that opens. Nothing here may raise, and nothing
         half-applies.
         """
-        from session_store import load_session
+        from app.data.session_store import load_session
 
         doc = load_session()
         if not doc:
@@ -1260,7 +1260,7 @@ class VolumeWindow(QMainWindow):
     def _save_session(self):
         """Record the query and view state. Never raises; a session is a nicety."""
         try:
-            from session_store import save_session
+            from app.data.session_store import save_session
             save_session(self.engine, {
                 "dataset": self.dataset_path or "",
                 # Which user datasets were applied. The files are found by
@@ -1274,7 +1274,7 @@ class VolumeWindow(QMainWindow):
 
     def _on_rule_help(self):
         """Open the help for the bar, from rule_help's dark dialog."""
-        from rule_help import build_dialog
+        from app.ui.rule_help import build_dialog
         build_dialog(self.engine, self).exec()
 
     def _set_rule_status(self, text, ok):
@@ -1849,7 +1849,7 @@ class VolumeWindow(QMainWindow):
 
     def _read_catalog(self):
         """Rescan engine/series/ and rebuild the catalog list."""
-        from series_store import catalog, SERIES_DIR
+        from app.data.series_store import catalog, SERIES_DIR
         for row in self.catalog_rows.values():
             self._destroy_row(self.catalog_dyn, row["row"])
         self.catalog_rows = {}
@@ -1919,7 +1919,7 @@ class VolumeWindow(QMainWindow):
             "name": name}
 
     def _load_catalog_entry(self, name):
-        from series_store import catalog, read_integers
+        from app.data.series_store import catalog, read_integers
         for r in catalog():
             if r["name"] != name:
                 continue
@@ -1941,7 +1941,7 @@ class VolumeWindow(QMainWindow):
         return False
 
     def _delete_catalog_entry(self, name, filename):
-        from series_store import SERIES_DIR
+        from app.data.series_store import SERIES_DIR
         answer = QMessageBox.question(
             self, "Delete set",
             "Delete %s from the folder?\n\nThis removes the file. It cannot be "
@@ -1989,7 +1989,7 @@ class VolumeWindow(QMainWindow):
         only controls are Read folder and the checkbox per file, and a refusal
         says what was wrong with the file rather than offering to fix it.
         """
-        from dataset_loader import USERDATA_DIR
+        from app.data.dataset_loader import USERDATA_DIR
 
         title = QLabel("Your datasets  —  n plus your own fields")
         title.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
@@ -2017,7 +2017,7 @@ class VolumeWindow(QMainWindow):
 
     def _read_userdata(self):
         """Rescan engine/userdata/ and rebuild the checkbox rows."""
-        from dataset_loader import list_userdata
+        from app.data.dataset_loader import list_userdata
         for row in self.ud_rows.values():
             self._destroy_row(self._ud_layout, row["row"])
         self.ud_rows = {}
@@ -2066,7 +2066,7 @@ class VolumeWindow(QMainWindow):
         the count is stated rather than left to be discovered by a rule returning
         nothing.
         """
-        from dataset_loader import load_userdata, UserDataError
+        from app.data.dataset_loader import load_userdata, UserDataError
 
         name = Path(path).stem
         try:
@@ -2095,7 +2095,7 @@ class VolumeWindow(QMainWindow):
 
     def _read_datasets(self):
         """Rescan the dataset folder, validate each file, apply the name rule."""
-        from dataset_loader import list_datasets, sanitize_name, DATASETS_DIR
+        from app.data.dataset_loader import list_datasets, sanitize_name, DATASETS_DIR
         for row in self.ds_rows.values():
             self._destroy_row(self.ds_dyn, row["row"])
         self.ds_rows = {}
@@ -2174,7 +2174,7 @@ class VolumeWindow(QMainWindow):
         a column may name integers the smaller carrier does not carry, and
         those are dropped and reported rather than materialised.
         """
-        from dataset_loader import load_dataset
+        from app.data.dataset_loader import load_dataset
         if getattr(self, "_loading", False):
             self.ds_status.setText("Already loading a dataset.")
             return False
@@ -2189,7 +2189,7 @@ class VolumeWindow(QMainWindow):
             self._set_busy(False)
             self.ds_status.setText("Could not load %s: %s" % (Path(path).name, exc))
             return False
-        from filter_engine import FilterEngine
+        from app.core.filter_engine import FilterEngine
         engine = FilterEngine(data)
         self.rebind(engine)
         self.dataset_path = path
@@ -2446,7 +2446,7 @@ class VolumeWindow(QMainWindow):
 
     def _save_series(self, silent=False):
         try:
-            from series_store import save
+            from app.data.series_store import save
 
             n = save(self.engine)
             if not silent:
@@ -2458,7 +2458,7 @@ class VolumeWindow(QMainWindow):
 
     def _load_series(self):
         try:
-            from series_store import load
+            from app.data.series_store import load
 
             before = set(self.engine.series)
             n = load(self.engine)

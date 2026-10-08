@@ -46,13 +46,13 @@ $M_1 = \ln n$ so that $\exp(M_1) = n$ reconstructs the carrier.
 | path | contents |
 | --- | --- |
 | `main.py` | entry point and argument parsing |
-| `ui_main.py` | window, view modes, control wiring |
-| `vispy_canvas.py` | the 3-D scene |
-| `filter_engine.py` | boolean mask layers |
-| `dataset_generator.py`, `dataset_loader.py` | where a row is computed (`core_row`), and its inverse |
-| `series_store.py` | named sets, as text so membership re-derives |
-| `macro_store.py`, `macros/` | named filters: the engine's eight, fixed, and yours |
-| `session_store.py` | session persistence |
+| `app/ui/window.py` | window, view modes, control wiring |
+| `app/ui/canvas.py` | the 3-D scene |
+| `app/core/filter_engine.py` | boolean mask layers |
+| `app/data/dataset_generator.py`, `app/data/dataset_loader.py` | where a row is computed (`core_row`), and its inverse |
+| `app/data/series_store.py` | named sets, as text so membership re-derives |
+| `app/data/macro_store.py`, `macros/` | named filters: the engine's eight, fixed, and yours |
+| `app/data/session_store.py` | session persistence |
 | `tests/selftest.py`, `tests/uitest.py`, `tests/uitest_*.py` | the headless suite, the UI test entry point, and its 13 per-area modules |
 | `datasets/` | the canonical carriers, symlinked as [`datasets/`](../datasets) |
 | `userdata/` | your own fields, keyed by `n`; tick a file to use its columns |

@@ -18,7 +18,7 @@ A(p^a) = 1 + 1/p - 1/p^(a+1)  and  B(p^a) = (p + a(p-1))/p:
 RULE: a dataset is exactly n = 2..N.  No rows above N, row count always N-1.
 
 Usage:
-    python dataset_generator.py [--out PATH] [--max N] [--selftest]
+    python app/data/dataset_generator.py [--out PATH] [--max N] [--selftest]
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ import pandas as pd
 
 START = 2
 MAX = 1_000_000
-DEFAULT_OUT = Path(__file__).resolve().parent / "datasets" / "spectral_geometry_dataset_1_000_000.csv"
+DEFAULT_OUT = Path(__file__).resolve().parents[2] / "datasets" / "spectral_geometry_dataset_1_000_000.csv"
 
 COLUMNS = [
     "n", "K_exact", "K_float", "Omega", "omega",

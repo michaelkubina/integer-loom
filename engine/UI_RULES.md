@@ -1,6 +1,6 @@
 # Engine UI rules
 
-Scope: everything under `engine/` — `ui_main.py`, `main.py`, `vispy_canvas.py`, the
+Scope: everything under `engine/` — `app/ui/window.py`, `main.py`, `app/ui/canvas.py`, the
 popovers, the action bar, the inspector, the rule field. Not the notebooks, not the
 figures. There is no other UI in this project, so the engine is the whole interface.
 
@@ -18,7 +18,7 @@ its rationale are never stated twice.
 ## 1. One font, one size, and it is the inspector's
 
 - One family and one size for the entire engine UI, declared once as `UI_FONT_FAMILY`
-  and `UI_FONT_PT` in `engine/ui_main.py`, set by the inspector. Nothing gets a
+  and `UI_FONT_PT` in `engine/app/ui/window.py`, set by the inspector. Nothing gets a
   different typeface, and nothing gets a proportional face "just for a heading".
 - The family is the generic name `monospace`, never a concrete family.
 - The size is 8pt everywhere, including the bar.
@@ -34,7 +34,7 @@ its rationale are never stated twice.
 
 ## 2. One palette, and it is dark
 
-- Every colour is a token in `ui_main.py`. There are no colour literals in the chrome,
+- Every colour is a token in `app/ui/window.py`. There are no colour literals in the chrome,
   and the panel background is a single value used by every frame, popover, bar and
   overlay.
 - Text is always a light tint of the panel:
@@ -91,7 +91,7 @@ which is fine for a click test.
 
 ## 5. One mouse schema, and it is declared
 
-Written once as `MOUSE_SCHEMA` in `ui_main.py`:
+Written once as `MOUSE_SCHEMA` in `app/ui/window.py`:
 
 | input | action | what it moves |
 |---|---|---|
@@ -242,7 +242,7 @@ from the outside.
 
 | control | why it was dead | what replaced it |
 |---|---|---|
-| `√K` toggle | A two-radio cluster re-expressing Y as `sqrt(K)`. `sqrt` is strictly increasing, so it preserved the rank order of every point and mapped all 99 colliding K values to the same 99 colliding points: it could not reveal structure that was not already visible. What it did do was compress the Omega layers the engine stratifies on, by 17–49% for every Omega ≥ 4 | Nothing. `axis_column("K")` is now the raw statistic that `ui_main` and `vispy_canvas` both read, and the `K`/`K_raw` split it forced is gone |
+| `√K` toggle | A two-radio cluster re-expressing Y as `sqrt(K)`. `sqrt` is strictly increasing, so it preserved the rank order of every point and mapped all 99 colliding K values to the same 99 colliding points: it could not reveal structure that was not already visible. What it did do was compress the Omega layers the engine stratifies on, by 17–49% for every Omega ≥ 4 | Nothing. `axis_column("K")` is now the raw statistic that `window` and `canvas` both read, and the `K`/`K_raw` split it forced is gone |
 | `Pan` toggle | It *could* change something, but only something already changed elsewhere: once the mouse schema landed, right-drag panned and `Shift`+left-drag panned, so all the toggle did was re-point the left button at a gesture the schema had already routed — a second place to change one decision, able to contradict the table without the table knowing | §5: right-drag and `Shift`+left-drag |
 | nav `Reset` | The only button that re-fitted *and* kept the current angle, a difference nobody asks for by name. `_on_cube_view` calls `reset_view()` for *every* snap, so any of the four is a way out of a zoom the wheel has made unusable | `Default` covers the remaining case |
 | `M₃` column and its inspector line | Never an axis of any view, so the "retained" line was a moment nothing read, displayed under a label explaining that nothing read it. Carrying a quantity the view does not use costs work on every hover and invites a reader to believe it matters | `MOMENT_ORDERS = 2` |

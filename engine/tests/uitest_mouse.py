@@ -1,4 +1,4 @@
-"""UI checks: the mouse-button schema (MOUSE_SCHEMA in ui_main; UI_RULES.md section 7).
+"""UI checks: the mouse-button schema (MOUSE_SCHEMA in window.py; UI_RULES.md section 7).
 
 Sliced out of _ui_checks in main.py, which was one 1,285-line function
 holding every concern in the engine. Each module gets the window, the app and a
@@ -10,7 +10,7 @@ def run(ctx):
     import numpy as np
     win, app, chk = ctx.win, ctx.app, ctx.chk
     from uitest import _mouse, _drag, _cam_state
-    # --- the mouse-button schema (MOUSE_SCHEMA in ui_main; UI_RULES.md §7) --
+    # --- the mouse-button schema (MOUSE_SCHEMA in window.py; UI_RULES.md §7) --
     # The buttons are taken from the declared table rather than typed in, so
     # editing the table edits the contract these checks hold instead of
     # quietly making them test a schema the engine no longer has. Each check
@@ -18,7 +18,7 @@ def run(ctx):
     # its gesture did and what it must not have touched: a schema where
     # left-drag also panned, or right-drag also zoomed, would pass a "did
     # something move" test and fails these.
-    from ui_main import (MOUSE_SCHEMA, MOUSE_SCHEMA_BY_BUTTON, ROTATE_DEG_PER_PX,
+    from app.ui.window import (MOUSE_SCHEMA, MOUSE_SCHEMA_BY_BUTTON, ROTATE_DEG_PER_PX,
                          ZOOM_DRAG_PER_PX, ZOOM_NOTCH, ZOOM_SCALE_MAX,
                          ZOOM_SCALE_MIN)
     from vispy.util import keys as vispy_keys

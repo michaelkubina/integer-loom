@@ -80,8 +80,9 @@ See `AGENTS.md` for the rules on working here.
 
 ### `engine/` — the product
 
-26 modules driving a PySide6 + vispy application for exploring the $(M_1, K, M_2)$
-volume.
+A PySide6 + vispy application for exploring the $(M_1, K, M_2)$ volume; the
+code lives under `engine/app/` in three packages: `core/` (the engine),
+`data/` (read/write) and `ui/` (window, canvas, help).
 
 ```
 cd engine
@@ -103,13 +104,13 @@ The pieces:
 | Module | Role |
 | --- | --- |
 | `main.py` | entry point and argument parsing |
-| `ui_main.py` | window, view modes, control wiring |
-| `vispy_canvas.py` | the 3-D scene; mode 0 plots $M_1=\ln n$, mode 1 plots $M_2$ |
-| `filter_engine.py` | boolean mask layers; fifteen default classes from the loader flags, plus lazy cached custom expressions |
-| `dataset_generator.py` / `dataset_loader.py` | the one place a row is computed (`core_row`), and its inverse |
-| `series_store.py` | named integer sets plus colours, under `engine/series/` |
+| `app/ui/window.py` | window, view modes, control wiring |
+| `app/ui/canvas.py` | the 3-D scene; mode 0 plots $M_1=\ln n$, mode 1 plots $M_2$ |
+| `app/core/filter_engine.py` | boolean mask layers; fifteen default classes from the loader flags, plus lazy cached custom expressions |
+| `app/data/dataset_generator.py` / `app/data/dataset_loader.py` | the one place a row is computed (`core_row`), and its inverse |
+| `app/data/series_store.py` | named integer sets plus colours, under `engine/series/` |
 
-| `session_store.py` | session persistence |
+| `app/data/session_store.py` | session persistence |
 | `tests/selftest.py`, `tests/uitest.py`, `tests/uitest_*.py` | the headless suite, the UI test entry point, and its 13 per-area modules |
 
 Two invariants the test suite pins, worth knowing before changing anything: the
@@ -160,7 +161,7 @@ of them with the generator, which takes the output path and the range end:
 
 ```
 cd engine
-../.venv/bin/python dataset_generator.py --out ../datasets/spectral_geometry_dataset_10k.csv --max 10000
+../.venv/bin/python app/data/dataset_generator.py --out ../datasets/spectral_geometry_dataset_10k.csv --max 10000
 ```
 
 `interactive_visualization/` is the only consumer that reads this folder directly.

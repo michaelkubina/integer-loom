@@ -45,7 +45,7 @@ def _drag(pos=(400.0, 300.0)):
 
 
 def run(ctx):
-    from vispy_canvas import PICK_RADIUS_PX
+    from app.ui.canvas import PICK_RADIUS_PX
 
     win, chk = ctx.win, ctx.chk
     canvas = win.canvas

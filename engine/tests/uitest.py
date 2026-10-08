@@ -77,9 +77,9 @@ def run(engine):
     from PySide6.QtWidgets import QApplication
     import atexit
 
-    import session_store
-    from ui_main import VolumeWindow, apply_ui_font
-    from vispy_canvas import VolumeCanvas
+    from app.data import session_store
+    from app.ui.window import VolumeWindow, apply_ui_font
+    from app.ui.canvas import VolumeCanvas
 
     app = QApplication.instance() or QApplication([])
     apply_ui_font(app)

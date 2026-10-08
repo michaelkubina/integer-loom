@@ -51,7 +51,7 @@ carries.
 | `spectral_geometry_dataset_1_000_000.csv` | 10^6 | 999,999 | `[locked]` |
 
 The `n = 2..N` rule is enforced by the generator's own selftest
-(`dataset_generator.py --selftest`), which asserts the row count, the range and
+(`app/data/dataset_generator.py --selftest`), which asserts the row count, the range and
 contiguity.
 
 ## 2. Standard fields

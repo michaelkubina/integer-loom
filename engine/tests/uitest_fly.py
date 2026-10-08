@@ -22,7 +22,7 @@ def run(ctx):
     # volume by ~81 degrees from the view the user had just chosen. Asserted as
     # *the same axis* rather than a hard-coded vector, so a deliberate change to
     # FLY_UP has to be made in both cameras or not at all.
-    from vispy_canvas import FLY_UP, FLY_UP_AXIS
+    from app.ui.canvas import FLY_UP, FLY_UP_AXIS
     tt_up = np.asarray(win.canvas.turntable._get_dim_vectors()[0], dtype=float)
     win.mode_toggle.setChecked(True)
     app.processEvents()
@@ -165,7 +165,7 @@ def run(ctx):
     # The mode keys. F11 and the button are the same action by construction
     # (the key calls the button), so this only has to prove the key reaches it
     # and that Escape leaves free-fly before anything else claims it.
-    from ui_main import (FLY_HINT_TEXT, MODE_EXIT_KEY, MODE_EXIT_KEY_HELP,
+    from app.ui.window import (FLY_HINT_TEXT, MODE_EXIT_KEY, MODE_EXIT_KEY_HELP,
                          MODE_TOGGLE_KEY, MODE_TOGGLE_KEY_HELP, VIEW_MODES)
     win.mode_toggle.setChecked(False)
     app.processEvents()

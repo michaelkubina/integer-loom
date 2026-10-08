@@ -36,13 +36,13 @@ def main(argv=None):
     # The tests live in tests/ but import each other, and the engine, by
     # top-level name, so that directory has to be importable as well.
     sys.path.insert(0, str(_here / "tests"))
-    from dataset_loader import load_dataset
-    from filter_engine import FilterEngine
+    from app.data.dataset_loader import load_dataset
+    from app.core.filter_engine import FilterEngine
 
     csv_path = Path(args.csv)
     explicit = args.csv != str(default_csv)
     if args.generate or not csv_path.exists():
-        from dataset_generator import main as gen_main
+        from app.data.dataset_generator import main as gen_main
         if explicit:
             print("dataset not found (%s); running full generator..." % csv_path)
             ok = gen_main(["--out", str(csv_path)]) == 0
@@ -64,9 +64,9 @@ def main(argv=None):
         return uitest.run(engine)
 
     from PySide6.QtWidgets import QApplication
-    from vispy_canvas import VolumeCanvas
-    from ui_main import VolumeWindow, apply_ui_font
-    from series_store import load as load_series
+    from app.ui.canvas import VolumeCanvas
+    from app.ui.window import VolumeWindow, apply_ui_font
+    from app.data.series_store import load as load_series
 
     try:
         restored = load_series(engine)

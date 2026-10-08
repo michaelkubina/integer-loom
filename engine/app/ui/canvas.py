@@ -123,7 +123,7 @@ def omega_color_table(z_max, alpha=0.85):
     return np.column_stack([rgb, np.full(z_max, alpha)])
 
 
-# The pick radius, in pixels. It lives here rather than in ui_main because this
+# The pick radius, in pixels. It lives here rather than in window.py because this
 # is the module that applies it, and the window imports it to name the number in
 # the inspector: a second copy of a 14 could drift from the 14.
 PICK_RADIUS_PX = 14.0
@@ -585,7 +585,7 @@ class VolumeCanvas(SceneCanvas):
         self.camera = self.turntable
         self.view.camera = self.turntable
         # The mouse belongs to the window, which implements the engine's
-        # declared schema (MOUSE_SCHEMA in ui_main.py), so the orbit camera's
+        # declared schema (MOUSE_SCHEMA in window.py), so the orbit camera's
         # own bindings are switched off. Two reasons, both about there being
         # exactly one authority for the mouse:
         #

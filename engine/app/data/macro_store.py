@@ -31,7 +31,7 @@ import json
 import keyword
 from pathlib import Path
 
-MACROS_DIR = Path(__file__).resolve().parent / "macros"
+MACROS_DIR = Path(__file__).resolve().parents[2] / "macros"
 MACROS_PATH = MACROS_DIR / "macros.json"
 
 DEFAULT = "default"

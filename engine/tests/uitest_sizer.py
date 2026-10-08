@@ -9,7 +9,7 @@ check callback from uitest.Ctx; the assertions are unchanged.
 def run(ctx):
     win, app, chk = ctx.win, ctx.app, ctx.chk
     from PySide6.QtWidgets import QSlider
-    from vispy_canvas import POINT_SIZE_DEFAULT_INDEX, POINT_SIZE_STEPS
+    from app.ui.canvas import POINT_SIZE_DEFAULT_INDEX, POINT_SIZE_STEPS
     # --- no slider survived anywhere in the UI -----------------------------
     sliders = win.findChildren(QSlider)
     chk("no QSlider left in the UI", not sliders,

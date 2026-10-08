@@ -18,11 +18,11 @@ Planned, not built. One line per item, with the reason it is not done yet.
 
       | file | what |
       | --- | --- |
-      | `filter_engine.py:35` | the four entries in `RESERVED_RULE_NAMES` |
-      | `filter_engine.py:1176, 1219, 1258` | `rank_within`, `local_extremum`, `next_gap` |
-      | `filter_engine.py:1379-1382` | four namespace injections |
-      | `rule_help.py:104-113` | four `FUNCTION_DOCS` entries |
-      | `rule_help.py:377-386` | five `EXAMPLES` |
+      | `app/core/filter_engine.py:35` | the four entries in `RESERVED_RULE_NAMES` |
+      | `app/core/filter_engine.py:1176, 1219, 1258` | `rank_within`, `local_extremum`, `next_gap` |
+      | `app/core/filter_engine.py:1379-1382` | four namespace injections |
+      | `app/ui/rule_help.py:104-113` | four `FUNCTION_DOCS` entries |
+      | `app/ui/rule_help.py:377-386` | five `EXAMPLES` |
       | `tests/selftest.py:1300-1373` | ~50 lines of checks |
       | `tests/selftest.py:1705` | one probe expecting eight refusals |
 
@@ -35,4 +35,4 @@ Planned, not built. One line per item, with the reason it is not done yet.
         another real function name — `min` or `sum` — rather than letting the
         coverage shrink quietly.
 
-  Done: removed from filter_engine.py (RESERVED_RULE_NAMES, namespace, implementations), rule_help.py (FUNCTION_DOCS, SESSION_DEPENDENT, COMPARATIVE_NOTE), tests/selftest.py (test blocks), docs/rule_help.md (function table, comparative section, examples). Both selftest and uitest pass.
+  Done: removed from app/core/filter_engine.py (RESERVED_RULE_NAMES, namespace, implementations), app/ui/rule_help.py (FUNCTION_DOCS, SESSION_DEPENDENT, COMPARATIVE_NOTE), tests/selftest.py (test blocks), docs/rule_help.md (function table, comparative section, examples). Both selftest and uitest pass.

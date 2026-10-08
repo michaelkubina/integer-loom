@@ -8,7 +8,7 @@ the rendering path the tests read, build_dialog the one the user opens.
 
 from pathlib import Path
 
-HELP_PATH = Path(__file__).parent / "docs" / "rule_help.md"
+HELP_PATH = Path(__file__).resolve().parents[2] / "docs" / "rule_help.md"
 
 
 # What each queryable name means, and how it reads in a rule. Keys are the names
@@ -146,7 +146,7 @@ def function_names(engine):
     everybody actually reaches -- isin, abs, min, max, sum, len, int, float --
     were missing. The union is the list.
     """
-    from filter_engine import RULE_NAMESPACE
+    from app.core.filter_engine import RULE_NAMESPACE
     names = {k for k in RULE_NAMESPACE if k != "__builtins__"}
     # __builtins__ is a plain dict here, not the module, so it is read as a dict.
     # Reading it as a module -- getattr(..., "__dict__", {}) -- silently yields
@@ -203,7 +203,7 @@ def build_dialog(engine, parent=None):
     """The help dialog: markdown rendered dark, built for this session."""
     from PySide6.QtWidgets import QDialog, QTextBrowser, QVBoxLayout
     from PySide6.QtGui import QPalette, QColor
-    from ui_main import (UI_BORDER, UI_FONT, UI_PANEL_BG, UI_TEXT,
+    from app.ui.window import (UI_BORDER, UI_FONT, UI_PANEL_BG, UI_TEXT,
                          UI_TEXT_STRONG)
     import markdown as md
     dlg = QDialog(parent)

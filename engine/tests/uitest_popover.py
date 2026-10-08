@@ -12,7 +12,7 @@ def run(ctx):
     from uitest import _click_outside, _press_escape
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtWidgets import QGroupBox, QHBoxLayout, QLabel, QPushButton, QScrollArea, QWidget
-    from ui_main import POPOVER_MAX_H
+    from app.ui.window import POPOVER_MAX_H
     # --- popovers: one group moved off the sidebar into the bar ---------
     chk("one popover registered",
         len(win._popovers) == 1, "popovers=%d" % len(win._popovers))
@@ -76,7 +76,7 @@ def run(ctx):
     # squeezing the window cannot do it, because the fixed sidebar floors the
     # cell at 510px. Datasets/Series is the next migration and is much wider
     # than the bar's right-hand triggers, so probe with a deliberately wide host.
-    from ui_main import Popover
+    from app.ui.window import Popover
     wide_host = QGroupBox("wide")
     wide_probe = QLabel("x" * 400)
     wide_probe.setFixedWidth(2400)

@@ -16,7 +16,7 @@ def run(ctx):
     # next to each other in the bar and in a popover, and compares the family Qt
     # actually resolved rather than the one that was requested.
     from PySide6.QtGui import QFontInfo
-    from ui_main import UI_FONT_FAMILY
+    from app.ui.window import UI_FONT_FAMILY
 
     resolved = QFontInfo(app.font()).family()
     samples = [
@@ -32,7 +32,7 @@ def run(ctx):
                  if QFontInfo(w.font()).family() != resolved]
     # The widget comparison above is deliberately against the *resolved* family,
     # so a missing font still passes. The token is what pins the request itself:
-    # the app must be asking for the one family ui_main names, otherwise every
+    # the app must be asking for the one family window.py names, otherwise every
     # widget could agree with each other on some other font entirely.
     requested = app.font().family()
     chk("every chrome widget resolves to the one engine font",
@@ -68,7 +68,7 @@ def run(ctx):
             pop_offenders.append(("<%s>" % type(exc).__name__, str(exc)))
     # ---- one size, and every size is it ----------------------------------
     from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QSpinBox
-    from ui_main import UI_FONT_PT
+    from app.ui.window import UI_FONT_PT
 
     size_samples = [w for w in win.findChildren(QWidget) if w.isVisible()]
     wrong_size = []
@@ -91,7 +91,7 @@ def run(ctx):
     # Sampling the actual rendered pixels, not the palette, because the two
     # disagree for transparent widgets.
     from collections import Counter
-    from ui_main import UI_PANEL_BG, UI_FIELD_BG, UI_BORDER_INPUT
+    from app.ui.window import UI_PANEL_BG, UI_FIELD_BG, UI_BORDER_INPUT
 
     light = []
     for pop in win._popovers:
@@ -187,7 +187,7 @@ def run(ctx):
     # field widgets live inside closed popovers, and a closed widget grabs as
     # empty, so an earlier version of this check skipped every widget it was
     # meant to inspect and passed on nothing.
-    from ui_main import UI_PANEL_BG as _PANEL_BG
+    from app.ui.window import UI_PANEL_BG as _PANEL_BG
     # UI_PANEL_BG is an rgba() string; pull the channel values out of it so the
     # comparison is against the token rather than a hardcoded hex.
     _nums = [int(v) for v in _PANEL_BG[_PANEL_BG.index("(") + 1:_PANEL_BG.index(")")].split(",")]

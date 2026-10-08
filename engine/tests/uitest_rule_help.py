@@ -49,7 +49,7 @@ def _open_help(win, app):
     event loop was pumped from inside it. The button and the key are exercised
     separately, by their own signals.
     """
-    from rule_help import build_dialog
+    from app.ui.rule_help import build_dialog
     dlg = build_dialog(win.engine, win)
     dlg.show()
     app.processEvents()
@@ -59,7 +59,7 @@ def _open_help(win, app):
 def run(ctx):
     from PySide6.QtWidgets import QAbstractButton, QDialog, QTextBrowser
     from uitest import _press_key
-    from ui_main import RULE_HELP_KEY, UI_PANEL_BG
+    from app.ui.window import RULE_HELP_KEY, UI_PANEL_BG
 
     win, app, chk = ctx.win, ctx.app, ctx.chk
 
@@ -127,7 +127,7 @@ def run(ctx):
     # ---- it is dark --------------------------------------------------------
     # The check that has to exist: a dialog inherits no stylesheet from the main
     # window, so without its own this is a white page with dark text.
-    from ui_main import UI_BORDER
+    from app.ui.window import UI_BORDER
     panel_px = _light_pixels(dlg.grab().toImage())
     view_px = _light_pixels(view.grab().toImage())
     chk("the help window is dark, in a dark UI",
@@ -136,7 +136,7 @@ def run(ctx):
         % (panel_px, view_px, UI_PANEL_BG, UI_BORDER))
 
     # ---- it describes this session, not the one it was written for ---------
-    from rule_help import (COLUMN_DOCS, build_html, function_names,
+    from app.ui.rule_help import (COLUMN_DOCS, build_html, function_names,
                            unreachable_columns)
     html = build_html(win.engine)
     engine_ns = win.engine.rule_namespace()

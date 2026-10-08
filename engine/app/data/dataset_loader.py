@@ -211,7 +211,7 @@ def load_dataset(path=None):
 
 # The folder the dataset picker reads. CSVs dropped in here are listed by name,
 # so a dataset is picked rather than typed as a path.
-DATASETS_DIR = Path(__file__).resolve().parent / "datasets"
+DATASETS_DIR = Path(__file__).resolve().parents[2] / "datasets"
 
 
 def _row_count(path, chunk=1 << 20):
@@ -288,7 +288,7 @@ class UserDataError(RuntimeError):
 # probe() demands the whole carrier schema and would refuse an `n,field` file
 # outright, so one folder cannot hold both shapes without teaching probe() to
 # tell them apart. Split by location instead of by guessing from a header.
-USERDATA_DIR = Path(__file__).resolve().parent / "userdata"
+USERDATA_DIR = Path(__file__).resolve().parents[2] / "userdata"
 
 
 def list_userdata(directory=None):

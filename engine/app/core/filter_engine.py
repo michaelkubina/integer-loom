@@ -10,9 +10,9 @@ from __future__ import annotations
 import ast
 import numpy as np
 
-import macro_store
+from app.data import macro_store
 
-from dataset_loader import build_fibre_csr, parse_factorization
+from app.data.dataset_loader import build_fibre_csr, parse_factorization
 
 
 

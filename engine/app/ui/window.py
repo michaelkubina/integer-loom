@@ -1820,7 +1820,6 @@ class VolumeWindow(QMainWindow):
                 w.setParent(None)
                 w.deleteLater()
         row.deleteLater()
-        self._refresh_focus()
 
     @staticmethod
     def _parse_ints(text):
@@ -2184,17 +2183,16 @@ class VolumeWindow(QMainWindow):
         QApplication.processEvents()
         try:
             data = load_dataset(path)
+            from app.core.filter_engine import FilterEngine
+            engine = FilterEngine(data)
+            self.rebind(engine)
+            self.dataset_path = path
         except Exception as exc:
-            self._loading = False
-            self._set_busy(False)
             self.ds_status.setText("Could not load %s: %s" % (Path(path).name, exc))
             return False
-        from app.core.filter_engine import FilterEngine
-        engine = FilterEngine(data)
-        self.rebind(engine)
-        self.dataset_path = path
-        self._loading = False
-        self._set_busy(False)
+        finally:
+            self._loading = False
+            self._set_busy(False)
         self._read_datasets()
         self._set_ds_current_label(path)
         self.ds_status.setText("Loaded %s." % Path(path).name)

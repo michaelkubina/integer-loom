@@ -71,8 +71,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from vispy.util import keys
-
 from app.ui.canvas import (
     PICK_RADIUS_PX,
     POINT_SIZE_DEFAULT_INDEX,
@@ -80,6 +78,7 @@ from app.ui.canvas import (
     VolumeCanvas,
 )
 from app.ui import theme
+from app.ui.mouse_schema import MouseSchema
 
 # One button per coordinate plane, plus the oblique default. This used to be
 # six compass faces (Top/Bottom/Left/Right/Fwd/Back), which is two views of
@@ -589,14 +588,13 @@ class VolumeWindow(QMainWindow):
         # The live mouse gesture, or None. One at a time, because the schema
         # gives each button its own action and a drag has to know which one it
         # is: see _on_schema_press.
-        self._gesture = None
+        self.mouse_schema = MouseSchema(self)
         self._build_ui()
         app = QApplication.instance()
         if app is not None:
             app.installEventFilter(self)
         self.canvas.on_hover = self._on_hover
         self.canvas.events.mouse_move.connect(self._on_mouse_move)
-        self._bind_mouse_schema()
         self.canvas.events.key_press.connect(self._on_key)
         self._update_base_label()
 
@@ -615,7 +613,7 @@ class VolumeWindow(QMainWindow):
         """
         # Free fly answers the mouse itself (its camera is interactive), so a
         # half-finished orbit drag must not survive the switch.
-        self._gesture = None
+        self.mouse_schema.clear_gesture()
         self.canvas.set_fly_mode(bool(enabled))
         self._sync_mode_label()
         self.fly_hint.setVisible(bool(self.canvas.is_fly))
@@ -2010,150 +2008,6 @@ class VolumeWindow(QMainWindow):
         """
         self.canvas.camera.center = tuple(
             np.asarray(center, dtype=float) + self._pan_vector(ds))
-
-    # ---- the mouse-button schema (MOUSE_SCHEMA above; UI_RULES.md §7) ------
-
-    def _bind_mouse_schema(self):
-        """Route the declared schema from the canvas, in one place.
-
-        Connected to the *canvas* and not to the viewbox, and with the orbit
-        camera's own bindings switched off (see VolumeCanvas.__init__). Two
-        reasons, both of them about who is allowed to answer the mouse:
-
-        - vispy only forwards a viewbox event when something was picked under
-          the pointer, so a schema routed through the viewbox works over the
-          point cloud and nowhere else. A drag that starts over empty canvas
-          has to behave like one that starts over a point.
-        - vispy's own turntable bindings are not this schema: it zooms on
-          right-drag, which the schema gives to pan. Overriding the event
-          afterwards cannot fix that, because the scene delivery rewrites
-          `handled` on the way out.
-
-        Every handler is connected "first" so it runs before the canvas's own
-        hover pick-up, which is what keeps a drag from also hovering points.
-        """
-        events = self.canvas.events
-        events.mouse_press.connect(self._on_schema_press, position="first")
-        events.mouse_move.connect(self._on_schema_move, position="first")
-        events.mouse_release.connect(self._on_schema_release, position="first")
-        events.mouse_wheel.connect(self._on_schema_wheel, position="first")
-        # A touchpad pinch is the same continuous zoom as a wheel-button drag.
-        # It only arrives at the viewbox, and only over a picked visual, so it
-        # is a bonus on top of the schema rather than part of it.
-        pinch = getattr(self.canvas.view.events, "gesture_zoom", None)
-        if pinch is not None:
-            pinch.connect(self._on_schema_pinch, position="first")
-
-    def _schema_action(self, button, modifiers):
-        """Action the schema gives this button, or None if it has no binding."""
-        action = MOUSE_SCHEMA_BY_BUTTON.get(button)
-        if action is None:
-            return None
-        # Shift is the one alias the table does not own: it re-points the left
-        # button from rotation to pan. keys.SHIFT rather than the string
-        # "shift", because vispy hands over Key objects and Key's equality is
-        # case-insensitive, so this one test covers both a real modifier and a
-        # plain one.
-        if button == 1 and keys.SHIFT in modifiers:
-            return "pan"
-        return action
-
-    @staticmethod
-    def _zoom_scale(value):
-        """Clamp a scale factor into the volume's zoomable range."""
-        return float(min(max(float(value), ZOOM_SCALE_MIN), ZOOM_SCALE_MAX))
-
-    def _on_schema_press(self, event):
-        if self.canvas.is_fly:
-            return
-        button = getattr(event, "button", None)
-        held = getattr(event, "buttons", ()) or ()
-        if self._gesture is not None:
-            if self._gesture["button"] in held:
-                # Its button is still down, so it owns the mouse: a second
-                # button pressed alongside it is ignored rather than allowed to
-                # hand the camera a second action mid-drag.
-                return
-            # Its button is gone, so the release never reached us -- the window
-            # lost focus mid-drag, say. Start the new gesture from its own
-            # anchor instead of continuing a stale one, which would jump the
-            # camera by however far the pointer travelled in between.
-            self._gesture = None
-        action = self._schema_action(button, getattr(event, "modifiers", ()) or ())
-        if action is None:
-            return
-        cam = self.canvas.camera
-        # Anchor everything on the camera state at the press, so each move
-        # recomputes from the start of the drag rather than accumulating. That
-        # is what makes a zoom exactly reversible: dragging back returns the
-        # scale factor to the value it had when the button went down.
-        self._gesture = {
-            "action": action,
-            "button": button,
-            "pos": np.asarray(event.pos, dtype=float),
-            "azimuth": float(cam.azimuth),
-            "elevation": float(cam.elevation),
-            "scale": float(cam.scale_factor),
-            "center": tuple(float(c) for c in cam.center),
-        }
-
-    def _on_schema_move(self, event):
-        gesture = self._gesture
-        if gesture is None or self.canvas.is_fly:
-            return
-        if gesture["button"] not in (getattr(event, "buttons", ()) or ()):
-            # The gesture's button is no longer down, so this move is not part
-            # of it. Anything else still held is a separate press that was
-            # ignored while the first one was live.
-            self._gesture = None
-            return
-        d = np.asarray(event.pos, dtype=float) - gesture["pos"]
-        cam = self.canvas.camera
-        action = gesture["action"]
-        if action == "rotate":
-            cam.azimuth = gesture["azimuth"] - ROTATE_DEG_PER_PX * float(d[0])
-            cam.elevation = gesture["elevation"] + ROTATE_DEG_PER_PX * float(d[1])
-            return
-        if action == "pan":
-            self._pan_to(gesture["center"], d)
-            return
-        # "zoom-drag": exponential in the pixels dragged, so the response is
-        # continuous rather than quantised into notches. Dragging up (negative
-        # dy) shrinks the scale factor, which is zoom in.
-        cam.scale_factor = self._zoom_scale(
-            gesture["scale"] * np.exp(ZOOM_DRAG_PER_PX * float(d[1]))
-        )
-
-    def _on_schema_release(self, event):
-        if (self._gesture is not None
-                and getattr(event, "button", None) == self._gesture["button"]):
-            self._gesture = None
-
-    def _on_schema_wheel(self, event):
-        """The wheel's zoom is stepped, one notch per click.
-
-        Notched and stepped are the same thing, and that is the whole
-        difference from the wheel-button drag: this one moves by a fixed factor
-        per click, so it can be repeated by count, while the drag moves by a
-        rate and is therefore continuous.
-        """
-        if self.canvas.is_fly:
-            return
-        cam = self.canvas.camera
-        notches = float(np.asarray(event.delta, dtype=float)[1])
-        if not notches:
-            return
-        cam.scale_factor = self._zoom_scale(
-            float(cam.scale_factor) * ZOOM_NOTCH ** (-notches)
-        )
-
-    def _on_schema_pinch(self, event):
-        """A touchpad pinch is the fractionless zoom, driven by its own scale."""
-        if self.canvas.is_fly:
-            return
-        self.canvas.camera.scale_factor = self._zoom_scale(
-            float(self.canvas.camera.scale_factor) * (1.0 - float(event.scale))
-        )
 
     def _on_key(self, event):
         name = getattr(getattr(event, "key", None), "name", None) or str(getattr(event, "key", ""))

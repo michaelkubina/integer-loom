@@ -43,9 +43,9 @@ def run(ctx):
            QFontInfo(win.insp_label.font()).family(), offenders))
 
     # And inside every popover, which hosts a different widget set than the bar
-    # (checkboxes, spin boxes, line edits, scroll areas). Opening each one and
-    # sampling all of its descendants is the only way to catch a widget that
-    # ships its own stylesheet and quietly opts out.
+    # (carrier checkboxes, a text area and a name field in Series, a scroll
+    # area). Opening each one and sampling all of its descendants is the only
+    # way to catch a widget that ships its own stylesheet and quietly opts out.
     from PySide6.QtWidgets import QWidget
 
     pop_offenders, pop_sampled, pop_seen = [], 0, 0
@@ -67,7 +67,7 @@ def run(ctx):
         except Exception as exc:
             pop_offenders.append(("<%s>" % type(exc).__name__, str(exc)))
     # ---- one size, and every size is it ----------------------------------
-    from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QSpinBox
+    from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QSpinBox, QCheckBox
     from app.ui.window import UI_FONT_PT
 
     size_samples = [w for w in win.findChildren(QWidget) if w.isVisible()]
@@ -107,11 +107,23 @@ def run(ctx):
             near_white = (r + g + b) / 3.0 > 150 and (max(r, g, b) - min(r, g, b)) < 30
             if near_white and n > 40:
                 light.append((pop.objectName(), col, n))
-        # Every popover must also show the field surface and the input border,
-        # or its controls are invisible as controls.
-        if c.get(UI_FIELD_BG, 0) < 200 or c.get(UI_BORDER_INPUT, 0) < 150:
-            light.append((pop.objectName(), "missing-field-or-border",
-                          c.get(UI_FIELD_BG, 0), c.get(UI_BORDER_INPUT, 0)))
+        # Every popover that hosts an input must also show the field surface
+        # and the input border, or its controls are invisible as controls.
+        # Gated on what the popover actually hosts: the macros menu and the
+        # screenshot tool are labels and buttons, so demanding a field fill
+        # from them would be checking a colour they have no reason to paint.
+        # The border floor differs for the same reason -- a text field's border
+        # runs its whole length and square, while a checkbox indicator is a
+        # 12px rounded square, so there are only ~40 of those pixels on screen.
+        hosts_field = any(pop.findChildren(t)
+                          for t in (QLineEdit, QPlainTextEdit, QSpinBox))
+        hosts_input = hosts_field or bool(pop.findChildren(QCheckBox))
+        if hosts_field and c.get(UI_FIELD_BG, 0) < 200:
+            light.append((pop.objectName(), "missing-field-fill",
+                          c.get(UI_FIELD_BG, 0)))
+        if hosts_input and c.get(UI_BORDER_INPUT, 0) < (150 if hosts_field else 40):
+            light.append((pop.objectName(), "missing-input-border",
+                          c.get(UI_BORDER_INPUT, 0)))
         pop._trigger.click()
         app.processEvents()
     chk("no panel renders a light block, and every control shows its field fill",
@@ -268,18 +280,23 @@ def run(ctx):
         pop._trigger.click()
         app.processEvents()
     # The floor is a coverage claim, not a taste: it says the check looked at a
-    # meaningful number of controls rather than passing on two widgets. It fell
-    # with the four removed popovers, from 40+ to 7, which is what makes it
-    # worth keeping the lower number explicit -- the two that remain are Fibre
-    # and Datasets/Series, and 7 is all the on-screen inputs they hold.
+    # meaningful number of controls rather than passing on two widgets. It stays
+    # deliberately low because the count is of what is ON SCREEN: a control
+    # scrolled below the fold of the Series panel is correctly skipped, and the
+    # inputs are spread over five popovers opened one at a time.
     chk("every on-screen control inside a popover is inside its hit test",
         hit_tested >= 7 and not misjudged,
         "controls-hit-tested=%d misjudged=%s" % (hit_tested, misjudged[:4]))
 
+    # Every popover, not one: each hosts a different widget set, and a font
+    # that only matches in the first panel would still paint three others in
+    # whatever they resolved to on their own.
     chk("every popover's hosted widgets use the same font",
-        pop_seen == 1 and pop_sampled > 0 and not pop_offenders,
-        "popovers=%d widgets-sampled=%d engine=%r offenders=%s"
-        % (pop_seen, pop_sampled, resolved, pop_offenders[:4]))
+        pop_seen == len(win._popovers) and pop_sampled > 0
+        and not pop_offenders,
+        "popovers=%d of %d widgets-sampled=%d engine=%r offenders=%s"
+        % (pop_seen, len(win._popovers), pop_sampled, resolved,
+           pop_offenders[:4]))
 
     chk("the bar overlays instead of displacing the canvas",
         bar.height() <= 40 and win.canvas.native.height() > 800,

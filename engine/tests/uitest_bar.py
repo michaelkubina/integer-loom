@@ -30,8 +30,10 @@ def run(ctx):
         bar.height() <= 40, "height=%dpx" % bar.height())
 
     # --- the camera snaps moved into the bar -------------------------------
+    # Asserted as a descendant rather than a child: the snaps sit in the bar's
+    # right-hand area with the mode toggle, so the parent is that area's frame.
     chk("view snaps now live inside the bar",
-        win.cube is not None and win.cube.parentWidget() is bar,
+        win.cube is not None and bar.isAncestorOf(win.cube),
         "parent=%s" % (win.cube.parentWidget().objectName() or "-"))
     snap_btns = win.cube.findChildren(type(win.size_minus))
     chk("the view cluster is one button per plane, plus Default",
@@ -82,6 +84,32 @@ def run(ctx):
     chk("the bar still fits its contents on one line",
         win.bar.height() <= 40 and win.bar_tools.height() <= 26,
         "bar_h=%d tools_h=%d" % (win.bar.height(), win.bar_tools.height()))
+
+    # --- the bar's three areas -------------------------------------------
+    # Left the coordinate system, middle the point cloud, right the camera: a
+    # control is found by what it acts on, not by where it happens to sit in
+    # the sidebar's old order. Asserted on which area holds which cluster,
+    # since the areas are the grouping the reader actually sees.
+    areas = [w for w in win.bar_tools.findChildren(QWidget)
+             if w.objectName() == "barArea"]
+    tools = win.bar_tools.layout()
+    row = []
+    for i in range(tools.count()):
+        w = tools.itemAt(i).widget()
+        row.append(w.objectName() if w is not None else "")
+    chk("the bar is three areas: coordinate system, point cloud, camera",
+        len(areas) == 3
+        and all(a.isAncestorOf(c) for a, c in
+                ((areas[0], win.mode_cluster), (areas[0], win.axis_cluster),
+                 (areas[1], win.size_cluster), (areas[1], win.display_cluster),
+                 (areas[2], win.nav_cluster), (areas[2], win.cube)))
+        and not areas[0].isAncestorOf(win.cube)
+        and not areas[2].isAncestorOf(win.mode_cluster),
+        "areas=%d row=%s" % (len(areas), row))
+    chk("a divider separates each pair of areas",
+        row.count("barDivider") == 2 and row[0] == "barArea"
+        and row[-1] == "barArea",
+        "row=%s" % row)
 
     # Switching mode from the bar must still reach the engine, and the bar
     # radios are the same objects _sync_preset_controls drives.

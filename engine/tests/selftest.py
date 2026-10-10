@@ -145,14 +145,14 @@ def run(engine, data):
     # that must hold: the term reaches the expression, and the series is
     # selectable alone.
     import_array = [6, 28, 496, 8128, int(data["n"][-1]), 123]
-    engine.add_dataset("pasted", import_array)
+    engine.add_series("pasted", import_array)
     want = int(np.isin(engine.n, [int(v) for v in import_array]).sum())
     in_paste = int(engine.focus_mask().sum())
     ck("a pasted set is a series term, and is selectable alone",
        "in_series('pasted')" in (engine.focus_expression() or "")
        and in_paste == want,
        "focus=%d want=%d" % (in_paste, want))
-    engine.remove_dataset("pasted")
+    engine.remove_series("pasted")
 
     from app.core.filter_engine import PRESETS
     preset_ok = True
@@ -978,10 +978,10 @@ def run(engine, data):
     from pathlib import Path as _Path
 
     _root = _Path(__file__).resolve().parents[2]
-    # The documents that describe the engine. DATASET_SCHEMA.md is the authority
-    # for the dataset schema and is scanned here.
+    # The documents that describe the engine. CARRIER_SCHEMA.md is the authority
+    # for the carrier schema and is scanned here.
     _docs = ["README.md", "engine/README.md", "engine/UI_RULES.md",
-             "engine/DATASET_SCHEMA.md"]
+             "engine/docs/CARRIER_SCHEMA.md"]
     _found = [d for d in _docs if (_root / d).exists()]
     _src = [_root / "engine/main.py"] + sorted(_root.glob("engine/app/**/*.py"))
     _blob = "\n".join(p.read_text() for p in _src)
@@ -1566,7 +1566,7 @@ def run(engine, data):
     ck("series clipping and reclip on expand",
        _series_clipping_works(engine))
     rows0 = len(engine.n)
-    in_carrier, clipped = engine.add_dataset(
+    in_carrier, clipped = engine.add_series(
         "giuga", [6, 28, 1722, 66198, 8589869056, 1722, 2]
     )
     ck("series added + carrier not grown (clipped instead)",
@@ -1580,13 +1580,13 @@ def run(engine, data):
        (engine.evaluate_rule("in_series('giuga') and n >= 1000")),
        "n>=1000 members: 1722, 66198")
 
-    # ---- user datasets -------------------------------------------------
-    # Three shapes must be disjoint, which is the whole reason a user field can
+    # ---- datasets --------------------------------------------------------
+    # Three shapes must be disjoint, which is the whole reason a dataset field can
     # share a name with a series: `delta` is a field, `prime()` a macro, and a
     # series is only ever reached through a call. The bare-name series injection
     # was the one thing that broke it, and a field/series name clash used to be
     # decided by injection order -- silently.
-    from app.data.dataset_loader import load_userdata, UserDataError
+    from app.data.dataset_loader import load_dataset, DatasetError
     import pandas as _pd
     import tempfile as _tf
     _ud = _tf.mkdtemp()
@@ -1596,17 +1596,17 @@ def run(engine, data):
                    "delta": [1.5, 2.5, 3.5, 4.5],
                    "mflag": [True, False, True, False],
                    "mlab": list("wxyz")}).to_csv(_path, index=False)
-    _res = load_userdata(_path, carrier_n=engine.n,
+    _res = load_dataset(_path, carrier_n=engine.n,
                          reserved=engine.reserved_rule_names())
-    engine.set_user_columns("probe", _res["n"], _res["columns"])
-    engine.add_dataset("delta", [6, 28, 1722])
+    engine.set_dataset_columns("probe", _res["n"], _res["columns"])
+    engine.add_series("delta", [6, 28, 1722])
     _rows = np.flatnonzero(np.isin(engine.n, _udn))
 
     def _carried(rule):
-        """Rows a rule selects, restricted to the user dataset's n."""
+        """Rows a rule selects, restricted to the dataset's n."""
         m = engine.evaluate_rule(rule)
         return np.flatnonzero(m)[np.isin(np.flatnonzero(m), _rows)]
-    ck("a user field lands on the carrier rows its n names",
+    ck("a dataset field lands on the carrier rows its n names",
        engine.evaluate_rule("delta > 0") is not None
        and int(engine.evaluate_rule("delta > 0").sum()) == len(_udn)
        # Sorted by n, the values must ascend with it. A reversed or shifted
@@ -1632,7 +1632,7 @@ def run(engine, data):
     # here but passes `!=`, so a negated rule would select every row that has no
     # data -- the exact inversion the mask exists to prevent.
     _zero = np.array([0.0, 4.0, 5.0, 6.0])
-    engine.set_user_columns("zeroprobe", _udn, {"z": _zero})
+    engine.set_dataset_columns("zeroprobe", _udn, {"z": _zero})
     _eq0 = engine.evaluate_rule("z == 0")
     _ne0 = engine.evaluate_rule("z != 0")
     ck("absent is absent: not selected by a test, nor by its negation",
@@ -1663,7 +1663,7 @@ def run(engine, data):
     # An n the carrier does not carry is left out and counted, never computed.
     _far = _ud + "/far.csv"
     _pd.DataFrame({"n": [6, 10 ** 12], "big": [1.0, 2.0]}).to_csv(_far, index=False)
-    _fres = load_userdata(_far, carrier_n=engine.n,
+    _fres = load_dataset(_far, carrier_n=engine.n,
                           reserved=engine.reserved_rule_names())
     _nmax = int(engine.n_max)
     ck("an n outside the carrier is skipped and counted, never materialised",
@@ -1691,20 +1691,20 @@ def run(engine, data):
         else:
             _pd.DataFrame(_cols).to_csv(_bad, index=False)
         try:
-            load_userdata(_bad, carrier_n=engine.n,
+            load_dataset(_bad, carrier_n=engine.n,
                           reserved=engine.reserved_rule_names())
             _refused[_label] = "ACCEPTED"
-        except UserDataError as exc:
+        except DatasetError as exc:
             _refused[_label] = "ok" if _expect in str(exc) else "wrong reason: %s" % exc
-    ck("every malformed user file is refused, each with its reason",
+    ck("every malformed dataset file is refused, each with its reason",
        all(v == "ok" for v in _refused.values()),
        "; ".join("%s=%s" % kv for kv in _refused.items()))
 
     # Removal must take the columns with it, or a dropped dataset would keep
     # filtering.
-    engine.remove_user_dataset("probe")
-    ck("dropping a user dataset takes its fields out of the namespace",
-       "probe" not in engine.user_dataset_names()
+    engine.remove_dataset("probe")
+    ck("dropping a dataset takes its fields out of the namespace",
+       "probe" not in engine.dataset_names()
        and engine.evaluate_rule("mlab == 'w'") is None
        # delta survives as the SERIES of the same name; it is the FIELD that is
        # gone, which is the whole claim: the two never shared storage.
@@ -1712,36 +1712,36 @@ def run(engine, data):
        and engine.evaluate_rule("delta > 0") is None
        and engine.evaluate_rule("in_series('delta')") is not None,
        "datasets=%s mlab=%s bare-delta=%s in_series=%s"
-       % (engine.user_dataset_names(),
+       % (engine.dataset_names(),
           "None" if engine.evaluate_rule("mlab == 'w'") is None else "STILL THERE",
           "None" if engine.evaluate_rule("delta > 0") is None else "STILL THERE",
           "None" if engine.evaluate_rule("in_series('delta')") is None else "ok"))
 
     # A canonical column and a macro may not be shadowed. A SERIES may be: that
     # overlap is the point of the three shapes, and it is already asserted above
-    # for delta. Two user datasets offering the same field is a different case
-    # and is refused, because user_columns is keyed by field name alone.
+    # for delta. Two datasets offering the same field is a different case
+    # and is refused, because dataset_columns is keyed by field name alone.
     _clash = {}
     for _nm in ("sigma", "prime", "in_series"):
         try:
-            engine.set_user_columns("clash", _res["n"], {_nm: np.ones(len(_udn))})
+            engine.set_dataset_columns("clash", _res["n"], {_nm: np.ones(len(_udn))})
             _clash[_nm] = "ACCEPTED"
         except ValueError:
             _clash[_nm] = "refused"
     try:
         # "z" is zeroprobe's field, still registered.
-        engine.set_user_columns("clash2", _res["n"], {"z": np.ones(len(_udn))})
+        engine.set_dataset_columns("clash2", _res["n"], {"z": np.ones(len(_udn))})
         _clash["another dataset's field"] = "ACCEPTED"
     except ValueError:
         _clash["another dataset's field"] = "refused"
     ck("a canonical column, a macro or another dataset's field is refused",
        all(v == "refused" for v in _clash.values())
-       and "clash" not in engine.user_dataset_names()
-       and "clash2" not in engine.user_dataset_names(),
+       and "clash" not in engine.dataset_names()
+       and "clash2" not in engine.dataset_names(),
        "; ".join("%s=%s" % kv for kv in _clash.items()))
 
-    engine.remove_dataset("delta")
-    engine.remove_user_dataset("zeroprobe")
+    engine.remove_series("delta")
+    engine.remove_dataset("zeroprobe")
     import shutil as _shutil
     _shutil.rmtree(_ud, ignore_errors=True)
     ck("series not appended (no carrier growth)",
@@ -1751,20 +1751,20 @@ def run(engine, data):
        not _ragged_columns(engine),
        "rows=%d, ragged columns: %s"
        % (len(engine.n), _ragged_columns(engine) or "none"))
-    engine.remove_dataset("giuga")
+    engine.remove_series("giuga")
     ck("series removed",
        "giuga" not in engine.series and int(engine.series_mask("giuga").sum()) == 0)
     ck("carrier rows retained after remove", len(engine.n) == rows0)
 
-    # A user column has to survive carrier operations. Since we no longer append
-    # rows to the carrier, user columns maintain their length naturally.
+    # A dataset column has to survive carrier operations. Since we no longer
+    # append rows to the carrier, dataset columns maintain their length naturally.
     _udn2 = np.array([6, 28, 561, 1722])
-    engine.set_user_columns("appendprobe", _udn2,
+    engine.set_dataset_columns("appendprobe", _udn2,
                             {"adelta": np.array([1.5, 2.5, 3.5, 4.5])})
-    _len_before = len(engine.user_columns["adelta"])
-    # Verify user column length matches carrier
-    ck("user column matches carrier length",
-       len(engine.user_columns["adelta"]) == len(engine.n))
+    _len_before = len(engine.dataset_columns["adelta"])
+    # Verify dataset column length matches carrier
+    ck("dataset column matches carrier length",
+       len(engine.dataset_columns["adelta"]) == len(engine.n))
     try:
         # Guarded, because the failure this guards against is a broadcast error
         # rather than a wrong number, and an exception here would abort the suite
@@ -1773,14 +1773,14 @@ def run(engine, data):
     except Exception as _exc:
         _after = None
         print("     append probe raised %s: %s" % (type(_exc).__name__, _exc))
-    ck("user column survives carrier operations (no append)",
-       len(engine.user_columns["adelta"]) == len(engine.n)
-       and len(engine.user_columns["adelta"]) == _len_before
+    ck("dataset column survives carrier operations (no append)",
+       len(engine.dataset_columns["adelta"]) == len(engine.n)
+       and len(engine.dataset_columns["adelta"]) == _len_before
        and _after is not None and int(_after.sum()) == len(_udn2),
        "n=%d column=%d before=%d rule=%s"
-       % (len(engine.n), len(engine.user_columns["adelta"]), _len_before,
+       % (len(engine.n), len(engine.dataset_columns["adelta"]), _len_before,
           "None" if _after is None else int(_after.sum())))
-    engine.remove_user_dataset("appendprobe")
+    engine.remove_dataset("appendprobe")
 
     print("selftest %s" % ("OK" if not fails else "FAILED (%d)" % len(fails)))
     if fails:
@@ -1793,7 +1793,7 @@ def _series_clipping_works(engine):
     """Verify series clipping and re-clipping behavior."""
     import numpy as np
     # Add a series with out-of-range integers
-    in_carrier, clipped = engine.add_dataset("clip_test", [6, 28, 100001, 100002])
+    in_carrier, clipped = engine.add_series("clip_test", [6, 28, 100001, 100002])
     if in_carrier != 2 or clipped != 2:
         return False
     # Raw list should be stored in full

@@ -204,10 +204,10 @@ def build_dialog(engine, parent=None):
     from PySide6.QtWidgets import QDialog, QTextBrowser, QVBoxLayout
     from PySide6.QtGui import QPalette, QColor
     from app.ui.window import (UI_BORDER, UI_FONT, UI_PANEL_BG, UI_TEXT,
-                         UI_TEXT_STRONG)
+                         UI_TEXT_STRONG, VERSION)
     import markdown as md
     dlg = QDialog(parent)
-    dlg.setWindowTitle("Search Bar Help")
+    dlg.setWindowTitle("Search Bar Help \u2014 Integer Loom %s" % VERSION)
     dlg.resize(880, 680)
     dlg.setModal(True)
     layout = QVBoxLayout(dlg)

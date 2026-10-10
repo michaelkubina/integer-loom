@@ -1,4 +1,4 @@
-"""UI checks: the rule field: bottom-centre, and that it reports what it did.
+"""UI checks: the rule field: a fixed field on a centred bottom bar.
 
 Sliced out of _ui_checks in main.py, which was one 1,285-line function
 holding every concern in the engine. Each module gets the window, the app and a
@@ -7,47 +7,102 @@ check callback from uitest.Ctx; the assertions are unchanged.
 
 
 def run(ctx):
-    win, chk = ctx.win, ctx.chk
-    cell = ctx.cell
-    # --- the rule field: bottom-centre, and it must report what it did -----
-    chk("rule bar is a bottom-centre overlay",
-        win.rule_bar.objectName() == "ruleBar"
-        and win.rule_bar.parentWidget() is cell,
-        "parent=%s" % (win.rule_bar.parentWidget().objectName() or "-"))
-    rb = win.rule_bar.geometry()
-    chk("rule bar hugs the bottom and is horizontally centred",
-        abs((rb.left() + rb.right()) / 2 - cell.width() / 2) <= 2
-        and abs(rb.bottom() - cell.height()) <= 2,
-        "rule=%s cell=%dx%d" % (rb, cell.width(), cell.height()))
-    chk("the rule field is wide enough to read a rule",
-        win.rule_edit.width() >= 400, "edit_w=%d" % win.rule_edit.width())
+    from PySide6.QtCore import Qt
 
-    # The status line is no longer just a count: it publishes the composed query
-    # and the count. That is the point of the refactor -- a filter built from six
-    # controls has to be readable in one place -- so these checks are about the
-    # status *describing the filter that is on screen*, and about it surviving
-    # all three outcomes: cleared, matched, and unparseable.
+    win, app, chk = ctx.win, ctx.app, ctx.chk
+    cell = ctx.cell
+    # --- the rule field: a centred bar, and it must report what it did -----
+    chk("the rule bar is a centred overlay that fits what it holds",
+        win.rule_bar.objectName() == "ruleBar"
+        and win.rule_bar.parentWidget() is cell
+        and win.rule_bar.minimumWidth() != win.rule_bar.maximumWidth()
+        and win.rule_bar.width() <= win.rule_bar.sizeHint().width() + 2,
+        "parent=%s width=%d sizeHint=%d" % (
+            win.rule_bar.parentWidget().objectName() or "-",
+            win.rule_bar.width(), win.rule_bar.sizeHint().width()))
+    # The corners have to actually be rounded, and the only way to see that is
+    # the pixels: a rounded corner shows the window behind it, a square one
+    # shows the border. The radius also has to stay under half the bar's height
+    # -- at or above it Qt draws the border square, which is how this bar lost
+    # its corners while the action bar kept its own.
+    from app.ui.window import UI_BORDER
+    want = int(UI_BORDER[1:3], 16) << 16 | int(UI_BORDER[3:5], 16) << 8 \
+        | int(UI_BORDER[5:7], 16)
+    tl = win.rule_bar.mapTo(win, win.rule_bar.rect().topLeft())
+    corner = win.grab().toImage().pixel(tl.x(), tl.y())
+    chk("the rule bar's corners are rounded, not square",
+        corner != want,
+        "corner=%08x border=%08x" % (corner, want))
+    # The export button used to size itself to its text and come out a button
+    # and a half short, and the strip gave its buttons less air than the action
+    # bar above it.
+    chk("the export button matches the pickers, and the strip pads them",
+        win.rule_export_btn.height() == win._popovers[0]._trigger.height()
+        and win.rule_bar.height() - win.rule_export_btn.height() >= 8,
+        "export_h=%d picker_h=%d bar_h=%d"
+        % (win.rule_export_btn.height(), win._popovers[0]._trigger.height(),
+           win.rule_bar.height()))
+    rb = win.rule_bar.geometry()
+    chk("the rule bar is wider than the old 900px but not full width, and "
+        "hugs the bottom centre",
+        abs((rb.left() + rb.right()) / 2 - cell.width() / 2) <= 2
+        and abs(rb.bottom() - cell.height()) <= 2
+        and 900 < rb.width() < cell.width() - 2,
+        "rule=%s cell=%dx%d" % (rb, cell.width(), cell.height()))
+    chk("the rule field is a fixed width, wide enough to read a rule",
+        win.rule_edit.minimumWidth() == win.rule_edit.maximumWidth()
+        and win.rule_edit.width() >= 400,
+        "fixed=%s w=%d"
+        % (win.rule_edit.minimumWidth() == win.rule_edit.maximumWidth(),
+           win.rule_edit.width()))
+
+    # The status line publishes only the generated half of the query (the named
+    # series layers); the free-text rule is already in the field and is not
+    # echoed. The counts live in their own corner box. These checks are about
+    # the two readouts *describing the filter that is on screen*, and about them
+    # surviving all three outcomes: cleared, matched, and unparseable.
     win.rule_edit.setText("")
     win._apply_rule()
     neutral = win.rule_status.text()
-    # "no filter", not "all 15 classes" -- the classes are gone. The claim is the
-    # one that matters: an empty field is not a filter, so the whole carrier is
-    # selected and the status line says so in those words.
-    ck_empty = ("no filter" in neutral
-                and str(len(win.engine.n)) in neutral
+    counts = win.focus_count_label.text()
+    # An empty field is not a filter, so the whole carrier is selected and all
+    # three counts equal it. The status line is blank: no rule to echo and no
+    # series layer to name.
+    ck_empty = (neutral == ""
+                and "carrier: {:,}".format(len(win.engine.n)) in counts
+                and "filtered: {:,}".format(len(win.engine.n)) in counts
+                and "highlighted: 0" in counts
                 and int(win.engine.focus_mask().sum()) == len(win.engine.n)
                 and win.engine.focus_expression() is None)
     chk("an empty rule shows no filter and the whole carrier",
-        ck_empty, "status=%r" % neutral)
+        ck_empty, "status=%r counts=%r" % (neutral, counts))
 
     primes = int(win.engine.evaluate_rule("prime()").sum())
     win.rule_edit.setText("prime()")
     win._apply_rule()
     good = win.rule_status.text()
-    chk("a valid rule is echoed with how many points it matched",
-        "prime()" in good and ("%d point" % primes) in good
+    counts = win.focus_count_label.text()
+    chk("a typed rule is not echoed, and the counts say what it matched",
+        "prime()" not in good
+        and "filtered: {:,}".format(primes) in counts
         and int(win.engine.focus_mask().sum()) == primes,
-        "status=%r expected %d points" % (good, primes))
+        "status=%r counts=%r expected %d filtered" % (good, counts, primes))
+    # The counts are their own framed box in the window's lower-right corner, not
+    # part of the bar: the bar is centred and narrow enough that an in-bar count
+    # would sit mid-window, and a box is how every other readout here is drawn.
+    ch = win.count_holder.geometry()
+    fg = win.focus_count.geometry()
+    chk("the counts are their own box at the lower-right corner",
+        win.rule_bar.layout().indexOf(win.focus_count) == -1
+        and win.count_holder.parentWidget() is cell
+        and win.focus_count.objectName() == "focusCount"
+        and abs(ch.right() - cell.width()) <= 2
+        and abs(ch.bottom() - cell.height()) <= 2
+        and abs(fg.right() - (win.count_holder.width() - 10)) <= 2
+        and abs(fg.bottom() - (win.count_holder.height() - 10)) <= 2,
+        "holder=%s box=%s cell=%dx%d in-bar=%s"
+        % (ch, fg, cell.width(), cell.height(),
+           win.rule_bar.layout().indexOf(win.focus_count)))
 
     win.rule_edit.setText("Omega == and and ~~~ nope")
     win._apply_rule()
@@ -60,9 +115,9 @@ def run(ctx):
     win.rule_edit.setText("n > 10**40")
     win._apply_rule()
     chk("a valid rule that matches nothing reports zero",
-        "0 points" in win.rule_status.text()
+        "filtered: 0" in win.focus_count_label.text()
         and int(win.engine.focus_mask().sum()) == 0,
-        "status=%r" % win.rule_status.text())
+        "counts=%r" % win.focus_count_label.text())
 
     # ---- two searches, one field -----------------------------------------
     # The windows below are the ones that must not lose the last good rule.
@@ -172,6 +227,17 @@ def run(ctx):
             % (win.rule_bar.layout().indexOf(win.macro_name_edit),
                win.rule_bar.layout().indexOf(win.macro_store_btn)))
 
+        # The insert combo: a click-based way to write name() into the field,
+        # beside the store button, listing exactly the live registry.
+        combo_items = [win.macro_insert_combo.itemData(i)
+                       for i in range(win.macro_insert_combo.count())]
+        chk("an insert combo sits beside the store button, listing the registry",
+            win.macro_insert_combo.isVisibleTo(win.rule_bar)
+            and win.rule_bar.layout().indexOf(win.macro_store_btn)
+            < win.rule_bar.layout().indexOf(win.macro_insert_combo)
+            and combo_items == [None] + win.engine.macro_names(),
+            "items=%d" % win.macro_insert_combo.count())
+
         # The body is written out rather than given as semiprime(): a macro body
         # may not chain, so "semiprime() and n > 100" is a legal RULE and an
         # illegal stored macro. Here the point is that a stored body is usable at
@@ -190,6 +256,20 @@ def run(ctx):
                                         .read())["macros"]),
             "status=%r kind=%r" % (win.rule_status.text(),
                                    win.engine.macro_kind.get("uitest_semiprime_above_100")))
+
+        # A name stored a moment ago is pickable at once, and picking writes
+        # name() at the cursor and snaps the combo back to its placeholder.
+        win.rule_edit.setText("n > 100 and ")
+        win.rule_edit.setCursorPosition(len(win.rule_edit.text()))
+        i = win.macro_insert_combo.findData("uitest_semiprime_above_100")
+        win.macro_insert_combo.setCurrentIndex(i)
+        win.macro_insert_combo.activated.emit(i)
+        chk("a stored macro is pickable, and picking inserts name() at the cursor",
+            i >= 0
+            and win.rule_edit.text() == "n > 100 and uitest_semiprime_above_100()"
+            and win.macro_insert_combo.currentIndex() == 0,
+            "index=%d text=%r combo=%d"
+            % (i, win.rule_edit.text(), win.macro_insert_combo.currentIndex()))
 
         # A save must not be able to change an engine macro: it writes the
         # engine's own registry, and for a default that registry is what
@@ -233,6 +313,61 @@ def run(ctx):
         chk("a refused store reaches neither the engine nor the file",
             after == set(written) | {"uitest_semiprime_above_100"},
             "in-file=%s" % sorted(after))
+
+        # ---- the macros menu, the same registry read from the bar ----------
+        # Opened through its trigger, because the rows are rebuilt per open: a
+        # menu shown without opening would be checked against whatever it last
+        # held.
+        menu = win._macros_pop
+        menu._trigger.click()
+        app.processEvents()
+        rows = win._mac_rows
+        chk("the macros menu lists exactly what the engine holds",
+            menu.isVisible()
+            and set(rows) == set(win.engine.macro_names())
+            and "prime" in rows and "uitest_semiprime_above_100" in rows,
+            "rows=%s" % sorted(rows))
+        # An engine macro is protected by the engine, so offering edit and
+        # remove on it would promise two operations that both come back refused.
+        chk("an engine macro carries no edit and no remove, a custom one both",
+            rows["prime"]["edit"] is None and rows["prime"]["rm"] is None
+            and rows["uitest_semiprime_above_100"]["edit"] is not None
+            and rows["uitest_semiprime_above_100"]["rm"] is not None,
+            "prime edit=%s custom edit=%s"
+            % (rows["prime"]["edit"],
+               rows["uitest_semiprime_above_100"]["edit"]))
+
+        rows["uitest_semiprime_above_100"]["edit"].click()
+        app.processEvents()
+        chk("editing a custom macro loads its name and its body into the bar",
+            not menu.isVisible()
+            and win.macro_name_edit.text() == "uitest_semiprime_above_100"
+            and win.rule_edit.text() == "Omega == 2 and n > 100"
+            and "editing" in win.rule_status.text(),
+            "name=%r rule=%r status=%r"
+            % (win.macro_name_edit.text(), win.rule_edit.text(),
+               win.rule_status.text()))
+
+        menu._trigger.click()
+        app.processEvents()
+        win._mac_rows["uitest_semiprime_above_100"]["rm"].click()
+        app.processEvents()
+        on_disk = {e["name"] for e in json.loads(
+            open(store, encoding="utf-8").read())["macros"]}
+        chk("removing a custom macro reaches the engine, the menu and the file",
+            "uitest_semiprime_above_100" not in win.engine.macro_names()
+            and "uitest_semiprime_above_100" not in win._mac_rows
+            and "uitest_semiprime_above_100" not in on_disk
+            and "removed" in win.rule_status.text(),
+            "engine=%d menu=%d file=%s status=%r"
+            % (len(win.engine.macro_names()), len(win._mac_rows),
+               "uitest_semiprime_above_100" in on_disk,
+               win.rule_status.text()))
+        chk("removing a macro also drops it from the insert combo",
+            win.macro_insert_combo.findData("uitest_semiprime_above_100") < 0,
+            "items=%d" % win.macro_insert_combo.count())
+        win._close_popover()
+        app.processEvents()
 
         # Deleting the file leaves no macros, rather than half of them: the store is
         # the source, not Python.

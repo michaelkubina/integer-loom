@@ -1,4 +1,4 @@
-"""Self-contained dataset generator for the K(n) Explorer engine.
+"""Self-contained dataset generator for the Integer Loom engine.
 
 Builds the slim spectral geometry CSV the engine needs (see the property
 whitelist below) from first principles: an SPF sieve plus per-integer
@@ -34,7 +34,7 @@ import pandas as pd
 
 START = 2
 MAX = 1_000_000
-DEFAULT_OUT = Path(__file__).resolve().parents[2] / "datasets" / "spectral_geometry_dataset_1_000_000.csv"
+DEFAULT_OUT = Path(__file__).resolve().parents[2] / "carriers" / "spectral_geometry_dataset_1_000_000.csv"
 
 COLUMNS = [
     "n", "K_exact", "K_float", "Omega", "omega",
@@ -181,7 +181,7 @@ def core_row(n, exps):
     (K, factorization), so there is a single computation and a rename at each
     boundary rather than two implementations that drift. It did drift: metrics.py
     carried a copy that had lost divisor_entropy and the two
-    *_prime_factor columns, which left the carrier ragged after any add_dataset.
+    *_prime_factor columns, which left the carrier ragged after any add_series.
 
     Every per-integer quantity the engine reads is computed here. The predicates
     this used to also emit are macros or series files instead: a boolean column
@@ -352,7 +352,7 @@ def selftest(spf, max_n):
 # ------------------------------------------------------------------ main ----
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="K(n) Explorer dataset generator")
+    ap = argparse.ArgumentParser(description="Integer Loom dataset generator")
     ap.add_argument("--out", default=str(DEFAULT_OUT), help="output CSV path")
     ap.add_argument("--max", type=int, default=MAX, help="exhaustive range end")
     ap.add_argument("--selftest", action="store_true")

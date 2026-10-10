@@ -13,11 +13,11 @@ Six notebooks, one per structural thread of the $K(n)$ programme:
 
 | folder | derives |
 | --- | --- |
-| [`scalar_curvature/`](scalar_curvature) | the scalar $K(n)$ itself |
+| [`gcd-defect/`](gcd-defect) | the gcd defect $K(n)$ itself |
 | [`object_and_spectrum/`](object_and_spectrum) | the operator $B_n$ and the shell algebra |
 | [`inversion_and_strata/`](inversion_and_strata) | the inverse $n \mapsto B_n$, and every stratum that inverts |
 | [`detectors/`](detectors) | $D(n)$, $V_3$, $A(n)$, the ultrametric |
-| [`cost_and_conditioning/`](cost_and_conditioning) | curvature bounds, CG termination, the float64 ceiling |
+| [`cost_and_conditioning/`](cost_and_conditioning) | bounds on $K$, CG termination, the float64 ceiling |
 | [`evidence_discipline/`](evidence_discipline) | the rules, the carried errors run to failure, the open problems |
 
 ## Arrived from the workspace
@@ -33,7 +33,7 @@ Each notebook is self-contained and locates `engine/` by walking up from
 the working directory, so any of these works from anywhere in the tree:
 
 ```
-../.venv/bin/python -m jupyter notebooks/scalar_curvature/scalar_curvature.ipynb
+../.venv/bin/python -m jupyter notebooks/gcd-defect/gcd-defect.ipynb
 ```
 
 Every claim carries one of six grades: `PROVED`, `VERIFIED`, `EMPIRICAL`,

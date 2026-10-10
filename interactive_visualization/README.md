@@ -29,7 +29,7 @@ static host — it is one file with no dependencies to fetch.
 
 ## What you can do in it
 
-The three coordinates are $M_1 = \ln n$, the curvature $K(n)$, and
+The three coordinates are $M_1 = \ln n$, the gcd defect $K(n)$, and
 $M_2 = \sum_i a_i (\ln p_i)^2$. Points are coloured by arithmetic class, and
 the legend filters by class.
 
@@ -46,7 +46,7 @@ file stays small:
 | $\Omega(n)$ | total prime factors, in bands |
 | $\omega(n)$ | distinct prime factors |
 | structure | square-free, semiprime, prime powers, powerful, and complements |
-| curvature $K(n)$ | the $K$ bands, including the primes at $K = 0$ |
+| gcd defect $K(n)$ | the $K$ bands, including the primes at $K = 0$ |
 | size | ranges of $n$ |
 
 Filters combine, and the point count updates as they change.

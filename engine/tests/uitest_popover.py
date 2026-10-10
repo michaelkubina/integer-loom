@@ -1,32 +1,50 @@
-"""UI checks: popovers: geometry, opening, exclusivity, dismissal, live signals.
+"""UI checks: the five rule-bar popovers: placement, geometry, dismissal.
 
 Sliced out of _ui_checks in main.py, which was one 1,285-line function
 holding every concern in the engine. Each module gets the window, the app and a
 check callback from uitest.Ctx; the assertions are unchanged.
+
+What moved with the sidebar: the carrier picker, the datasets section and the
+series box left the column for the rule bar, split into one picker each, and
+joined by the macros menu and the screenshot tool. The bar is on the bottom
+edge of the window, so these panels open UPWARD, and the geometry that follows
+from that is the half of this file that is new.
 """
 
 
 def run(ctx):
     win, app, chk = ctx.win, ctx.app, ctx.chk
-    bar, cell = ctx.bar, ctx.cell
+    cell = ctx.cell
     from uitest import _click_outside, _press_escape
     from PySide6.QtCore import QPoint, Qt
-    from PySide6.QtWidgets import QGroupBox, QHBoxLayout, QLabel, QPushButton, QScrollArea, QWidget
-    from app.ui.window import POPOVER_MAX_H
-    # --- popovers: one group moved off the sidebar into the bar ---------
-    chk("one popover registered",
-        len(win._popovers) == 1, "popovers=%d" % len(win._popovers))
+    from PySide6.QtWidgets import (QGroupBox, QHBoxLayout, QLabel,
+                                   QPushButton, QScrollArea, QWidget)
+    from app.ui.window import POPOVER_GAP, POPOVER_MAX_H, Popover
+
+    # --- what is in the bar, and in what order ---------------------------
+    want = ["Macros", "Carrier", "Datasets", "Series", "Screenshot"]
+    got = [p._trigger.text() for p in win._popovers]
+    chk("five popovers are registered, in reading order",
+        got == want, "triggers=%s" % got)
     chk("all popovers start hidden",
         all(not p.isVisible() for p in win._popovers))
-    tools = win.bar_tools
-    chk("triggers live in the bar, not the sidebar",
-        tools.parentWidget() is bar
-        and all(p._trigger.parentWidget() is tools for p in win._popovers),
-        "tools parent=%s" % (tools.parentWidget().objectName() or "-"))
+    chk("every trigger lives in the rule bar, not the sidebar",
+        all(p._trigger.parentWidget() is win.rule_bar
+            for p in win._popovers),
+        "parents=%s" % [p._trigger.parentWidget().objectName()
+                        for p in win._popovers])
+    row = win.rule_bar.layout()
+    idx = [row.indexOf(p._trigger) for p in win._popovers]
+    chk("the five triggers sit between the store button and the export",
+        row.indexOf(win.macro_store_btn) < min(idx)
+        and max(idx) < row.indexOf(win.rule_export_btn),
+        "store=%d triggers=%s export=%d"
+        % (row.indexOf(win.macro_store_btn), idx,
+           row.indexOf(win.rule_export_btn)))
 
-    # A moved group must exist exactly once: a copy left behind in the sidebar
-    # would double-connect every signal and silently apply each toggle twice.
-    for title in ("Datasets / Series",):
+    # A group must exist exactly once: a copy left behind in the sidebar would
+    # double-connect every signal and silently apply each toggle twice.
+    for title in want:
         found = [g for g in win.findChildren(QGroupBox) if g.title() == title]
         chk("exactly one %r group exists" % title,
             len(found) == 1, "copies=%d" % len(found))
@@ -50,12 +68,13 @@ def run(ctx):
     chk("no popover outgrows the window or its height cap",
         all(h <= POPOVER_MAX_H + 40 for h in tall)
         and all(h <= cell.height() for h in tall),
-        "shown heights=%s cap=%d cell_h=%d" % (tall, POPOVER_MAX_H, cell.height()))
+        "shown heights=%s cap=%d cell_h=%d"
+        % (tall, POPOVER_MAX_H, cell.height()))
     # The cap has to actually engage, not merely not be exceeded: the tall host
     # must have been wrapped in a scroll area, or the bound is just slack.
-    lay_host = next(g for g in win.findChildren(QGroupBox)
-                    if g.title() == "Datasets / Series")
-    node = lay_host.parentWidget()
+    series_box = next(g for g in win.findChildren(QGroupBox)
+                      if g.title() == "Series")
+    node = series_box.parentWidget()
     while node is not None and not isinstance(node, QScrollArea):
         node = node.parentWidget()
     chk("a tall host is wrapped in a scroll area", node is not None,
@@ -72,18 +91,15 @@ def run(ctx):
     chk("the four removed filter groups are gone", not gone,
         "still present=%s" % (gone or "none"))
 
-    # Clamping is only observable for a panel wide enough to overrun the cell:
-    # squeezing the window cannot do it, because the fixed sidebar floors the
-    # cell at 510px. Datasets/Series is the next migration and is much wider
-    # than the bar's right-hand triggers, so probe with a deliberately wide host.
-    from app.ui.window import Popover
+    # Clamping is only observable for a panel wide enough to overrun the cell,
+    # and the sidebar that used to floor the cell at 510px is gone, so the
+    # probe is a deliberately wide host rather than a squeezed window.
     wide_host = QGroupBox("wide")
     wide_probe = QLabel("x" * 400)
     wide_probe.setFixedWidth(2400)
     wide_layout = QHBoxLayout(wide_host)
     wide_layout.addWidget(wide_probe)
     wide = Popover(wide_host, cell)
-    wide._trigger = QPushButton("probe")
     cell_layout = cell.layout()
     spare = QWidget()
     cell_layout.addWidget(spare, 0, 0, alignment=Qt.AlignRight)
@@ -108,20 +124,51 @@ def run(ctx):
     spare.deleteLater()
     app.processEvents()
 
-    # Same story vertically: the scroll cap keeps popovers short enough that the
-    # bottom clamp only engages in a short window, so make one.
+    # Same story vertically, and here it has to be the real Series panel: an
+    # upward panel is pulled up by its own height, so a short window is what
+    # tests the clamp that keeps it inside the cell.
     win.resize(1560, 320)
     app.processEvents()
-    tall_pop = win._popovers[0]
+    tall_pop = next(p for p in win._popovers
+                    if p._trigger.text() == "Series")
     win._show_popover(tall_pop)
     app.processEvents()
-    chk("a popover is pulled up inside a short window",
-        tall_pop.geometry().bottom() <= cell.height()
+    chk("an upward panel is pulled up inside a short window",
+        tall_pop.geometry().top() >= 0
+        and tall_pop.geometry().bottom() <= cell.height()
         and tall_pop.geometry().height() <= cell.height(),
         "geom=%s cell_h=%d" % (tall_pop.geometry(), cell.height()))
     win._close_popover()
     win.resize(1560, 900)
     app.processEvents()
+
+    # --- the anchor: above the trigger, one gap clear of the bar ----------
+    # The bar sits on the bottom edge, so a panel below it would leave the
+    # window. The bottom edge of the panel has to be POPOVER_GAP above the TOP
+    # of its trigger -- below it would put the panel on the wrong side of the
+    # strip entirely, which no amount of "it is on screen" would catch.
+    off_anchor, off_cell = [], []
+    for p in win._popovers:
+        win._show_popover(p)
+        app.processEvents()
+        pop_bottom = p.mapToGlobal(QPoint(0, p.height())).y()
+        pop_left = p.mapToGlobal(QPoint(0, 0)).x()
+        trig_top = p._trigger.mapToGlobal(QPoint(0, 0)).y()
+        trig_left = p._trigger.mapToGlobal(QPoint(0, 0)).x()
+        if abs(pop_bottom - (trig_top - POPOVER_GAP)) > 2:
+            off_anchor.append((p._trigger.text(), pop_bottom, trig_top))
+        if (pop_left > trig_left + 2
+                or p.geometry().right() > cell.width()
+                or p.geometry().bottom() > cell.height()):
+            off_cell.append((p._trigger.text(), p.geometry(), cell.width(),
+                             cell.height()))
+        win._close_popover()
+        app.processEvents()
+    chk("every panel opens above its trigger, one gap clear of the bar",
+        not off_anchor,
+        "gap=%d off-by=%s" % (POPOVER_GAP, off_anchor[:3]))
+    chk("every panel stays inside the canvas cell",
+        not off_cell, "offenders=%s" % (off_cell[:3] or "none"))
 
     # --- opening, exclusivity, dismissal -----------------------------------
     first_pop = win._popovers[0]
@@ -130,16 +177,6 @@ def run(ctx):
     chk("trigger opens its popover",
         first_pop.isVisible() and first_pop._trigger.isChecked()
         and win._open_popover is first_pop)
-    gl = first_pop.mapToGlobal(QPoint(0, 0))
-    trig_gl = first_pop._trigger.mapToGlobal(QPoint(0, first_pop._trigger.height()))
-    chk("popover drops directly below its trigger",
-        abs(gl.y() - trig_gl.y()) <= 2 and abs(gl.x() - trig_gl.x()) <= 2,
-        "pop=(%d,%d) below-trigger=(%d,%d)"
-        % (gl.x(), gl.y(), trig_gl.x(), gl.y()))
-    chk("popover stays inside the canvas cell",
-        first_pop.geometry().right() <= cell.width()
-        and first_pop.geometry().bottom() <= cell.height(),
-        "geom=%s cell=%dx%d" % (first_pop.geometry(), cell.width(), cell.height()))
 
     first_pop._trigger.click()
     app.processEvents()
@@ -159,4 +196,16 @@ def run(ctx):
         and _click_outside(win) and not first_pop.isVisible()
         and win._open_popover is None)
 
+    # Opening one must close the other: two panels over the same strip is how
+    # a reader edits the wrong thing while looking at the right one.
+    first_pop._trigger.click()
+    app.processEvents()
+    win._popovers[1]._trigger.click()
+    app.processEvents()
+    chk("opening a second panel closes the first",
+        win._popovers[1].isVisible() and not first_pop.isVisible()
+        and win._open_popover is win._popovers[1],
+        "open=%s" % (win._open_popover._trigger.text()
+                     if win._open_popover else None))
     win._close_popover()
+    app.processEvents()

@@ -1,20 +1,21 @@
-# spectral-curvature
+# K(n) Explorer
 
 > # Disclaimer
-> This repository explores the spectral geometry and modular arithmetic of $\mathbb{Z}/n\mathbb{Z}$ through an interactive, AI-assisted research workflow.
+> This repository explores the gcd defect and the modular arithmetic of $\mathbb{Z}/n\mathbb{Z}$ through an interactive, AI-assisted research workflow.
 > * **The Core Math:** I am a hobbyist investigator, not a professional mathematician. While I have deeply scrutinized, verified, and take full ownership of the foundational definitions and closed forms in the canonical core, much of the wider mathematical landscape here was developed with extensive AI assistance. There are portions of the advanced derivations and transformations that go beyond my formal mathematical training.
 > * **Code & Execution:** The Jupyter notebooks and the visualization engine were written entirely by AI models, operating under my strict orchestration. Every module, test, and structural decision passes through my personal evaluation, direction, and curiosity-driven questions. It is not an autonomous loop; it is a collaborative dialogue where I guide the vision, and the AI constructs the execution.
 > * **Claims & Correctness:** While the canonical core is rigorously grounded, the notebooks, scripts, and exploratory paths represent a working sandbox of computational experiments. I do not claim absolute mathematical infallibility for every peripheral exploration. This project stands as an open invitation to follow a chain of questions, verify the code, and explore where curiosity leads.
 > 
 >
 
-A canonical spectral geometry on $\mathbb{Z}/n\mathbb{Z}$, a scalar curvature
-invariant $K(n)$ extracted from it, and the question this project actually
+The gcd defect $K(n)$, a normalized gcd-sum extracted from the labelled trace
+profile of the modular-multiplication family on $\mathbb{Z}/n\mathbb{Z}$, and
+the question this project actually
 cares about: **does the prime-power architecture of $n$ survive passage from the
 labelled operator to its unlabelled spectrum, and can it be recovered?**
 
 The central object is the modular-multiplication family $B_n$ acting on
-$\mathbb{Z}/n\mathbb{Z}$, with $B_n(a,a) = \gcd(n,a) - 1$. Its curvature is
+$\mathbb{Z}/n\mathbb{Z}$, with $B_n(a,a) = \gcd(n,a) - 1$. Its defect is
 
 $$K(n) \;=\; \frac{\displaystyle\sum_{k=0}^{n-1}\bigl(\gcd(n,k)-1\bigr)^2}{(n-1)^2} \;-\; 1,$$
 
@@ -30,7 +31,7 @@ removed. It is the exclusion of the trivial $j=0$ eigenvalue — the $k=0$
 summand is exactly $(n-1)^2$ for every $n$ — and it is simultaneously what makes
 $K(n) = \operatorname{Var}(\lambda)/\bar\lambda^2$, the squared coefficient of
 variation of the spectrum, dimensionless with a meaningful zero attained exactly
-at primes. Both facts are verified in [`notebooks/scalar_curvature/scalar_curvature.ipynb`](notebooks/scalar_curvature/scalar_curvature.ipynb).
+at primes. Both facts are verified in [`notebooks/gcd-defect/gcd-defect.ipynb`](notebooks/gcd-defect/gcd-defect.ipynb).
 See §2.6 of that notebook for why the alternatives are worse.
 
 ---
@@ -127,11 +128,11 @@ Six carry the graded mathematics, one per structural thread:
 
 | folder | derives |
 | --- | --- |
-| `scalar_curvature/` | the scalar $K$ |
+| `gcd-defect/` | the gcd defect $K$ |
 | `object_and_spectrum/` | the operator $B_n$ and the shell algebra |
 | `inversion_and_strata/` | the inverse, and every stratum that inverts |
 | `detectors/` | $D(n)$, $V_3$, $A(n)$, the ultrametric |
-| `cost_and_conditioning/` | curvature bounds, CG termination, the float64 ceiling |
+| `cost_and_conditioning/` | bounds on $K$, CG termination, the float64 ceiling |
 | `evidence_discipline/` | the rules, the carried errors run to failure, the open problems |
 
 Two more arrived as topics from `workspace/`:
@@ -143,9 +144,9 @@ Two more arrived as topics from `workspace/`:
 
 At the project root, `interactive_visualization/` is the standalone viewer. It renders the
 $(M_1, K, M_2)$ moment hierarchy as an interactive Plotly figure, with dropdown filters on
-$\Omega$, $\omega$, structure, curvature $K$ and $n$, applied client-side so the file stays
+$\Omega$, $\omega$, structure, the gcd defect $K$ and $n$, applied client-side so the file stays
 small; the legend filters by arithmetic class. It reads its data from `datasets/` —
-`spectral_geometry_dataset_10k.csv` (9,999 rows) by default, resolved by walking up the tree, so
+`spectral_geometry_dataset_10_000.csv` (9,999 rows) by default, resolved by walking up the tree, so
 it runs from anywhere. Point it at the 100k or 1m file in `datasets/` with `DATASET` if you want
 more, though the browser slows well before 1m.
 
@@ -153,17 +154,17 @@ more, though the browser slows well before 1m.
 
 | file | rows |
 | --- | ---: |
-| `spectral_geometry_dataset_1k.csv` | 999 |
-| `spectral_geometry_dataset_10k.csv` | 9,999 |
-| `spectral_geometry_dataset_100k.csv` | 99,999 |
-| `spectral_geometry_dataset_1m.csv` | 999,999 |
+| `spectral_geometry_dataset_1_000.csv` | 999 |
+| `spectral_geometry_dataset_10_000.csv` | 9,999 |
+| `spectral_geometry_dataset_100_000.csv` | 99,999 |
+| `spectral_geometry_dataset_1_000_000.csv` | 999,999 |
 
 `n` runs from 2 to $N$, so a file of $N-1$ rows holds the integers $2 \dots N$. Regenerate any
 of them with the generator, which takes the output path and the range end:
 
 ```
 cd engine
-../.venv/bin/python app/data/dataset_generator.py --out ../datasets/spectral_geometry_dataset_10k.csv --max 10000
+../.venv/bin/python app/data/dataset_generator.py --out ../datasets/spectral_geometry_dataset_10_000.csv --max 10000
 ```
 
 `interactive_visualization/` is the only consumer that reads this folder directly.

@@ -232,17 +232,43 @@ def run(ctx):
            MODE_TOGGLE_KEY_HELP, MODE_TOGGLE_KEY_HELP in fly_help,
            MODE_EXIT_KEY_HELP, MODE_EXIT_KEY_HELP in fly_help,
            MODE_EXIT_KEY_HELP, MODE_EXIT_KEY_HELP in FLY_HINT_TEXT))
-    chk("the free-fly hint is a mouse-transparent overlay in the free corner",
-        win.fly_hint.parentWidget() is cell
+    # The rule bar sits along the bottom edge, so both corner overlays ride in
+    # transparent hosts lifted above it. The hint is hidden in Regular mode, and
+    # a hidden widget keeps a default geometry, so switch free-fly on first or
+    # the intersection test would measure a rectangle that is never drawn. Each
+    # overlay's rect is taken in the cell's coordinates, because the hosts, not
+    # the cell, are now the parents.
+    win.mode_toggle.setChecked(True)
+    app.processEvents()
+    app.processEvents()
+    from PySide6.QtCore import QRect
+
+    def _cell_rect(widget):
+        tl = widget.mapTo(cell, widget.rect().topLeft())
+        br = widget.mapTo(cell, widget.rect().bottomRight())
+        return QRect(tl, br)
+
+    hint_rect = _cell_rect(win.fly_hint)
+    insp_rect = _cell_rect(win.insp)
+    bar_rect = _cell_rect(win.rule_bar)
+    chk("the free-fly hint is a mouse-transparent overlay above the bar",
+        win.fly_hint.isVisible()
+        and win.fly_hint.parentWidget() is win.hint_holder
+        and win.hint_holder.parentWidget() is cell
         and win.fly_hint.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        and not (win.fly_hint.geometry().intersects(win.rule_bar.geometry())
-                 or win.fly_hint.geometry().intersects(win.insp.geometry())),
-        "hint at %s, rule bar at %s, inspector at %s"
-        % (win.fly_hint.geometry(), win.rule_bar.geometry(),
-           win.insp.geometry()))
+        and not hint_rect.intersects(bar_rect)
+        and not hint_rect.intersects(insp_rect),
+        "hint %s, rule bar %s, inspector %s"
+        % (hint_rect, bar_rect, insp_rect))
 
     chk("inspector still floats bottom-right",
-        win.insp.parentWidget() is cell
+        win.insp.parentWidget() is win.insp_holder
+        and win.insp_holder.parentWidget() is cell
+        and abs(win.insp_holder.geometry().right() - cell.width()) <= 2
         and win.insp.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents),
-        "mouse-transparent=%s" % win.insp.testAttribute(
-            Qt.WidgetAttribute.WA_TransparentForMouseEvents))
+        "holder=%s mouse-transparent=%s"
+        % (win.insp_holder.geometry(),
+           win.insp.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)))
+
+    win.mode_toggle.setChecked(False)
+    app.processEvents()

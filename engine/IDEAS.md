@@ -3,8 +3,6 @@
 Considered, not scheduled. An idea moves here once it is understood well enough
 to be written down and not yet wanted.
 
-Planned work is [`FEATURE_BACKLOG.md`](FEATURE_BACKLOG.md).
-
 ## Exponent tail
 
 $T(n)=\sum_i p_i^{-(a_i+1)}$, the sum over the prime factors of $n$ of the

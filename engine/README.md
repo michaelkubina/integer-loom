@@ -1,3 +1,7 @@
+# IntegerLoom
+## Explore the fabric of integer space.
+*A visual engine for exploring the relationships between arithmetic properties of integers.*
+
 # `engine/` — the product
 
 The full application. A 3-D, interactive, feature-rich explorer for the
@@ -23,19 +27,17 @@ after a change.
 
 ## What it does
 
-The coordinate system is $M_1 = \ln n$, the curvature $K(n)$, and
+The coordinate system is $M_1 = \ln n$, the gcd defect $K(n)$, and
 $M_2 = \sum_i a_i (\ln p_i)^2$. The first and third are averages over the
 prime-factor distribution and alias; $K$ reads the distribution's
 lopsidedness and does not.
 
 - **3-D volume** — mode 0 plots $M_1$, mode 1 plots $M_2$
 - **Filters** — one rule field, `filter()` and `highlight()`, over the loader
-  columns, your own fields from `userdata/`, and the named filters
+  columns, your own fields from `datasets/`, and the named filters
   (`prime()`, `semiprime()`, …)
 - **Named sets** — series and fibre stores for integers and fibre text
 - **Sessions** — persisted state
-
-Open work is in [`FEATURE_BACKLOG.md`](FEATURE_BACKLOG.md).
 
 Two invariants the test suite pins, worth knowing before changing anything:
 the default preset is the moment-fibre projection $(M_1, K, M_2)$, and
@@ -56,17 +58,16 @@ $M_1 = \ln n$ so that $\exp(M_1) = n$ reconstructs the carrier.
 | `app/data/macro_store.py`, `macros/` | named filters: the engine's eight, fixed, and yours |
 | `app/data/session_store.py` | session persistence |
 | `tests/selftest.py`, `tests/uitest.py`, `tests/uitest_*.py` | the headless suite, the UI test entry point, and its 13 per-area modules |
-| `datasets/` | the canonical carriers, symlinked as [`datasets/`](../datasets) |
-| `userdata/` | your own fields, keyed by `n`; tick a file to use its columns |
-| `FEATURE_BACKLOG.md` | planned work, not built |
+| `carriers/` | the canonical carriers, reachable from the root as `datasets/` |
+| `datasets/` | your own fields, keyed by `n`; tick a file to use its columns |
 | `IDEAS.md` | considered, not scheduled |
-| `DATASET_SCHEMA.md` | the authority for what a default dataset carries |
+| `docs/CARRIER_SCHEMA.md` | the authority for what a carrier carries |
 
 [`UI_RULES.md`](UI_RULES.md) covers the interface conventions.
 
 ## Generated files
 
-`datasets/`, `series/` and `userdata/session.json` are written at runtime.
+`carriers/`, `series/` and `datasets/session.json` are written at runtime.
 Editing them by hand is possible but they will be overwritten.
 
-`macros/` and `userdata/` are the other way round: the file is the store.
+`macros/` and `datasets/` are the other way round: the file is the store.

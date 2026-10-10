@@ -217,11 +217,17 @@ The table reads in the camera-travelling sense: **`Right` is `+x` and `Up` is `-
 - **The inspector shows the same thing in every view mode.** The payload is built once,
   with no branch, and the factors appear exactly once, as `fibre F(n)`.
 - **The free-fly hint** is a small overlay, bottom-left, shown only while Free-Fly is
-  live, reading `FLY_HINT_TEXT`. It shares the grid cell rather than taking a row, and is
-  mouse-transparent, like the inspector.
-- **Overlays in one cell stack by the order they were added**, and the rule bar is added
-  before the inspector so the inspector is on top; `self.insp.raise_()` makes that true.
-  Stacking order is read from the parent's `children()`, never from `childAt()`.
+  live, reading `FLY_HINT_TEXT`. It rides above the rule bar in a transparent
+  host, like the inspector, and is mouse-transparent.
+- **The rule bar is centred and fixed-width.** The field is a fixed width, so typing never
+  squeezes it; the status is the elastic end and shows only the generated half of the query
+  (the named series layers). The typed rule is in the field already and is **not** echoed.
+- **The counts are a corner box, not a line of text.** `carrier` / `filtered` /
+  `highlighted`, in a framed box in the window's lower-right corner (`_build_focus_count`,
+  `_update_focus_count`); highlighted is always a subset of filtered.
+- **The bottom-corner overlays are lifted, not stacked.** The bar sits along the bottom
+  edge, so the hint and the inspector ride in transparent hosts lifted clear of the bar
+  (`_lift_above_bar`); the count box takes the corner and the inspector rides above it.
 - **A control that cannot change anything does not belong in the bar.** See §7.
 - **Name a control for the thing it acts on, in the frame the reader is looking at.** The
   camera cluster is one button per plane (`Top X/Y`, `Side Y/Z`, `Front X/Z`) plus
@@ -247,6 +253,27 @@ from the outside.
 | nav `Reset` | The only button that re-fitted *and* kept the current angle, a difference nobody asks for by name. `_on_cube_view` calls `reset_view()` for *every* snap, so any of the four is a way out of a zoom the wheel has made unusable | `Default` covers the remaining case |
 | `M₃` column and its inspector line | Never an axis of any view, so the "retained" line was a moment nothing read, displayed under a label explaining that nothing read it. Carrying a quantity the view does not use costs work on every hover and invites a reader to believe it matters | `MOMENT_ORDERS = 2` |
 
+## 8. The rule bar's menus open upward, and the help sits above them
+
+- The rule bar is on the bottom edge, so every panel it opens goes **up**: the popover's
+  bottom edge is `POPOVER_GAP` above its trigger's top edge. A panel that dropped below
+  the bar would leave the window.
+- The bar carries five triggers in reading order — `Macros`, `Carrier`, `Datasets`,
+  `Series`, `Screenshot` — each inserted immediately before the export button, so the export
+  stays at the bar's right end however many are added.
+- The three data pickers are one question each: which carrier, which of my own columns,
+  which series. They are separate panels because a dataset file in a carrier row would be
+  loaded as a carrier and fail on a missing K.
+- **The macros menu is a picture of the store, rebuilt per open.** An engine macro is
+  listed dimmed and carries no edit and no remove, because the engine refuses both; a
+  custom one carries both.
+- **The screenshot tool writes what is on screen.** The current view, or the current view
+  plus the three declared planes tiled into one PNG with a gutter of the view background.
+  The render goes through the canvas's own camera, so the file is the view rather than a
+  second description of it.
+- The help is a `?` at the action bar's right end, just below it, not on the rule bar: the
+  bar is the thing being explained.
+
 ---
 
 # Checked by
@@ -261,10 +288,20 @@ mutation-tested by breaking the thing it guards and confirming the failure.
 |---|---|---|
 | "every visible widget is at the one font size" | walks every visible widget in the window and compares `font().pointSize()` to `UI_FONT_PT` | a role reverting to a second size |
 | "every chrome widget resolves to the one engine font" | samples the bar buttons, the mode and display radios, the rule field, the rule status and the inspector, and compares the family Qt *actually resolved* (`QFontInfo`), not the one requested | naming a concrete family |
-| "every popover's hosted widgets use the same font" | opens all six popovers and samples every visible descendant | a popover host with no rule |
-| "no panel renders a light block, and every control shows its field fill" | grabs all six popovers and counts actual pixels; a *near-white, unsaturated* area of any size fails, which is the signature of the platform's light theme leaking in | dropping the panel tokens |
+| "every popover's hosted widgets use the same font" | opens all five popovers and samples every visible descendant | a popover host with no rule |
+| "no panel renders a light block, and every control shows its field fill" | grabs all five popovers and counts actual pixels; a *near-white, unsaturated* area of any size fails, which is the signature of the platform's light theme leaking in. The field fill and the input border are demanded only of a popover that hosts an input — the macros menu and the screenshot tool are labels and buttons, and a colour they never paint is not a colour they lost | dropping the panel tokens; demanding a field fill from a popover with no field |
 | "an input field's fill is the field fill, not the panel's" | samples the fields while their popovers are open and compares the rendered interior against the panel token | removing the field fill |
 | "every on-screen control inside a popover is inside its hit test" | asserts `contains_global` accepts the centre of every visible text field, spin box, text area and checkbox | the `geometry()`-against-`mapFromGlobal` fault of §4 |
+| "every panel opens above its trigger, one gap clear of the bar" | the rule bar is on the bottom edge, so each panel's bottom edge is `POPOVER_GAP` above its trigger's top edge, and the panel stays inside the cell | anchoring below the trigger, which puts the panel off the window |
+| "the help is a button at the bar's right end, below it" | the "?" is a real button in the canvas cell, under the action bar and at its right end, carrying the key in its tooltip | a help that is a hidden shortcut, or one welded to the rule bar |
+| "the macros menu lists exactly what the engine holds" | the rows are rebuilt per open and compared against `macro_names()`; an engine macro carries no edit and no remove, a custom one both | a stale list, or offering remove on a macro the engine refuses to remove |
+| "editing a custom macro loads its name and its body into the bar" | the edit button fills the name field and the rule field and closes the panel | an edit that only closes the panel |
+| "removing a custom macro reaches the engine, the menu and the file" | the ✕ drops the name from the registry, from the rebuilt rows and from the store file | a removal that leaves the file behind |
+| "every declared view is exactly the camera it names" | each `VIEW_CUBE` angle is compared against the camera `view_camera` builds for it, with `fov 0.0` and `up "+z"` | a half-degree off, which is a picture of the wrong thing |
+| "four panels tile to one image with a one-pixel gutter" | the composed image is `(2h+1, 2w+1, 4)`, the gutter is the view background, and each tile's centre is its own panel's colour in reading order: current, Top X/Y, Side Y/Z, Front X/Z | a panel dropped, stretched or averaged into place |
+| "a screenshot is written as a readable PNG of its own size" | the file is read back and its pixels compared with the array that was written | a file that is not a PNG, or one that loses a channel |
+| "each button asks for its own file, in the order it is offered" | the two screenshot buttons are clicked and the mode each passes to the handler is recorded | a button wired to the wrong mode |
+| "a cancelled save writes nothing and asks for its own file name" | the dialog is cancelled and the handler returns 0 without rendering, having asked for `scene.png` or `scene_all_views.png` | a cancelled save that renders anyway |
 
 ## Mouse schema and view modes
 
@@ -294,7 +331,7 @@ mutation-tested by breaking the thing it guards and confirming the failure.
 | each mode's help names the keys that work *in that mode* — `F11` in both, `ESC` in Free-Fly only | the help is not a transcript of the schema | dropping the arrows again |
 | the canvas carries **no vispy key bindings** (`_keys_check` empty) | the only headless-observable form of "F11 does not go fullscreen" | restoring `keys="interactive"` |
 | the base colour scheme is a rainbow, one colour per chosen count; the count switch repaints and the two counts really differ; a colour change leaves the filter, the query and the epoch alone | turbo, and that recolouring is not a refilter | swapping the colour table |
-| the inspector sits above the rule bar where they overlap; every focused point is drawn once, with an RGBA face colour | stacking, asserted as a pair because either half alone is vacuous | dropping `raise_()` |
+| the inspector clears the rule bar and floats bottom-right above the count box; every focused point is drawn once, with an RGBA face colour | the lift, asserted as a pair because either half alone is vacuous | dropping the lift host |
 | the pan keys' `Up` differs from `Left`, and the calibration leaves no fraction of a degree on a bare click | `_calibrate_look` is restored | leaving the calibration un-restored |
 
 ## Not asserted
@@ -314,6 +351,11 @@ check:
 - **The direction the pan keys move the camera.** A test cannot assert that `Left` matches
   what a person sees on screen. The coherence is asserted; the direction is documented.
 - **That closing the window ends the run**, which is why `Escape`'s last step is untested.
+- **That a screenshot renders the scene.** `SceneCanvas.render` needs a GL context the
+  offscreen platform cannot give it, so the tool is asserted around the render — the
+  camera each panel comes from, the tiling, the file, the buttons reaching the handler —
+  and never through it. On a real display the same code path runs; headlessly it cannot
+  be made to run, and a check that calls it would be a check that fails on the environment.
 
 ---
 
@@ -405,7 +447,7 @@ came back outside, and the click-away handler closed the panel on the first pres
 **Assert that you sampled something.** The field check and the popover font check were both
 vacuous at first. The field check sampled only widgets in *closed* popovers, which grab as
 empty, so it inspected nothing and passed; the font check passed because it had found no
-popover to open. Both now assert a count (`sampled=`, `popovers=6`) and both fail loudly
+popover to open. Both now assert a count (`sampled=`, `popovers=5`) and both fail loudly
 when the field fill is removed, reporting `#ffffff` and `#efefef`, the original defect.
 
 **Do not mutate layout in a check unless you restore it.** The hit-test check originally
@@ -598,24 +640,22 @@ flips `r` when the determinant goes negative, and is the path that has always lo
 Free fly is a mode you can get *stuck* in — the cursor is free, so nothing on screen says
 you are flying except this — and the way out is a key, so the key has to be on screen.
 
-Bottom-left is the only corner no overlay is in: the bar owns the whole top, the rule bar the
-bottom centre, the inspector the bottom right. It shares the grid cell rather than taking a
-row, because a row would resize the canvas, and resizing the canvas moves the camera — the
-hint would jolt the view on the way in. It is mouse-transparent, like the inspector: an
-overlay that eats clicks is worse than the confusion it prevents.
+The rule bar sits along the bottom edge, so the hint rides in a transparent host lifted a
+bar-height above it. It shares the grid cell rather than taking a row, because a row would
+resize the canvas, and resizing the canvas moves the camera — the hint would jolt the view on
+the way in. It is mouse-transparent, like the inspector: an overlay that eats clicks is worse
+than the confusion it prevents.
 
-## Why the inspector is raised, and how the order is read
+## Why the corner overlays float, and how the lift is made
 
-The bar, the hint, the rule bar and the inspector all share that one cell, so they overlap
-and Qt stacks them by `addWidget` order. The rule bar is added last, which put it **on top
-of the inspector**: the two only meet once the window is narrow (a fixed 620px rule bar
-centred against a 320px inspector on the right, so they overlap below roughly 1150px of
-width), and there the rule bar won and took the inspector with it. `self.insp.raise_()`
-fixes it, and it is the same idiom a popover already uses in `_show_popover`.
-
-Stacking order is not readable from `childAt()`: it returns the first match rather than the
-topmost, which is the opposite of what the name suggests. The parent's `children()` order
-does follow `raise_()`, so that is the probe.
+The bar, the hint, the rule bar and the inspector all share that one cell. The rule bar
+sits along the bottom edge, so a bottom-anchored overlay would sit underneath it. Each
+bottom-corner overlay is wrapped in a transparent host whose layout carries a bottom margin
+equal to the bar's height plus a gap: the host pins to the cell bottom and its child rides
+above the bar. The count box introduces a second step on the right — it takes the corner
+with a small margin, and the inspector's lift is the box's height plus a gap on top of the
+bar's, so the two right-corner boxes never overlap. The hint keeps the single bar lift on
+the left.
 
 ## Why the inspector does not branch on the view mode
 

@@ -1,4 +1,4 @@
-"""Dataset loader for the K(n) Explorer engine.
+"""Dataset loader for the Integer Loom engine.
 
 Loads spectral_geometry_dataset.csv and maps the real schema onto the engine's
 expected columns. It invents nothing: the axes are the fields the file carries,
@@ -33,7 +33,7 @@ COLUMN_ALIASES = {
 }
 
 
-class DatasetError(RuntimeError):
+class CarrierError(RuntimeError):
     pass
 
 
@@ -47,7 +47,7 @@ def _ints(df, col, name):
     vals = df[col]
     empty = int(vals.isna().sum())
     if empty:
-        raise DatasetError("%s: %d empty value(s); integer columns are "
+        raise CarrierError("%s: %d empty value(s); integer columns are "
                            "required" % (name, empty))
     return vals.to_numpy(dtype=np.int64)
 
@@ -137,7 +137,7 @@ def build_fibre_csr(factorization):
     )
 
 
-def load_dataset(path=None):
+def load_carrier(path=None):
     """Load the CSV, map aliases and return the carrier as a dict.
 
     Returns a dict with the EXPECTED fields as numpy arrays (factorization as
@@ -146,9 +146,9 @@ def load_dataset(path=None):
     never guessed from the filename, and every fallback is gone: the required
     columns are required.
     """
-    p = Path(path) if path is not None else DATASETS_DIR / "spectral_geometry_dataset_100_000.csv"
+    p = Path(path) if path is not None else CARRIERS_DIR / "spectral_geometry_dataset_100_000.csv"
     if not p.exists():
-        raise DatasetError("dataset not found: %s" % p)
+        raise CarrierError("carrier not found: %s" % p)
     df = pd.read_csv(p)
 
     cols = set(df.columns)
@@ -160,7 +160,7 @@ def load_dataset(path=None):
 
     missing = [c for c in EXPECTED if resolved(c) is None]
     if missing:
-        raise DatasetError("missing required columns: %s" % missing)
+        raise CarrierError("missing required columns: %s" % missing)
 
     out = {}
 
@@ -209,9 +209,9 @@ def load_dataset(path=None):
     out["factorization_csr"] = build_fibre_csr(out["factorization"])
     return out
 
-# The folder the dataset picker reads. CSVs dropped in here are listed by name,
-# so a dataset is picked rather than typed as a path.
-DATASETS_DIR = Path(__file__).resolve().parents[2] / "datasets"
+# The folder the carrier picker reads. CSVs dropped in here are listed by name,
+# so a carrier is picked rather than typed as a path.
+CARRIERS_DIR = Path(__file__).resolve().parents[2] / "carriers"
 
 
 def _row_count(path, chunk=1 << 20):
@@ -235,11 +235,11 @@ def _row_count(path, chunk=1 << 20):
 
 
 def probe(path):
-    """Describe a candidate dataset without loading it.
+    """Describe a candidate carrier without loading it.
 
     Returns {name, path, rows, size_mb, ok, missing, n_max_known}. `ok` is
     whether the header carries every required column, checked against the same
-    header parse and alias table load_dataset uses -- a comma split is not
+    header parse and alias table load_carrier uses -- a comma split is not
     enough (an R-style quoted header spells every column with quotes), and the
     picker must refuse exactly the files a load would refuse, no others.
 
@@ -272,44 +272,44 @@ def probe(path):
     return out
 
 
-def list_datasets(directory=None):
-    """Every CSV in the picker folder, described. A missing folder is empty."""
-    d = Path(directory) if directory is not None else DATASETS_DIR
+def list_carriers(directory=None):
+    """Every carrier CSV in the picker folder, described. A missing folder is empty."""
+    d = Path(directory) if directory is not None else CARRIERS_DIR
     if not d.is_dir():
         return []
     return [probe(p) for p in sorted(d.glob("*.csv")) if p.is_file()]
 
 
-class UserDataError(RuntimeError):
+class DatasetError(RuntimeError):
     pass
 
 
-# The folder user datasets are read from. Separate from DATASETS_DIR on purpose:
+# The folder datasets are read from. Separate from CARRIERS_DIR on purpose:
 # probe() demands the whole carrier schema and would refuse an `n,field` file
 # outright, so one folder cannot hold both shapes without teaching probe() to
 # tell them apart. Split by location instead of by guessing from a header.
-USERDATA_DIR = Path(__file__).resolve().parents[2] / "userdata"
+DATASETS_DIR = Path(__file__).resolve().parents[2] / "datasets"
 
 
-def list_userdata(directory=None):
-    """Every .csv in the userdata folder, described but not loaded.
+def list_datasets(directory=None):
+    """Every .csv in the dataset folder, described but not loaded.
 
     Cheap: header and dtypes only, so a folder of large files can be listed.
     """
-    d = Path(directory) if directory is not None else USERDATA_DIR
+    d = Path(directory) if directory is not None else DATASETS_DIR
     if not d.is_dir():
         return []
-    return [probe_userdata(p) for p in sorted(d.glob("*.csv")) if p.is_file()]
+    return [probe_dataset(p) for p in sorted(d.glob("*.csv")) if p.is_file()]
 
 
-def probe_userdata(path):
-    """Describe a candidate user dataset WITHOUT loading its values.
+def probe_dataset(path):
+    """Describe a candidate dataset WITHOUT loading its values.
 
     Returns {name, path, ok, missing, columns, reason}. `ok` needs only `n` and
     one more column -- the opposite of probe(), which demands the whole carrier
-    schema and would refuse a user file outright.
+    schema and would refuse a dataset file outright.
 
-    Cheap on purpose: header and dtypes only, no row read. The userdata folder is
+    Cheap on purpose: header and dtypes only, no row read. The dataset folder is
     scanned on every reload, and reading every row of every file to list it is the
     thing this exists to avoid.
     """
@@ -331,10 +331,10 @@ def probe_userdata(path):
     return out
 
 
-def load_userdata(path, carrier_n=None, reserved=()):
-    """Read a user dataset into masked columns aligned onto the carrier.
+def load_dataset(path, carrier_n=None, reserved=()):
+    """Read a dataset into masked columns aligned onto the carrier.
 
-    A user dataset is `n` plus one or more fields of any dtype pandas infers. It
+    A dataset is `n` plus one or more fields of any dtype pandas infers. It
     is keyed by `n`, and it is NOT a carrier: it may cover a sparse subset, and
     it may name integers the carrier does not carry.
 
@@ -342,7 +342,7 @@ def load_userdata(path, carrier_n=None, reserved=()):
     value and is counted in `skipped`; it is never materialised through
     metrics_for, because computing K(n) for a ten-digit integer is expensive and
     the user asked for a filter column, not for new points. This is the whole
-    reason user data cannot be `add_dataset`.
+    reason a dataset is not `add_series`.
 
     Every column comes back as a MaskedArray over the carrier's rows, masked
     where the file said nothing. Missing must stay missing: a `False` reads as
@@ -355,9 +355,9 @@ def load_userdata(path, carrier_n=None, reserved=()):
     used.
     """
     p = Path(path)
-    head = probe_userdata(p)
+    head = probe_dataset(p)
     if not head["ok"]:
-        raise UserDataError("%s: needs %s" % (p.name, " and ".join(head["missing"])))
+        raise DatasetError("%s: needs %s" % (p.name, " and ".join(head["missing"])))
     df = pd.read_csv(p)
     n = df["n"].to_numpy(dtype=np.int64)
 
@@ -366,18 +366,18 @@ def load_userdata(path, carrier_n=None, reserved=()):
         # First-wins would silently pick a value the user did not intend, and
         # there is no way to tell afterwards which row was taken.
         bad = sorted({int(v) for v in n[dup]})
-        raise UserDataError("%s: %d value(s) of n appear twice, e.g. %s. Each n "
+        raise DatasetError("%s: %d value(s) of n appear twice, e.g. %s. Each n "
                             "may appear once." % (p.name, int(dup.sum()),
                                                   bad[:5]))
     collisions = [c for c in head["columns"] if c in set(reserved)]
     if collisions:
-        raise UserDataError("%s: %s %s already a name a rule can use. Rename the "
-                            "field; a user dataset never replaces a canonical one."
+        raise DatasetError("%s: %s %s already a name a rule can use. Rename the "
+                            "field; a dataset never replaces a canonical one."
                             % (p.name, ", ".join(collisions[:5]),
                                "are" if len(collisions) > 1 else "is"))
 
     if carrier_n is None:
-        raise UserDataError("%s: no carrier to align onto" % p.name)
+        raise DatasetError("%s: no carrier to align onto" % p.name)
     carrier_set = {int(v) for v in np.asarray(carrier_n, dtype=np.int64)}
 
     # The FILE's n and values, untouched. Alignment belongs to the engine, which

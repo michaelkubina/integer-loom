@@ -1,6 +1,6 @@
-"""VisPy 3D canvas for the K(n) Explorer.
+"""VisPy 3D canvas for the Integer Loom.
 
-Embeddable SceneCanvas with a TurntableCamera over the arithmetic volume.
+Embeddable SceneCanvas with a TurntableCamera over the gcd-defect point cloud.
 Each visibility class is drawn as its own Markers (GPU) visual so toggling
 a class is an O(1) flag flip that does not re-upload geometry. The custom
 rule highlight is a distinct neon Markers layer. 3D axes rendered as regular
@@ -39,6 +39,11 @@ BACKDROP_ALPHA = 0.16
 # mid-grey mark disappears into both. Not UI_TEXT_STRONG: this is a mark on a
 # dark panel, not type on it, and the panel tint would grey it.
 MARKED_COLOR = np.array([0.96, 0.97, 1.0])
+
+# The scene's background, and the colour the screenshot gutter is drawn in. One
+# name for both so a composed screenshot cannot carry a gutter that does not
+# match the panel it separates.
+VIEW_BG = "#0b0e14"
 
 # Point size is a named scale, not a continuous knob: five steps, in pixels,
 # so a saved view means the same thing to everyone who opens it.
@@ -161,7 +166,7 @@ class VolumeCanvas(SceneCanvas):
         self.fly_camera = None
         self.is_fly = False
         self._fly_entry = None
-        self.view.bgcolor = "#0b0e14"
+        self.view.bgcolor = VIEW_BG
 
         self._color_key = None
         self._color_max = 1
@@ -384,7 +389,7 @@ class VolumeCanvas(SceneCanvas):
     def rebind(self, engine):
         """Point the canvas at a different carrier, keeping the camera.
 
-        A dataset switch must not look like a relaunch. The camera, the
+        A carrier switch must not look like a relaunch. The camera, the
         colours, the point size and the symbol scheme are the user's view of
         the *window* and survive; only what belongs to the data is rebuilt: the
         Omega colour ramp length, the channel marker visuals (their keys name
@@ -977,3 +982,55 @@ class VolumeCanvas(SceneCanvas):
             x=(x0, x1), y=(y0, y1), z=(z0, z1), margin=0.02
         )
         self.update()
+
+    # ---- screenshots -------------------------------------------------------
+    # The render lives here, not in the window: the camera, the scene and the
+    # framebuffers do. What happens to the pixels afterwards -- tiling four
+    # panels, writing the PNG -- needs no GL and is in app/data/screenshot.py.
+
+    @staticmethod
+    def view_camera(azimuth, elevation):
+        """The camera one declared view is rendered from.
+
+        The same camera the view itself runs, fov 0.0 being vispy's
+        orthographic branch, so a panel is the same picture as the view only
+        turned. Framing is not set here: scale_factor and center are copied
+        from the live camera when the view is rendered, because a screenshot
+        that quietly re-framed would not be the view being captured.
+        """
+        return scene.cameras.TurntableCamera(
+            fov=0.0, up="+z", azimuth=azimuth, elevation=elevation)
+
+    def render_frame(self, size=None):
+        """The scene as it stands, as an (h, w, 4) uint8 RGBA image."""
+        return np.asarray(self.render(size=size or self.size))
+
+    def render_view(self, azimuth, elevation, size=None):
+        """The scene from one declared angle, as an (h, w, 4) uint8 RGBA image.
+
+        The angle's camera is swapped in for the render and the reader's own
+        put back afterwards, in a `finally`: a render that throws must not
+        leave the window turned to some other angle. `set_range` comes before
+        the framing is copied because a camera only derives its range from the
+        viewbox once the viewbox has been handed it, and the copy is what makes
+        the panel framed exactly as the view on screen.
+        """
+        live = self.view.camera
+        cam = self.view_camera(azimuth, elevation)
+        try:
+            self.view.camera = cam
+            cam.set_range(x=(0.0, 1.0), y=(0.0, 1.0), z=(0.0, 1.0),
+                          margin=0.02)
+            scale = getattr(live, "scale_factor", None)
+            if scale is not None:
+                cam.scale_factor = scale
+            center = getattr(live, "center", None)
+            if center is not None:
+                cam.center = tuple(float(v) for v in center)
+            return np.asarray(self.render(size=size or self.size))
+        finally:
+            self.view.camera = live
+            # Detached from the scene graph, or every panel ever rendered would
+            # remain a child of the view.
+            cam.parent = None
+            self.update()

@@ -1,4 +1,4 @@
-"""UI checks: the inspector is one readout and is not under the rule bar.
+"""UI checks: the inspector is one readout and clears the rule bar.
 
 Sliced out of _ui_checks in main.py, which was one 1,285-line function
 holding every concern in the engine. Each module gets the window, the app and a
@@ -8,17 +8,13 @@ check callback from uitest.Ctx; the assertions are unchanged.
 
 def run(ctx):
     win, app, chk = ctx.win, ctx.app, ctx.chk
-    # --- the inspector is one readout, and it is not under the rule bar ----
-    # The collision depends entirely on the inspector's width, so the content
-    # has to be set first. The frame is max 320px, but against the short prompt
-    # it sits at 137px and never reaches the rule bar; a long fibre does, because
-    # "fibre F(n) = {2^1, 3^1, ...}" has no spaces to wrap at, so its size hint
-    # is the whole string and the frame clamps to the 320 maximum. That is most
-    # composites, so this is the common case and not an edge case: measured, the
-    # inspector is 316x103 and overlaps a 620px rule bar by 125px at 1024 wide,
-    # and by 178px at the window's 893px minimum. Probe the narrowest width the
-    # window will take, and require a substantial overlap so the check cannot
-    # pass on a sliver or on an unresolved layout.
+    cell = ctx.cell
+    # --- the inspector is one readout, and it clears the rule bar ----------
+    # The rule bar sits along the bottom edge, so an inspector left at the
+    # bottom would sit underneath it. It rides in a transparent host lifted
+    # above the bar instead. Measure the gap at the narrowest window the layout
+    # will take, in cell coordinates, so the check sees the real geometry and
+    # not a sliver from an unresolved layout.
     payload = {
         "n": 30030, "fibre": "{2^1, 3^1, 5^1, 7^1, 11^1, 13^1}",
         "K": 1.304, "K_exact": "39373/30171", "M1": 10.3, "M2": 27.5,
@@ -27,21 +23,19 @@ def run(ctx):
     win._on_hover(payload)
     app.processEvents()
     win.resize(win.minimumSizeHint().width(), win.height())
+    # Two passes: the fibre line re-wraps to a taller block at the narrow width,
+    # and the lift host's position settles on the pass after its size grows.
     app.processEvents()
-    sib = win.insp.parentWidget().children()
-    idx = {w: i for i, w in enumerate(sib)}
-    overlap_px = (win.insp.geometry()
-                  .intersected(win.rule_bar.geometry()).width())
-    insp_on_top = (win.insp in idx and win.rule_bar in idx
-                   and idx[win.insp] > idx[win.rule_bar])
-    chk("the inspector sits above the rule bar where they overlap",
-        overlap_px > 50 and insp_on_top,
-        "at %dx%d (insp %dx%d, rule_bar %dx%d) overlap=%dpx  child-order "
-        "insp=%s rule_bar=%s"
-        % (win.width(), win.height(),
-           win.insp.width(), win.insp.height(),
-           win.rule_bar.width(), win.rule_bar.height(), overlap_px,
-           idx.get(win.insp), idx.get(win.rule_bar)))
+    app.processEvents()
+    insp_bottom = win.insp.mapTo(cell, win.insp.rect().bottomRight()).y()
+    bar_top = win.rule_bar.mapTo(cell, win.rule_bar.rect().topLeft()).y()
+    chk("the inspector clears the rule bar",
+        win.insp.parentWidget() is win.insp_holder
+        and win.insp_holder.parentWidget() is cell
+        and insp_bottom <= bar_top,
+        "at %dx%d insp-bottom=%d bar-top=%d (cell %dx%d)"
+        % (win.width(), win.height(), insp_bottom, bar_top,
+           cell.width(), cell.height()))
     win.resize(1600, win.height())
     app.processEvents()
 

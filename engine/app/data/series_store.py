@@ -1,8 +1,8 @@
-"""Persistence for dataset series (named integer sets + colors).
+"""Persistence for series (named integer sets + colors).
 
 Each series is stored as a plain integer-per-line .txt file under
 engine/series/, indexed by manifest.json. save() writes series_raw, the full
-member list; load() passes it through FilterEngine.add_dataset, which clips to
+member list; load() passes it through FilterEngine.add_series, which clips to
 the current carrier and keeps the list, so members outside today's carrier
 survive a round trip and reclip when the carrier grows.
 """
@@ -187,7 +187,7 @@ def load(engine):
             continue
         try:
             vals = read_integers(f)
-            engine.add_dataset(e["name"], vals, color=e.get("color"))
+            engine.add_series(e["name"], vals, color=e.get("color"))
         except Exception as exc:
             failed.append("%s: %s" % (e.get("name"), exc))
             continue

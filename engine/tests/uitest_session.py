@@ -159,12 +159,12 @@ def run(ctx):
     # checks below only exercise refusal, and a restore that returned False
     # unconditionally satisfies both of them.
     e4 = FilterEngine(engine.data)
-    win4 = VolumeWindow(e4, VolumeCanvas(e4), dataset_path=win.dataset_path or "x.csv")
+    win4 = VolumeWindow(e4, VolumeCanvas(e4), carrier_path=win.carrier_path or "x.csv")
     try:
         win4.rule_edit.setText("")
         e4.set_rule_text("")
         good = dict(doc)
-        good["dataset"] = str(win.dataset_path or "")
+        good["carrier"] = str(win.carrier_path or "")
         good["color_count"] = "omega"
         landed = _restore_with(win4, good) is True
         chk("a valid session is actually restored, not merely not refused",
@@ -181,9 +181,9 @@ def run(ctx):
     # A session written against a different carrier must be refused, not
     # half-applied: the rule's columns may not mean the same thing there.
     other = dict(doc)
-    other["dataset"] = "some_other_dataset.csv"
+    other["carrier"] = "some_other_dataset.csv"
     e2 = FilterEngine(engine.data)
-    win2 = VolumeWindow(e2, VolumeCanvas(e2), dataset_path=win.dataset_path or "x.csv")
+    win2 = VolumeWindow(e2, VolumeCanvas(e2), carrier_path=win.carrier_path or "x.csv")
     try:
         # The constructor restores on its own, so the field is cleared first:
         # otherwise this measures what __init__ did rather than what the
@@ -202,7 +202,7 @@ def run(ctx):
     stale = dict(doc)
     stale["rule_text"] = "a_rule_that_does_not_parse"
     e3 = FilterEngine(engine.data)
-    win3 = VolumeWindow(e3, VolumeCanvas(e3), dataset_path=win.dataset_path or "x.csv")
+    win3 = VolumeWindow(e3, VolumeCanvas(e3), carrier_path=win.carrier_path or "x.csv")
     try:
         win3.rule_edit.setText("")
         e3.set_rule_text("")

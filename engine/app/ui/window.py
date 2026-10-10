@@ -1,16 +1,22 @@
-"""PySide6 shell for the K(n) Explorer.
+"""PySide6 shell for the Integer Loom.
 
 One pane: the VisPy VolumeCanvas with every control floating on top of it.
 A full-width action bar across the top carries the view mode, the K-axis, the
 display mode, the Regular/Free-Fly mode toggle, the point size and the camera
-snaps; two trigger buttons open popovers for the groups that are too big for a
-strip (K-Fiber, Datasets). Every filter is the rule field: the Classes, Divisibility
+snaps; a "?" sits at its right end, just below it, and opens the help. Every
+filter is the rule field: the Classes, Divisibility
 and Omega/omega level pickers were checkboxes that set one query between them, and
-the rule field says the same query directly. The rule field sits bottom-centre
-like a search bar and the point inspector bottom-right. Hover picking drives the inspector in real time, and the
-inspector reads the same way in both view modes: one payload, no per-mode
-branch. The four overlays share one grid cell, so they stack by the order they
-were added, and the inspector is raised explicitly to stay above the rule bar.
+the rule field says the same query directly. A search-bar style rule bar sits
+centred along the bottom, wider than the old fixed one: the field keeps a fixed
+width while you type, and it is not echoed beside it. The bar also carries the
+macros menu and the three data pickers -- Carrier, Datasets and Series -- each
+its own trigger opening a popover ABOVE the bar, plus the screenshot tool, all
+of them between the name field and the export button. A small box in the
+window's lower-right corner reports the carrier, filtered and highlighted counts.
+Hover picking drives the point inspector, which floats above that box and reads
+the same way in both view modes: one payload, no per-mode branch. The overlays
+share one grid cell, and they ride in transparent hosts lifted clear of the bar
+so it never covers them.
 
 There is no n size scale. Both view modes are logarithmic in x -- the
 Moment-Fibre mode's x is M1, which is ln n by definition, and the separation
@@ -23,13 +29,13 @@ rather than reimplemented, so their signal wiring has a single owner.
 The mouse is one declared schema, `MOUSE_SCHEMA` below: left-drag rotates the
 coordinate system, the wheel zooms in notches, wheel-drag zooms
 fractionlessly, right-drag pans. The window dispatches it and the orbit camera
-answers no mouse of its own; see UI_RULES.md section 7.
+answers no mouse of its own; see UI_RULES.md section 5.
 
 There are two cameras and one way in and out of each: Regular (the turntable,
 WASD pans) and Free-Fly (first person, hold the left button to look). F11 and
 the bar's toggle are the same action, ESC leaves free-fly first, and the
 canvas is built with keys=None because vispy's "interactive" preset would take
-F11 for fullscreen and ESC for closing the app. See section 8.
+F11 for fullscreen and ESC for closing the app. See section 6.
 """
 
 from __future__ import annotations
@@ -52,9 +58,10 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
-    QMessageBox,
+    QLayout,
     QLineEdit,
     QMainWindow,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QRadioButton,
@@ -392,8 +399,12 @@ POPOVER_QSS = (
     " border-radius: 7px; }" % UI_PANEL_BG
 )
 # Tallest a popover may grow before it starts scrolling. Sized so the tallest
-# migration target (Datasets / Series) stays usable on a 900px window.
+# migration target (Series) stays usable on a 900px window.
 POPOVER_MAX_H = 420
+# The gap between a popover and the bar trigger that opened it. The rule bar's
+# popovers open ABOVE it, so this is what keeps the panel off the strip rather
+# than welded to it, and it is the one number the geometry check measures.
+POPOVER_GAP = 6
 
 
 def apply_ui_font(app, family=UI_FONT_FAMILY, size_pt=UI_FONT_PT):
@@ -418,17 +429,22 @@ def apply_ui_font(app, family=UI_FONT_FAMILY, size_pt=UI_FONT_PT):
 
 
 class Popover(QFrame):
-    """A panel that drops below a bar trigger and dismisses on click-away.
+    """A panel that opens beside a bar trigger and dismisses on click-away.
 
     Parented to the canvas cell rather than to its trigger button, because a
     popover is routinely wider than the button that opens it and has to be
     allowed to overlap the scene. Sizing follows the hosted widget, clamped to
     the cell so a wide panel never hangs off the right edge.
+
+    `above` places the panel over its trigger instead of under it. The rule bar
+    sits on the bottom edge, so a panel dropping below it would fall off the
+    window; the data pickers and the menus therefore open upward.
     """
 
-    def __init__(self, host, parent):
+    def __init__(self, host, parent, above=False):
         super().__init__(parent)
         self.setObjectName("popover")
+        self._above = bool(above)
         # UI_QSS is repeated deliberately: this widget carries a
         # stylesheet, and the widgets it hosts must not depend on the
         # window's cascade reaching through it.
@@ -438,7 +454,7 @@ class Popover(QFrame):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(7, 7, 7, 7)
         outer.setSpacing(0)
-        # A tall host (Datasets/Series carries a text area plus a dynamic row
+        # A tall host (Series carries a text area plus a dynamic row
         # per saved series) would otherwise grow a panel taller than the window
         # and push its own controls off the bottom. Cap it and scroll instead.
         if host.sizeHint().height() > POPOVER_MAX_H:
@@ -452,15 +468,24 @@ class Popover(QFrame):
         self.setVisible(False)
 
     def reposition(self):
-        """Drop below the trigger, clamped inside the parent cell."""
+        """Anchor on the trigger, above it or below, clamped in the parent cell."""
         if self._trigger is None:
             return
         parent = self.parentWidget()
-        below = self._trigger.mapTo(parent, QPoint(0, self._trigger.height()))
         want_w = self.sizeHint().width()
         want_h = self.sizeHint().height()
-        x = min(max(0, below.x()), max(0, parent.width() - want_w))
-        y = min(below.y(), max(0, parent.height() - want_h))
+        if self._above:
+            # Anchored at the trigger's TOP, with the gap in between: clamping
+            # that anchor to the cell is what pulls a tall panel up inside a
+            # short window rather than letting it hang off the bottom.
+            anchor = self._trigger.mapTo(parent, QPoint(0, -POPOVER_GAP))
+            y = anchor.y() - want_h
+        else:
+            anchor = self._trigger.mapTo(
+                parent, QPoint(0, self._trigger.height()))
+            y = anchor.y()
+        x = min(max(0, anchor.x()), max(0, parent.width() - want_w))
+        y = min(max(0, y), max(0, parent.height() - want_h))
         self.setGeometry(x, y, min(want_w, parent.width()),
                          min(want_h, parent.height()))
 
@@ -479,13 +504,27 @@ class Popover(QFrame):
             self.mapFromGlobal(point))
 
 
+def _bar_divider():
+    """A thin vertical rule between two of the action bar's areas."""
+    line = QWidget()
+    line.setObjectName("barDivider")
+    line.setFixedSize(2, 14)
+    line.setStyleSheet("background:%s;" % UI_BORDER)
+    return line
+
+
+# The app's version, in semantic versioning: MAJOR.MINOR.PATCH. One string, so
+# the title bar, the help dialog and any "about" surface quote the same one.
+VERSION = "0.7.0"
+
+
 class VolumeWindow(QMainWindow):
-    def __init__(self, engine, canvas=None, dataset_path=None):
+    def __init__(self, engine, canvas=None, carrier_path=None):
         super().__init__()
         self.engine = engine
         self.canvas = canvas if canvas is not None else VolumeCanvas(engine)
 
-        self.setWindowTitle("K(n) Explorer - Arithmetic Volume Engine")
+        self.setWindowTitle("Integer Loom")
         self.resize(1560, 900)
         # The authoritative stylesheet, set on the window so it cascades to
         # every child. Widgets that predate it and shipped no stylesheet of
@@ -498,7 +537,7 @@ class VolumeWindow(QMainWindow):
         self.size_index = POINT_SIZE_DEFAULT_INDEX
         # which carrier is open, so the picker can say so and a rebind can
         # carry the answer forward. Set before _build_ui, which reads it.
-        self.dataset_path = dataset_path
+        self.carrier_path = carrier_path
         # Only one popover at a time: a second open panel would either overlap
         # the first or push the scene around, and the bar has room for one.
         # Initialised before _build_ui, which registers the popovers.
@@ -575,34 +614,40 @@ class VolumeWindow(QMainWindow):
         # bar: as a top-right corner widget of its own it would sit underneath
         # a full-width bar.
         self.bar = self._build_action_bar()
+        # The help button is built further down, once the bar's three areas are
+        # in it: its lift is measured from the bar's height, which is not
+        # settled until then. See _place_help_btn below.
         va.addWidget(self.bar, 0, 0, alignment=Qt.AlignTop)
         self.insp = self._build_inspector()
-        va.addWidget(self.insp, 0, 0, alignment=Qt.AlignBottom | Qt.AlignRight)
-        # Bottom-left is the one corner of the cell no overlay is in: the bar
-        # owns the whole top, the rule bar the bottom centre, the inspector the
-        # bottom right. It shares the cell with them rather than taking a grid
-        # row, because a row would resize the canvas -- and resizing the canvas
-        # moves the camera, so the hint would jolt the view on the way in.
         self.fly_hint = self._build_fly_hint()
-        va.addWidget(self.fly_hint, 0, 0, alignment=Qt.AlignBottom | Qt.AlignLeft)
         self.rule_bar = self._build_rule_bar()
-        # The first focus refresh runs while the bar is still being assembled, so
-        # the statistics label exists but is not populated. One call here leaves
-        # the window complete when it first appears rather than blank until the
+        self.focus_count = self._build_focus_count()
+        # The first refresh runs while the widgets are still being assembled, so
+        # the readouts exist but are not populated. Building them here leaves the
+        # window complete when it first appears rather than blank until the
         # reader touches a control.
         self._refresh_selection_stats()
-        # AlignHCenter matters: AlignBottom alone only pins the vertical edge
-        # and leaves the bar at x=0.
+        self._update_focus_count()
+        # The bar is centred and does not reach the corners, but the overlays
+        # would still land under it if they took the cell bottom, so each rides
+        # in a transparent host lifted clear of the bar (see _lift_above_bar).
+        # The count box takes the lower-right corner with a small margin; the
+        # inspector rides above it.
+        clearance = self.rule_bar.sizeHint().height() + 8
+        self.hint_holder = self._lift_above_bar(self.fly_hint, clearance)
+        count_margin = 10
+        self.count_holder = self._lift_above_bar(
+            self.focus_count, count_margin, right=count_margin)
+        self.insp_holder = self._lift_above_bar(
+            self.insp, count_margin + self.focus_count.sizeHint().height() + 8)
         va.addWidget(self.rule_bar, 0, 0,
                      alignment=Qt.AlignBottom | Qt.AlignHCenter)
-        # The inspector is raised explicitly, because all five overlays share
-        # this one cell and so stack in the order they were added -- and the
-        # rule bar is added last, which put it on top of the inspector. They
-        # only meet on a narrow window (the rule bar is a fixed 620px centred,
-        # the inspector 320px against the right edge, so they overlap below
-        # roughly 1150px of width), but when they do, the rule bar wins and
-        # takes the inspector with it. Same idiom as a popover's raise_.
-        self.insp.raise_()
+        va.addWidget(self.count_holder, 0, 0,
+                     alignment=Qt.AlignBottom | Qt.AlignRight)
+        va.addWidget(self.hint_holder, 0, 0,
+                     alignment=Qt.AlignBottom | Qt.AlignLeft)
+        va.addWidget(self.insp_holder, 0, 0,
+                     alignment=Qt.AlignBottom | Qt.AlignRight)
         root.addWidget(view_area, 1)
 
 # The 15 class checkboxes are gone. They were not disjoint -- a point is
@@ -635,10 +680,14 @@ class VolumeWindow(QMainWindow):
         for btn in self.mode_buttons:
             view_group.addButton(btn)
             btn.toggled.connect(self._on_mode_choice)
+        # ---- the bar's three areas ----------------------------------------
+        # Left the coordinate system, middle the point cloud, right the camera:
+        # a control is found by what it acts on, not by where it happens to sit.
+        area = self._begin_bar_area()
         self.mode_cluster = self._add_bar_cluster(
             list(self.mode_buttons),
             "View mode: the three coordinates each mode plots. Also switch live "
-            "with the number keys 1-%d." % len(names))
+            "with the number keys 1-%d." % len(names), into=area)
 
         # The three axis pickers override one axis of the active preset with
         # any numeric carrier field. A preset still selects all three axes at
@@ -678,7 +727,13 @@ class VolumeWindow(QMainWindow):
             "The X, Y and Z axes of the active view mode. Each box lists every "
             "numeric carrier field; choosing one overrides that axis on the "
             "active preset, and 'preset' puts the preset's own column back. "
-            "Switching the view mode resets all three to the new preset's axes.")
+            "Switching the view mode resets all three to the new preset's axes.",
+            into=area)
+
+        # The middle area: the point cloud. The point size leads it, and the
+        # painting decisions follow.
+        area = self._begin_bar_area()
+        area.addWidget(self.size_cluster)
 
         # Which count the colour ramp encodes. It was a checkbox above the Omega level
         # picker and it is the one thing from that popover that survives: it
@@ -728,9 +783,13 @@ class VolumeWindow(QMainWindow):
             "How the points are painted. Focus shows the reduced set normally "
             "and turns the highlighted points white; Context fades the reduced "
             "set and lets them shine. What is selected comes from the rule "
-            "field: filter() reduces, highlight() marks within the reduced set.")
+            "field: filter() reduces, highlight() marks within the reduced set.",
+            into=area)
         self.mode_showhide.toggled.connect(self._on_display_mode)
         self.mode_highlight.toggled.connect(self._on_display_mode)
+
+        # The right area: the camera. The mode toggle and the view snaps.
+        area = self._begin_bar_area()
 
         # Navigation: one control, the mode toggle between Regular and
         # Free-Fly. Pan and Reset used to sit beside it and both are gone, for
@@ -761,18 +820,37 @@ class VolumeWindow(QMainWindow):
             "Two view modes: Regular (this button, or " + MODE_TOGGLE_KEY
             + ") and Free-Fly (" + MODE_TOGGLE_KEY + " or " + MODE_EXIT_KEY
             + " leaves it)  ·  "
-            "Free fly: hold the left mouse button to look around, WASD/arrows "
-            "fly, Space ascends, Shift descends, wheel flies forward/back"
-)
+             "Free fly: hold the left mouse button to look around, WASD/arrows "
+             "fly, Space ascends, Shift descends, wheel flies forward/back",
+            into=area)
+        area.addWidget(self.cube)
         self._sync_mode_label()
+
+        # The help sits at the bar's right end, just under it: the bar is the
+        # thing being explained, so the "?" belongs beside it rather than down
+        # on the rule bar where the reader is not looking. Placed here, with the
+        # bar's areas in it, because the lift is measured from the bar's height
+        # and that is only settled now; stacked under the bar so the bar keeps
+        # the strip the button is lifted from.
+        self.help_btn = self._build_help_btn()
+        self.help_holder = self._drop_below_top_bar(self.help_btn)
+        va.addWidget(self.help_holder, 0, 0,
+                     alignment=Qt.AlignTop | Qt.AlignRight)
+        self.help_holder.stackUnder(self.bar)
 
         # The Custom Rule is the last sidebar group, and the only one whose
         # shape suits a search bar: one free-text field that is typed into
         # continuously. It gets its own overlay, built in _build_ui above,
         # because the bar owns its line edit.
 
-        ds_box = QGroupBox("Datasets / Series")
-        ds_box.setToolTip(
+        # ---- the three data groups, one question each ---------------------
+        # What used to be one "Carriers / Series" sidebar box is three questions:
+        # which carrier is open, which of my own columns are applied, and which
+        # integer sets exist. Split, because each now gets its own trigger and
+        # its own panel off the rule bar instead of one panel several screens
+        # tall.
+        series_box = QGroupBox("Series")
+        series_box.setToolTip(
             "Integer sets, from three sources: pasted here, saved by this tool, "
             "or simply a .txt file dropped into engine/series/.\n\n"
             "A dropped file is listed too, and loading it leaves the file "
@@ -780,85 +858,59 @@ class VolumeWindow(QMainWindow):
             "is the union of the folder and the manifest, so a set is never "
             "invisible because nothing recorded it."
         )
-        self._ds_layout = QVBoxLayout(ds_box)
+        series_layout = QVBoxLayout(series_box)
         self.base_label = QLabel()
         self.base_label.setWordWrap(True)
-        self._ds_layout.addWidget(self.base_label)
+        series_layout.addWidget(self.base_label)
         cat_title = QLabel("In engine/series/  —  pick one to load")
         cat_title.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
-        self._ds_layout.addWidget(cat_title)
+        series_layout.addWidget(cat_title)
         cat_row = QHBoxLayout()
         cat_read = QPushButton("Read folder")
         cat_read.setToolTip(
             "Rescan engine/series/ for .txt files. Files that appeared since "
             "the last scan are added to the list; nothing is loaded or deleted.")
         cat_read.clicked.connect(self._read_catalog)
-        self._ds_layout.addLayout(cat_row)
+        series_layout.addLayout(cat_row)
         cat_row.addWidget(cat_read)
         self.catalog_dyn = QVBoxLayout()
-        self._ds_layout.addLayout(self.catalog_dyn)
+        series_layout.addLayout(self.catalog_dyn)
         self.catalog_rows = {}
         self.catalog_status = QLabel("")
         self.catalog_status.setWordWrap(True)
         self.catalog_status.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
-        self._ds_layout.addWidget(self.catalog_status)
+        series_layout.addWidget(self.catalog_status)
         load_row = QHBoxLayout()
-        load_btn = QPushButton("Add dataset file…")
-        load_btn.clicked.connect(self._add_dataset_file)
+        load_btn = QPushButton("Add series file…")
+        load_btn.clicked.connect(self._add_series_file)
         load_row.addWidget(load_btn)
-        self._ds_layout.addLayout(load_row)
-
-        # ---- the dataset picker ----------------------------------------
-        ds_title = QLabel("Dataset")
-        ds_title.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
-        self._ds_layout.addWidget(ds_title)
-        self.ds_current = QLabel()
-        self.ds_current.setWordWrap(True)
-        self._ds_layout.addWidget(self.ds_current)
-        pick_row = QHBoxLayout()
-        ds_read = QPushButton("Read folder")
-        ds_read.setToolTip(
-            "Rescan the dataset folder for .csv files and check each one's "
-            "columns. Filenames with spaces are renamed to dashes, and every "
-            "rename is reported.")
-        ds_read.clicked.connect(self._read_datasets)
-        self._ds_layout.addLayout(pick_row)
-        pick_row.addWidget(ds_read)
-        self.ds_dyn = QVBoxLayout()
-        self._ds_layout.addLayout(self.ds_dyn)
-        self.ds_rows = {}
-        self.ds_status = QLabel("")
-        self.ds_status.setWordWrap(True)
-        self.ds_status.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
-        self._ds_layout.addWidget(self.ds_status)
-        self._read_datasets()
-        self._set_ds_current_label()
+        series_layout.addLayout(load_row)
 
         paste_label = QLabel("Paste integers to metricize as a named series:")
         paste_label.setWordWrap(True)
-        self._ds_layout.addWidget(paste_label)
-        self.ds_text = QPlainTextEdit()
-        self.ds_text.setPlaceholderText(
+        series_layout.addWidget(paste_label)
+        self.series_text = QPlainTextEdit()
+        self.series_text.setPlaceholderText(
             "whitespace/comma separated, e.g.  561, 1105 1729 2465 2821"
         )
-        self.ds_text.setFixedHeight(66)
-        self._ds_layout.addWidget(self.ds_text)
+        self.series_text.setFixedHeight(66)
+        series_layout.addWidget(self.series_text)
         name_row = QHBoxLayout()
-        self.ds_name = QLineEdit()
-        self.ds_name.setPlaceholderText("series name")
+        self.series_name = QLineEdit()
+        self.series_name.setPlaceholderText("series name")
         add_btn = QPushButton("Add series")
         add_btn.clicked.connect(self._add_series)
-        name_row.addWidget(self.ds_name, 1)
+        name_row.addWidget(self.series_name, 1)
         name_row.addWidget(add_btn)
-        self._ds_layout.addLayout(name_row)
-        self.ds_status = QLabel(
+        series_layout.addLayout(name_row)
+        self.series_status = QLabel(
             "Add a named set of integers: it becomes a toggleable layer, "
             "populates the space and is filterable in rules (in_series('name'))."
         )
-        self.ds_status.setWordWrap(True)
-        self._ds_layout.addWidget(self.ds_status)
+        self.series_status.setWordWrap(True)
+        series_layout.addWidget(self.series_status)
         self.series_dyn = QVBoxLayout()
-        self._ds_layout.addLayout(self.series_dyn)
+        series_layout.addLayout(self.series_dyn)
         save_row = QHBoxLayout()
         save_btn = QPushButton("Save all")
         save_btn.clicked.connect(self._save_series)
@@ -866,27 +918,63 @@ class VolumeWindow(QMainWindow):
         reload_btn.clicked.connect(self._load_series)
         save_row.addWidget(save_btn)
         save_row.addWidget(reload_btn)
-        self._ds_layout.addLayout(save_row)
+        series_layout.addLayout(save_row)
         self.series_rows = {}
         for name in list(self.engine.series):
             self._add_series_row(name)
         self._read_catalog()
 
-        # Where each group lives. A popover group is *moved* off the canvas
-        # cell's default layout, not copied: the group boxes are built
-        # unattached above, so this only decides their parent.
-        POPOVER_LABELS = {
-            "Datasets / Series": "Data",
-        }
-        self._build_userdata_section(ds_box)
-        for group in (ds_box,):
-            label = POPOVER_LABELS.get(group.title())
-            if label is None:
-                raise RuntimeError(
-                    "group %r has no destination: with the sidebar gone it must "
-                    "be in a popover, a bar cluster or its own overlay"
-                    % group.title())
-            self._add_popover(label, group, group.toolTip() or label)
+        # ---- the carrier picker ----------------------------------------
+        car_box = QGroupBox("Carrier")
+        car_box.setToolTip(
+            "Which set of numbers everything else is read against. Loading one "
+            "keeps the rule, the mode, the datasets and the series, so a switch "
+            "is a comparison rather than a reset.")
+        car_layout = QVBoxLayout(car_box)
+        self.car_current = QLabel()
+        self.car_current.setWordWrap(True)
+        car_layout.addWidget(self.car_current)
+        pick_row = QHBoxLayout()
+        car_read = QPushButton("Read folder")
+        car_read.setToolTip(
+            "Rescan the carriers folder for .csv files and check each one's "
+            "columns. Filenames with spaces are renamed to dashes, and every "
+            "rename is reported.")
+        car_read.clicked.connect(self._read_carriers)
+        car_layout.addLayout(pick_row)
+        pick_row.addWidget(car_read)
+        self.car_dyn = QVBoxLayout()
+        car_layout.addLayout(self.car_dyn)
+        self.car_rows = {}
+        self.car_status = QLabel("")
+        self.car_status.setWordWrap(True)
+        self.car_status.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
+        car_layout.addWidget(self.car_status)
+        self._read_carriers()
+        self._set_carrier_label()
+
+        # ---- my own columns --------------------------------------------
+        dat_box = QGroupBox("Datasets")
+        dat_box.setToolTip(
+            "n plus your own fields: a .csv in engine/datasets/ matched to the "
+            "carrier by n, so a rule can ask about columns that are not "
+            "arithmetic.")
+        QVBoxLayout(dat_box)
+        self._build_datasets_section(dat_box)
+
+        # Where each group lives, and in what order on the bar: the macros menu
+        # first, then the three data pickers, then the screenshot tool. Each
+        # trigger is inserted immediately before the export button, so the order
+        # of these calls is the order the reader sees.
+        macros_box = self._build_macros_box()
+        shot_box = self._build_screenshot_box()
+        self._macros_pop = self._add_rule_popover(
+            "Macros", macros_box, macros_box.toolTip() or "Macros")
+        for label, group in (("Carrier", car_box),
+                             ("Datasets", dat_box),
+                             ("Series", series_box),
+                             ("Screenshot", shot_box)):
+            self._add_rule_popover(label, group, group.toolTip() or label)
 
         self._sync_preset_controls()
         self._restore_session()
@@ -903,9 +991,11 @@ class VolumeWindow(QMainWindow):
     def _build_action_bar(self):
         """Floating chrome strip across the top of the canvas.
 
-        Point size is the first control migrated out of the sidebar: the 5-step
-        named scale is a row of three widgets, not a 24-tick slider, so it
-        costs ~120px of width instead of a whole group box.
+        Three areas, left to right: the coordinate system (the view mode and
+        the axis pickers), the point cloud (the point size and how the cloud is
+        painted) and the camera (the mode toggle and the view snaps). This
+        builds the pieces that have no cluster to hold them; _build_ui lays the
+        areas out, because that is where the clusters exist.
         """
         bar = QFrame()
         bar.setObjectName("actionBar")
@@ -914,6 +1004,33 @@ class VolumeWindow(QMainWindow):
         lay.setContentsMargins(6, 3, 6, 3)
         lay.setSpacing(5)
 
+        # The point-size stepper, as a cluster like the others so it can take
+        # its place in the middle area rather than leading the bar.
+        self.size_cluster = self._build_size_cluster()
+
+        self.bar_tools = QFrame()
+        self.bar_tools.setObjectName("barTools")
+        self.bar_tools.setStyleSheet(OVERLAY_BUTTON_QSS)
+        self._bar_tools_layout = QHBoxLayout(self.bar_tools)
+        self._bar_tools_layout.setContentsMargins(0, 0, 0, 0)
+        self._bar_tools_layout.setSpacing(4)
+        lay.addWidget(self.bar_tools)
+
+        self.cube = self._build_view_snaps()
+        return bar
+
+    def _build_size_cluster(self):
+        """The 5-step point size, as a borderless cluster like the others.
+
+        A row of three widgets rather than a 24-tick slider, so it costs ~120px
+        of width instead of a whole group box.
+        """
+        cluster = QFrame()
+        cluster.setObjectName("barCluster")
+        cluster.setStyleSheet(OVERLAY_BUTTON_QSS)
+        row = QHBoxLayout(cluster)
+        row.setContentsMargins(2, 0, 2, 0)
+        row.setSpacing(1)
         self.size_minus = QPushButton("\u2212")
         self.size_minus.setFixedWidth(24)
         self.size_minus.setToolTip("smaller points  (-)")
@@ -926,26 +1043,12 @@ class VolumeWindow(QMainWindow):
         self.size_plus.setToolTip("bigger points  (+)")
         self.size_plus.clicked.connect(lambda: self._on_size_step(+1))
         for w in (self.size_minus, self.size_value, self.size_plus):
-            lay.addWidget(w)
+            w.setFixedHeight(22)
+            row.addWidget(w)
         self._sync_size_widgets()
+        return cluster
 
-        # Popover triggers go here, between the point size and the snaps.
-        # A dedicated container means a new popover is just addWidget to its
-        # layout, with no index arithmetic against the stretch below.
-        self.bar_tools = QFrame()
-        self.bar_tools.setObjectName("barTools")
-        self.bar_tools.setStyleSheet(OVERLAY_BUTTON_QSS)
-        self._bar_tools_layout = QHBoxLayout(self.bar_tools)
-        self._bar_tools_layout.setContentsMargins(0, 0, 0, 0)
-        self._bar_tools_layout.setSpacing(4)
-        lay.addWidget(self.bar_tools)
-
-        lay.addStretch(1)
-        self.cube = self._build_view_snaps()
-        lay.addWidget(self.cube)
-        return bar
-
-    def _add_bar_cluster(self, widgets, tooltip=""):
+    def _add_bar_cluster(self, widgets, tooltip="", into=None):
         """A borderless run of controls inside the bar, with no group box.
 
         The widgets passed in are the *same* radio buttons and checkboxes the
@@ -953,6 +1056,10 @@ class VolumeWindow(QMainWindow):
         and _sync_preset_controls all keep working. Only the parent, the label
         text and the hint label change, which is what keeps a bar migration from
         introducing a second source of truth.
+
+        `into` is the layout the cluster joins. The default is the bar's own
+        row; the three areas pass their own, which is how a cluster lands in
+        the area it belongs to rather than at the end of one long run.
         """
         cluster = QFrame()
         cluster.setObjectName("barCluster")
@@ -967,27 +1074,89 @@ class VolumeWindow(QMainWindow):
             row.addWidget(w)
         if tooltip:
             cluster.setToolTip(tooltip)
-        self._bar_tools_layout.addWidget(cluster)
+        (into if into is not None else self._bar_tools_layout).addWidget(cluster)
         return cluster
 
-    def _add_popover(self, label, host, tooltip=""):
-        """Give `host` a bar trigger and float it in a popover below the bar.
+    def _begin_bar_area(self):
+        """Start the next of the bar's three areas and return its layout.
+
+        The areas are spread across the strip and divided by a thin rule, so
+        the bar reads as three groups -- coordinate system, point cloud,
+        camera -- rather than one run of controls in sidebar order.
+        """
+        tools = self._bar_tools_layout
+        if tools.count():
+            tools.addStretch(1)
+            tools.addWidget(_bar_divider())
+            tools.addStretch(1)
+        area = QFrame(self.bar_tools)
+        area.setObjectName("barArea")
+        area.setStyleSheet(OVERLAY_BUTTON_QSS)
+        row = QHBoxLayout(area)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        tools.addWidget(area)
+        return row
+
+    def _add_rule_popover(self, label, host, tooltip=""):
+        """Give `host` a trigger in the rule bar, floating above the bar.
 
         `host` is an ordinary group box built by the sidebar code; this only
         decides where it lives, so migrating a group means moving it here, not
-        rewriting it.
+        rewriting it. The trigger goes immediately before the export button
+        (`_rule_export_index`), which keeps the menus and pickers in the middle
+        of the bar and the export at its right end whatever is added.
         """
         btn = QPushButton(label)
         btn.setCheckable(True)
         btn.setToolTip(tooltip or label)
         btn.setFixedHeight(22)
-        self._bar_tools_layout.addWidget(btn)
+        self.rule_bar.layout().insertWidget(self._rule_export_index, btn)
+        self._rule_export_index += 1
 
-        pop = Popover(host, self.canvas.native.parentWidget())
+        pop = Popover(host, self.canvas.native.parentWidget(), above=True)
         pop._trigger = btn
         btn.clicked.connect(lambda _=False, p=pop: self._toggle_popover(p))
         self._popovers.append(pop)
         return pop
+
+    def _build_help_btn(self):
+        """The "?" that explains the bar, for the top-right corner.
+
+        A button rather than a menu item or a keyboard-only shortcut: the bar
+        is the thing being explained, a "?" is where a reader looks for "what
+        can I type here", and it is discoverable without knowing a key exists.
+        """
+        btn = QPushButton("?")
+        btn.setFixedSize(22, 22)
+        btn.setStyleSheet(OVERLAY_BUTTON_QSS)
+        btn.setToolTip(
+            "What the search bar does and what it can be asked (%s). Every "
+            "example in it is run by the test suite, so it cannot be out of "
+            "date." % RULE_HELP_KEY_HELP)
+        btn.clicked.connect(self._on_rule_help)
+        return btn
+
+    def _drop_below_top_bar(self, widget, right=10):
+        """Host `widget` at the cell's top-right, just under the action bar.
+
+        A top margin sized from the bar lifts the child clear of it, and the
+        host is sized to its layout (`SetFixedSize`) so it covers only its own
+        little patch rather than the whole cell. Not mouse-transparent: the bar
+        is added to the cell after this host, so it paints over the strip and
+        answers the mouse there, and the button owns only the space below.
+
+        `sizeHint()`, not `height()`: the bar has not been laid out when this
+        runs, and a widget's height before that is the default 480, which put
+        the button in the middle of the canvas instead of under the bar.
+        """
+        clearance = self.bar.sizeHint().height() + 8
+        host = QWidget()
+        lay = QVBoxLayout(host)
+        lay.setContentsMargins(0, clearance, right, 0)
+        lay.addWidget(widget, alignment=Qt.AlignRight)
+        lay.setSizeConstraint(QLayout.SetFixedSize)
+        return host
 
     def _toggle_popover(self, pop):
         if self._open_popover is pop:
@@ -998,6 +1167,11 @@ class VolumeWindow(QMainWindow):
     def _show_popover(self, pop):
         if self._open_popover is not None and self._open_popover is not pop:
             self._close_popover()
+        if pop is getattr(self, "_macros_pop", None):
+            # Rebuilt per open: the menu is a picture of the store, and a store
+            # that can be written from this bar (and edited from the help) would
+            # otherwise leave a stale list on screen.
+            self._populate_macros()
         pop._trigger.setChecked(True)
         pop.reposition()
         pop.show()
@@ -1030,19 +1204,25 @@ class VolumeWindow(QMainWindow):
         return super().eventFilter(obj, ev)
 
     def _build_rule_bar(self):
-        """Search-bar style rule field, floating bottom-centre over the scene.
+        """Search-bar style rule field, centred along the bottom edge.
 
         Replaces the old Custom Rule group box. The field is the point size
         control's opposite: continuous free text, so it wants width and a
-        bottom-centre home rather than a trigger button. Status lives to the
-        right of the field, because a rule that silently matches nothing is
-        indistinguishable from one that failed to parse.
+        bottom home rather than a trigger button. The field is a fixed width,
+        so writing a rule can never squeeze the place being typed into. The
+        generated half of the query -- the named series layers, which have no
+        field of their own -- sits beside it; the free-text rule is already in
+        the field, so it is not echoed. The counts are in their own corner box
+        (see _build_focus_count).
         """
         bar = QFrame()
         bar.setObjectName("ruleBar")
+        # The radius has to stay under half the bar's height: at or above it Qt
+        # draws the border square, which is how this bar lost its rounded
+        # corners while the action bar kept its own.
         bar.setStyleSheet(
-            "#ruleBar{ background: %s; border: 1px solid %s;"
-            " border-radius:15px; }" % (UI_PANEL_BG, UI_BORDER)
+            "#ruleBar{ background: %s; border:1px solid %s;"
+            " border-radius:14px; }" % (UI_PANEL_BG, UI_BORDER)
             + OVERLAY_BUTTON_QSS
             + " QLineEdit{ background:%s; border:1px solid %s;"
               " border-radius:3px; color:%s; %s}"
@@ -1050,7 +1230,10 @@ class VolumeWindow(QMainWindow):
             + " QLineEdit:focus{ border:2px solid %s; }" % UI_BORDER_FOCUS
         )
         row = QHBoxLayout(bar)
-        row.setContentsMargins(12, 2, 8, 2)
+        # The same 3px of air above and below the buttons as the action bar
+        # has: at 2px the controls filled the strip and read as a different
+        # surface from the bar above.
+        row.setContentsMargins(12, 3, 8, 3)
         row.setSpacing(6)
         self.rule_edit = QLineEdit()
         self.rule_edit.setPlaceholderText(
@@ -1058,13 +1241,17 @@ class VolumeWindow(QMainWindow):
             "sigma > 2 * n  |  tau == 4"
         )
         self.rule_edit.setClearButtonEnabled(True)
+        # Fixed, not a stretch: the status line used to take its width from the
+        # field, so a long rule shrank the place being typed into on every
+        # keystroke. The field owns its width; the status is elastic instead.
+        self.rule_edit.setFixedWidth(460)
         self.rule_edit.returnPressed.connect(self._apply_rule)
         self.rule_edit.textChanged.connect(self._schedule_rule)
         self._rule_timer = QTimer(self)
         self._rule_timer.setSingleShot(True)
         self._rule_timer.setInterval(250)
         self._rule_timer.timeout.connect(self._apply_rule)
-        row.addWidget(self.rule_edit, 1)
+        row.addWidget(self.rule_edit, 0)
         # Naming the current rule and keeping it. The body is whatever is in
         # the field, so there is no second text field to keep in step with the
         # first, and the name field is the only thing to fill in.
@@ -1080,34 +1267,35 @@ class VolumeWindow(QMainWindow):
             "The engine's own filters cannot be changed. If you want one "
             "differently, store it under another name.")
         self.macro_store_btn.clicked.connect(self._on_store_macro)
+        # Inserting a stored macro by name. The field is where the call is
+        # typed, and prime() is seven characters that are easy to mistype, so
+        # the names are one pick away. Beside the store button, because both
+        # are about the named filters, and this one only ever writes text.
+        self.macro_insert_combo = QComboBox()
+        self.macro_insert_combo.setFixedWidth(96)
+        self.macro_insert_combo.setToolTip(
+            "Insert a stored macro's call, e.g. prime(), at the cursor in the "
+            "rule field. Choosing a name replaces any selected text.")
+        self.macro_insert_combo.activated.connect(self._on_insert_macro)
         row.addWidget(self.macro_name_edit, 0)
         row.addWidget(self.macro_store_btn, 0)
-        self.rule_status = QLabel("")
-        self.rule_status.setStyleSheet(
-            "color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
-        # The composed query can be long, and it is the thing that makes the
-        # filter legible, so it gets the room. It is still elided to a fixed
-        # budget (see _set_focus_status) so a long free-text rule can never
-        # squeeze the field the user is typing into.
-        self.rule_status.setMinimumWidth(240)
-        row.addWidget(self.rule_status, 0)
-        # The help is a button on the bar rather than a menu item or a
-        # keyboard-only shortcut, because the bar is the thing being explained:
-        # a "?" beside the field is where a reader looks for "what can I type
-        # here", and it is discoverable without knowing a key exists.
-        self.rule_help_btn = QPushButton("?")
-        self.rule_help_btn.setFixedSize(22, 22)
-        self.rule_help_btn.setToolTip(
-            "What this bar does and what it can be asked (%s). Every example in "
-            "it is run by the test suite, so it cannot be out of date."
-            % RULE_HELP_KEY_HELP)
-        self.rule_help_btn.clicked.connect(self._on_rule_help)
-        row.addWidget(self.rule_help_btn, 0)
+        row.addWidget(self.macro_insert_combo, 0)
+        self._populate_macro_insert()
+        # Everything that is a menu or a picker goes here, between the store
+        # button and the export: `_rule_export_index` tracks where the export
+        # button is, and _add_rule_popover inserts ahead of it, so the export
+        # stays at the bar's right end however many are added. The help button
+        # is deliberately NOT one of them -- it lives at the top-right of the
+        # canvas, just below the action bar (see _build_help_btn).
+        self._rule_export_index = row.count()
         # Getting the selection out. A scatter tool that cannot produce a file
         # makes you read the screen: you can select 8,798 rows and get out one
         # hover at a time. The file carries the filter expression in its header,
         # so the numbers arrive with the query that produced them.
         self.rule_export_btn = QPushButton("export")
+        # The same height as the five pickers beside it: it sized itself to its
+        # text and came out a button and a half short.
+        self.rule_export_btn.setFixedHeight(22)
         self.rule_export_btn.setToolTip(
             "Write the current selection to a CSV. The filter expression, the "
             "carrier and the row count go into the header as comments, and the "
@@ -1115,8 +1303,64 @@ class VolumeWindow(QMainWindow):
             "plots the way the view does.")
         self.rule_export_btn.clicked.connect(self._on_export_focus)
         row.addWidget(self.rule_export_btn, 0)
-        bar.setFixedWidth(900)
+        # The generated part of the query, at the bar's elastic end: it fills
+        # whatever the fixed field leaves and hugs the right edge, and
+        # _set_focus_status elides to the width it was actually given. Blank
+        # when there is nothing but the typed rule, which is not repeated here.
+        self.rule_status = QLabel("")
+        self.rule_status.setStyleSheet(
+            "color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
+        self.rule_status.setMinimumWidth(180)
+        self.rule_status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        row.addWidget(self.rule_status, 1)
+        # Sized to what it holds, not to a number: the fixed 1300 left the bar
+        # wider than its contents whenever the status line ran short, which read
+        # as a bar with nothing in it.
         return bar
+
+    def _build_focus_count(self):
+        """Carrier/filtered/highlighted counts, in their own corner box.
+
+        Its own framed box in the window's lower-right corner, not part of the
+        rule bar: the bar is centred and narrow enough that these would sit
+        mid-window, and a box is how every other readout here is drawn. It is
+        the readout of how much of the carrier the rule kept and marked.
+        Transparent to the mouse so it never intercepts a pick over the canvas.
+        """
+        frame = QFrame()
+        frame.setObjectName("focusCount")
+        frame.setStyleSheet(
+            OVERLAY_FRAME_QSS
+            + " #focusCount QLabel{ color:%s; %s}" % (UI_TEXT_DIM, UI_FONT))
+        lay = QVBoxLayout(frame)
+        lay.setContentsMargins(8, 5, 8, 5)
+        lay.setSpacing(0)
+        label = QLabel(frame)
+        label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        # Three lines always: reserve their height now so the box measures the
+        # same before it is first filled, which the inspector's lift depends on.
+        from PySide6.QtGui import QFontMetrics
+        label.setMinimumHeight(QFontMetrics(self.font()).lineSpacing() * 3)
+        lay.addWidget(label)
+        frame.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.focus_count_label = label
+        return frame
+
+    def _lift_above_bar(self, widget, clearance, right=0):
+        """Float `widget` clear of the rule bar.
+
+        A bottom-anchored overlay would sit underneath the bar. A transparent
+        host whose layout carries a bottom margin lifts the child clear by the
+        bar's height; the child keeps its own attributes and only gains a
+        parent. `right` adds a right margin for the corner boxes.
+        """
+        host = QWidget()
+        host.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        lay = QVBoxLayout(host)
+        lay.setContentsMargins(0, 0, right, clearance)
+        lay.addWidget(widget)
+        lay.setSizeConstraint(QLayout.SetFixedSize)
+        return host
 
     def _on_store_macro(self):
         """Keep the rule in the field as a named filter, usable at once.
@@ -1156,6 +1400,181 @@ class VolumeWindow(QMainWindow):
             return
         self.macro_name_edit.clear()
         self._set_rule_status("stored %s()" % name, True)
+        self._populate_macro_insert()
+
+    def _on_insert_macro(self, index):
+        """Write a macro call -- name() -- into the rule field.
+
+        `insert`, not `setText`: it deletes any selection first, so picking a
+        name with text highlighted replaces it, and otherwise lands at the
+        cursor. The combo snaps back to its placeholder so the same name can be
+        picked twice in a row; `activated` is used rather than
+        currentIndexChanged, so that reset cannot re-enter here.
+        """
+        name = self.macro_insert_combo.itemData(index)
+        if name is None:
+            return
+        self.rule_edit.insert("%s()" % name)
+        self.rule_edit.setFocus()
+        self.macro_insert_combo.setCurrentIndex(0)
+
+    def _populate_macro_insert(self):
+        """Refill the insert combo from the live registry.
+
+        Called at build time and again after every store and remove, so the
+        list never offers a name that was just deleted or misses one just
+        stored. The first entry is a placeholder that carries no name.
+        """
+        combo = self.macro_insert_combo
+        combo.clear()
+        combo.addItem("insert\u2026", None)
+        for name in self.engine.macro_names():
+            combo.addItem(name, name)
+        combo.setCurrentIndex(0)
+
+    # ---- the macros menu --------------------------------------------------
+    # The "+" beside the name writes ONE macro; this menu is the whole registry
+    # as it stands: what exists, what each body is, and the two operations the
+    # engine offers on a custom one. Built as rows rather than a table because
+    # the rows are the same shape as every other list here (see _add_series_row).
+
+    def _build_macros_box(self):
+        box = QGroupBox("Macros")
+        box.setToolTip(
+            "Named filters. Store the rule in the field under the name beside "
+            "it with +, and it is callable as name() at once.\n\n"
+            "The engine's own are listed too and cannot be edited or removed.")
+        lay = QVBoxLayout(box)
+        hint = QLabel(
+            "edit loads a custom one back into the field; remove drops it from "
+            "the store. The engine's own are listed dimmed.")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
+        lay.addWidget(hint)
+        self._mac_layout = QVBoxLayout()
+        lay.addLayout(self._mac_layout)
+        self._mac_rows = {}
+        return box
+
+    def _populate_macros(self):
+        """Rebuild the rows from the engine's live registry. Never raises."""
+        for row in list(self._mac_rows.values()):
+            self._destroy_row(self._mac_layout, row["row"])
+        self._mac_rows = {}
+        fm = QFontMetrics(self.font())
+        for name in self.engine.macro_names():
+            body = self.engine.macro_body(name) or ""
+            default = self.engine.macro_is_default(name)
+            text = "%s() = %s" % (name, body)
+            row = QHBoxLayout()
+            label = QLabel(fm.elidedText(text, Qt.ElideRight, 300))
+            label.setToolTip(text)
+            label.setStyleSheet(
+                "color:%s; %s"
+                % (UI_TEXT_DIM if default else UI_TEXT, UI_FONT))
+            row.addWidget(label, 1)
+            if not default:
+                edit = QPushButton("edit")
+                edit.setFixedHeight(22)
+                edit.setToolTip("load %s() into the rule field" % name)
+                edit.clicked.connect(lambda _=False, n=name: self._edit_macro(n))
+                rm = QPushButton("✕")
+                rm.setFixedSize(22, 22)
+                rm.setToolTip("remove %s() from the store" % name)
+                rm.clicked.connect(lambda _=False, n=name: self._remove_macro(n))
+                row.addWidget(edit)
+                row.addWidget(rm)
+            else:
+                # No button is the mark of an engine macro: removal is refused
+                # by the engine, so offering it here would be a lie.
+                edit = rm = None
+            self._mac_layout.addLayout(row)
+            self._mac_rows[name] = {
+                "row": row, "label": label, "edit": edit, "rm": rm}
+
+    def _edit_macro(self, name):
+        """Load a custom macro's body back into the field, ready to change."""
+        self._close_popover()
+        self.macro_name_edit.setText(name)
+        self.rule_edit.setText(self.engine.macro_body(name) or "")
+        self.rule_edit.setFocus()
+        self._set_rule_status("editing %s()" % name, True)
+
+    def _remove_macro(self, name):
+        """Drop a custom macro from the registry and from macros.json."""
+        try:
+            self.engine.remove_macro(name)
+            self.engine.save_macros()
+        except (ValueError, OSError) as exc:
+            self._set_rule_status(str(exc), False)
+            return False
+        self._populate_macros()
+        # After the refresh, not before: _refresh_focus republishes the status
+        # line and would overwrite the confirmation with the composed query.
+        self._refresh_focus()
+        self._set_rule_status("removed %s()" % name, True)
+        self._populate_macro_insert()
+        return True
+
+    # ---- the screenshot tool ----------------------------------------------
+
+    def _build_screenshot_box(self):
+        box = QGroupBox("Screenshot")
+        box.setToolTip(
+            "Write what is on screen to a PNG the file dialog names, next to "
+            "the carrier like an export.")
+        lay = QVBoxLayout(box)
+        hint = QLabel(
+            "Current view is the picture on screen; the composed file puts "
+            "Top X/Y, Side Y/Z and Front X/Z around it in one image.")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
+        lay.addWidget(hint)
+        for label, mode in (("Current view", "current"),
+                            ("All 3 sides + current", "quad")):
+            btn = QPushButton(label)
+            btn.clicked.connect(lambda _=False, m=mode: self._on_screenshot(m))
+            lay.addWidget(btn)
+        return box
+
+    def _on_screenshot(self, mode="current"):
+        """Write the view to a PNG the reader names. Returns the path, or 0.
+
+        Rendering goes through the canvas's own camera, so the file is the view
+        rather than a second description of it; the composed form re-renders at
+        the three declared cube angles and tiles the four panels. Any failure
+        is reported on the status line: a screenshot must never take the window
+        down with it.
+        """
+        from app.data.screenshot import compose_quad, hex_rgb, save_png
+        from app.ui.canvas import VIEW_BG
+
+        self._close_popover()
+        quad = mode == "quad"
+        here = Path(self.carrier_path).parent if self.carrier_path else Path.cwd()
+        path, _sel = QFileDialog.getSaveFileName(
+            self, "Save the screenshot",
+            str(here / ("scene_all_views.png" if quad else "scene.png")),
+            "PNG image (*.png)")
+        if not path:
+            return 0
+        try:
+            if quad:
+                panels = [self.canvas.render_frame()]
+                for name, (az, elev) in VIEW_CUBE.items():
+                    if name == "Default":
+                        continue
+                    panels.append(self.canvas.render_view(az, elev))
+                image = compose_quad(panels, gap_color=hex_rgb(VIEW_BG))
+            else:
+                image = self.canvas.render_frame()
+            save_png(path, image)
+        except Exception as exc:
+            self._set_rule_status("screenshot failed: %s" % exc, False)
+            return 0
+        self.canvas.update()
+        self._set_rule_status("saved %s" % Path(path).name, True)
+        return path
 
     def _on_export_focus(self):
         """Write the selection to a CSV the reader names.
@@ -1175,7 +1594,7 @@ class VolumeWindow(QMainWindow):
                 base = "focus_" + safe
         # Next to the carrier, so the export lands beside the data it came from
         # rather than wherever the window was opened.
-        here = Path(self.dataset_path).parent if self.dataset_path else Path.cwd()
+        here = Path(self.carrier_path).parent if self.carrier_path else Path.cwd()
         path, _sel = QFileDialog.getSaveFileName(
             self, "Export the current selection", str(here / (base + ".csv")),
             "CSV (comma separated values)")
@@ -1211,8 +1630,9 @@ class VolumeWindow(QMainWindow):
             return False
         engine = self.engine
         try:
-            if doc.get("dataset") and self.dataset_path and \
-                    Path(doc["dataset"]).name != Path(self.dataset_path).name:
+            saved_carrier = doc.get("carrier") or doc.get("dataset")
+            if saved_carrier and self.carrier_path and \
+                    Path(saved_carrier).name != Path(self.carrier_path).name:
                 # The saved query was written against a different carrier, whose
                 # columns may not mean the same thing there. Applying it would
                 # make the rule bar a query about numbers not on screen.
@@ -1231,12 +1651,12 @@ class VolumeWindow(QMainWindow):
         for i, btn in enumerate(self.mode_buttons):
             btn.setChecked(i == engine.preset_idx)
         self.mode_highlight.setChecked(engine.highlight_mode)
-        # The rule is checked against the engine BEFORE the user datasets go
+        # The rule is checked against the engine BEFORE the datasets go
         # back in, so a session that names a field from a file which has since
         # been deleted is refused whole rather than restored as a rule that
         # cannot parse. Re-apply the files, then re-check the rule: the two
         # orderings are not equivalent, and only the second one is correct.
-        self._apply_session_userdata(doc.get("userdata") or [])
+        self._apply_session_datasets(doc.get("datasets") or doc.get("userdata") or [])
         text = doc.get("rule_text") or ""
         if text and engine.evaluate_rule(text) is None:
             self._set_rule_status("invalid rule", False)
@@ -1246,15 +1666,15 @@ class VolumeWindow(QMainWindow):
         self._refresh_focus()
         return True
 
-    def _apply_session_userdata(self, names):
-        """Re-apply the user datasets the last session had applied.
+    def _apply_session_datasets(self, names):
+        """Re-apply the datasets the last session had applied.
 
-        Tick the row rather than calling set_user_columns, so the folder is read
-        the same way either way and a file that has since been deleted un-ticks
-        itself instead of raising.
+        Tick the row rather than calling set_dataset_columns, so the folder is
+        read the same way either way and a file that has since been deleted
+        un-ticks itself instead of raising.
         """
         wanted = {str(n) for n in names}
-        for name, row in list(self.ud_rows.items()):
+        for name, row in list(self.dat_rows.items()):
             row["cbox"].setChecked(name in wanted)
 
     def _save_session(self):
@@ -1262,12 +1682,12 @@ class VolumeWindow(QMainWindow):
         try:
             from app.data.session_store import save_session
             save_session(self.engine, {
-                "dataset": self.dataset_path or "",
-                # Which user datasets were applied. The files are found by
-                # scanning the folder, so without this a session that had three
-                # columns loaded came back with none -- the same loss a series
-                # used to suffer.
-                "userdata": list(self.engine.user_dataset_names()),
+                "carrier": self.carrier_path or "",
+                # Which datasets were applied. The files are found by scanning
+                # the folder, so without this a session that had three columns
+                # loaded came back with none -- the same loss a series used to
+                # suffer.
+                "datasets": list(self.engine.dataset_names()),
             })
         except Exception:
             pass
@@ -1293,48 +1713,59 @@ class VolumeWindow(QMainWindow):
         self.canvas.refresh(self.rule_edit.text())
         self._set_focus_status()
 
-    # How wide the composed query may be before it is elided. The rule bar is a
-    # fixed 900px and the field takes the rest, so this bounds the label rather
-    # than the layout.
-    FOCUS_STATUS_MAX_PX = 460
+    # Upper bound on the composed query line. The live budget counts down from
+    # the status label's actual width -- it is the fixed field's elastic right
+    # end -- capped here so a maximised window does not stretch the line across
+    # the whole bar.
+    FOCUS_STATUS_MAX_PX = 640
 
     def _set_focus_status(self, ok=True):
-        """Show the composed query and how many points it selects.
+        """Publish the generated half of the query, and refresh the counts.
 
-        The engine keeps the whole filter as one expression (see
-        FilterEngine.focus_expression), and this is where it is made visible.
-        Without it, a filter built from six controls has no single place to
-        be read, which is what made the old arrangement feel unpredictable: you
-        could not see what you had actually asked for, only the effect of it.
-
-        When it is too long for the line, the *generated* part is elided and the
-        tail is kept whole. The tail carries the free-text rule and the count,
-        which are the two things a reader needs and the two a middle elision
-        would swallow: eliding the middle lost the rule exactly when the filter
-        was most composed, which is when it is most worth reading.
+        The free-text rule is already in the field beside this line, so it is
+        not echoed here: only the generated part -- the named series layers,
+        which have no field of their own -- is shown, blank when there is none.
+        The counts go to their own corner box (see _update_focus_count), so they
+        stay put when this line is elided.
         """
         m = self.engine.focus_mask()
         if m is None:
             self._set_rule_status("invalid rule", False)
             return
         hits = int(m.sum())
-        generated, rule = self.engine.describe_focus_parts()
-        tail = ("  and  " + rule if rule else "") + \
-               "  ->  %d point%s" % (hits, "" if hits == 1 else "s")
+        generated, _rule = self.engine.describe_focus_parts()
+        if generated == "no filter":
+            generated = ""
         from PySide6.QtGui import QFontMetrics
         fm = QFontMetrics(self.rule_status.font())
-        budget = self.FOCUS_STATUS_MAX_PX
-        tail_w = fm.horizontalAdvance(tail)
-        if fm.horizontalAdvance(generated) + tail_w > budget:
-            # elide only the generated part, and only as far as needed
-            room = max(60, budget - tail_w)
-            generated = fm.elidedText(generated, Qt.ElideRight, room)
-        self._set_rule_status(generated + tail, hits > 0)
+        budget = min(self.FOCUS_STATUS_MAX_PX,
+                     max(180, self.rule_status.width() - 14))
+        if fm.horizontalAdvance(generated) > budget:
+            generated = fm.elidedText(generated, Qt.ElideRight, budget)
+        self._set_rule_status(generated, hits > 0)
+        self._update_focus_count()
         self._refresh_selection_stats()
         # Saved on every focus change, not on a "save" action: a session file that
         # only exists once you remember to write it does not exist. A few hundred
         # bytes.
         self._save_session()
+
+    def _update_focus_count(self):
+        """Publish how much of the carrier the focus kept and marked.
+
+        The count is not a property of the rule text alone: highlighted points
+        are always a subset of the filtered ones, so the three numbers read as a
+        narrowing -- whole carrier, then what the filter kept, then what the
+        highlight marked inside it.
+        """
+        m = self.engine.focus_mask()
+        if m is None:
+            return
+        highlighted = self.engine.highlight_mask()
+        self.focus_count_label.setText(
+            "carrier: {:,}\nfiltered: {:,}\nhighlighted: {:,}".format(
+                len(self.engine.n), int(m.sum()),
+                0 if highlighted is None else int(highlighted.sum())))
 
 
     def _build_view_snaps(self):
@@ -1961,7 +2392,7 @@ class VolumeWindow(QMainWindow):
         self._read_catalog()
         return True
 
-    # ---- the dataset picker ----------------------------------------------
+    # ---- the datasets section --------------------------------------------
     #
     # The folder is the catalog, exactly as engine/series/ is for integer sets:
     # a CSV dropped in is listed by name and needs no index. "Read folder"
@@ -1976,70 +2407,68 @@ class VolumeWindow(QMainWindow):
     # be worse than a refused switch, and the user has to be able to keep
     # working with what they had.
 
-    def _build_userdata_section(self, host):
-        """The user-dataset section, above the dataset picker.
+    def _build_datasets_section(self, host):
+        """The datasets section: Read folder and a checkbox per file.
 
-        A separate section rather than more rows in the picker: the picker asks
-        "which carrier?", this asks "which of my own columns?", and a user file
-        in a carrier row would be loaded as a carrier and fail on a missing K.
+        Its own group box rather than more rows in the carrier picker: the
+        picker asks "which carrier?", this asks "which of my own columns?",
+        and a dataset file in a carrier row would be loaded as a carrier and
+        fail on a missing K.
 
         The FILE is the store. There is no save here and no dialog to build one
-        -- you write the CSV, drop it in engine/userdata/, and tick it. So the
+        -- you write the CSV, drop it in engine/datasets/, and tick it. So the
         only controls are Read folder and the checkbox per file, and a refusal
         says what was wrong with the file rather than offering to fix it.
         """
-        from app.data.dataset_loader import USERDATA_DIR
+        from app.data.dataset_loader import DATASETS_DIR
 
-        title = QLabel("Your datasets  —  n plus your own fields")
-        title.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
-        host.layout().insertWidget(host.layout().count(), title)
         row = QHBoxLayout()
         read = QPushButton("Read folder")
         read.setToolTip(
-            "Rescan engine/userdata/ for .csv files. A file needs `n` and at "
+            "Rescan engine/datasets/ for .csv files. A file needs `n` and at "
             "least one field of your own; it is matched to the carrier by n, "
             "and an n the carrier does not carry is left out rather than "
             "computed. Nothing is loaded by this.")
-        read.clicked.connect(self._read_userdata)
+        read.clicked.connect(self._read_datasets)
         row.addWidget(read)
         row.addStretch(1)
-        self._ud_layout = QVBoxLayout()
+        self._dat_layout = QVBoxLayout()
         host.layout().addLayout(row)
-        host.layout().addLayout(self._ud_layout)
-        self.ud_rows = {}
-        self.ud_status = QLabel("")
-        self.ud_status.setWordWrap(True)
-        self.ud_status.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
-        host.layout().addWidget(self.ud_status)
-        self.ud_dir = USERDATA_DIR
-        self._read_userdata()
+        host.layout().addLayout(self._dat_layout)
+        self.dat_rows = {}
+        self.dat_status = QLabel("")
+        self.dat_status.setWordWrap(True)
+        self.dat_status.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
+        host.layout().addWidget(self.dat_status)
+        self.dat_dir = DATASETS_DIR
+        self._read_datasets()
 
-    def _read_userdata(self):
-        """Rescan engine/userdata/ and rebuild the checkbox rows."""
-        from app.data.dataset_loader import list_userdata
-        for row in self.ud_rows.values():
-            self._destroy_row(self._ud_layout, row["row"])
-        self.ud_rows = {}
+    def _read_datasets(self):
+        """Rescan the datasets folder and rebuild the checkbox rows."""
+        from app.data.dataset_loader import list_datasets
+        for row in self.dat_rows.values():
+            self._destroy_row(self._dat_layout, row["row"])
+        self.dat_rows = {}
         try:
-            found = list_userdata(self.ud_dir)
+            found = list_datasets(self.dat_dir)
         except Exception as exc:
-            self.ud_status.setText("Could not read the folder: %s" % exc)
+            self.dat_status.setText("Could not read the folder: %s" % exc)
             return 0
-        applied = set(self.engine.user_dataset_names())
+        applied = set(self.engine.dataset_names())
         for info in found:
-            self._add_userdata_row(info, info["name"] in applied)
+            self._add_dataset_row(info, info["name"] in applied)
         if not found:
-            self.ud_status.setText(
-                "No .csv in engine/userdata/. A file is `n` plus one or more "
+            self.dat_status.setText(
+                "No .csv in engine/datasets/. A file is `n` plus one or more "
                 "fields of your own; each row is matched to the carrier by n.")
         else:
-            self.ud_status.setText(
+            self.dat_status.setText(
                 "%d file(s), %d applied." % (len(found), len(applied)))
         return len(found)
 
-    def _add_userdata_row(self, info, applied):
+    def _add_dataset_row(self, info, applied):
         name = info["name"]
-        if name in self.ud_rows:
+        if name in self.dat_rows:
             return
         row = QHBoxLayout()
         fields = ", ".join(info["columns"])
@@ -2051,57 +2480,58 @@ class VolumeWindow(QMainWindow):
         cbox.setEnabled(bool(info["ok"]))
         cbox.setChecked(bool(applied) and bool(info["ok"]))
         cbox.toggled.connect(
-            lambda on, p=info["path"]: self._toggle_userdata(p, on))
+            lambda on, p=info["path"]: self._toggle_dataset(p, on))
         row.addWidget(cbox, 1)
-        self._ud_layout.addLayout(row)
-        self.ud_rows[name] = {"row": row, "cbox": cbox, "info": info}
+        self._dat_layout.addLayout(row)
+        self.dat_rows[name] = {"row": row, "cbox": cbox, "info": info}
 
-    def _toggle_userdata(self, path, on):
-        """Apply or drop a user dataset, and say what the alignment cost.
+    def _toggle_dataset(self, path, on):
+        """Apply or drop a dataset, and say what the alignment cost.
 
-        The report is the point. A user file that names 50,000 integers and the
-        carrier carries 999 leaves 999 values and drops 49,001, and a filter over
-        the field would quietly select far fewer rows than the file suggests. So
-        the count is stated rather than left to be discovered by a rule returning
-        nothing.
+        The report is the point. A file that names 50,000 integers and the
+        carrier carries 999 leaves 999 values and drops 49,001, and a filter
+        over the field would quietly select far fewer rows than the file
+        suggests. So the count is stated rather than left to be discovered by a
+        rule returning nothing.
         """
-        from app.data.dataset_loader import load_userdata, UserDataError
+        from app.data.dataset_loader import load_dataset, DatasetError
 
         name = Path(path).stem
         try:
             if on:
-                res = load_userdata(path, carrier_n=self.engine.n,
-                                    reserved=self.engine.reserved_rule_names())
+                res = load_dataset(path, carrier_n=self.engine.n,
+                                   reserved=self.engine.reserved_rule_names())
                 # The loader reads; the engine aligns, because it holds the
                 # carrier and re-derives on every carrier change.
-                self.engine.set_user_columns(name, res["n"], res["columns"])
+                self.engine.set_dataset_columns(name, res["n"], res["columns"])
                 dropped = len(res["skipped"])
-                self.ud_status.setText(
+                self.dat_status.setText(
                     "%s: %d field(s), %d value(s) placed%s"
                     % (name, res["n_fields"], len(res["placed"]),
                        "" if not dropped else
                        ", %d n not in the carrier and left out" % dropped))
             else:
-                self.engine.remove_user_dataset(name)
-                self.ud_status.setText("%s dropped." % name)
-        except UserDataError as exc:
-            self.ud_rows[name]["cbox"].blockSignals(True)
-            self.ud_rows[name]["cbox"].setChecked(False)
-            self.ud_rows[name]["cbox"].blockSignals(False)
-            self.ud_status.setText(str(exc))
+                self.engine.remove_dataset(name)
+                self.dat_status.setText("%s dropped." % name)
+        except DatasetError as exc:
+            self.dat_rows[name]["cbox"].blockSignals(True)
+            self.dat_rows[name]["cbox"].setChecked(False)
+            self.dat_rows[name]["cbox"].blockSignals(False)
+            self.dat_status.setText(str(exc))
             return
+        self._sync_axis_fields()
         self._refresh_focus()
 
-    def _read_datasets(self):
-        """Rescan the dataset folder, validate each file, apply the name rule."""
-        from app.data.dataset_loader import list_datasets, sanitize_name, DATASETS_DIR
-        for row in self.ds_rows.values():
-            self._destroy_row(self.ds_dyn, row["row"])
-        self.ds_rows = {}
+    def _read_carriers(self):
+        """Rescan the carriers folder, validate each file, apply the name rule."""
+        from app.data.dataset_loader import list_carriers, sanitize_name, CARRIERS_DIR
+        for row in self.car_rows.values():
+            self._destroy_row(self.car_dyn, row["row"])
+        self.car_rows = {}
         try:
-            found = list_datasets()
+            found = list_carriers()
         except Exception as exc:
-            self.ds_status.setText("Could not read the folder: %s" % exc)
+            self.car_status.setText("Could not read the folder: %s" % exc)
             return 0
         renamed = []
         for info in found:
@@ -2114,26 +2544,26 @@ class VolumeWindow(QMainWindow):
                     renamed.append("%s.csv -> %s.csv" % (src.name, dst.name))
                     info = dict(info, name=good, path=dst)
                 except Exception as exc:
-                    self.ds_status.setText("Could not rename %s: %s"
-                                           % (src.name, exc))
-            self._add_dataset_row(info)
+                    self.car_status.setText("Could not rename %s: %s"
+                                            % (src.name, exc))
+            self._add_carrier_row(info)
         ok = [i for i in found if i["ok"]]
         if renamed:
-            self.ds_status.setText("Renamed for the space convention: %s"
-                                   % "; ".join(renamed))
+            self.car_status.setText("Renamed for the space convention: %s"
+                                    % "; ".join(renamed))
         elif found:
-            self.ds_status.setText(
+            self.car_status.setText(
                 "%d file(s) in %s, %d loadable."
-                % (len(found), DATASETS_DIR.name, len(ok)))
+                % (len(found), CARRIERS_DIR.name, len(ok)))
         else:
-            self.ds_status.setText(
+            self.car_status.setText(
                 "No .csv in %s yet. Drop one in, then press Read folder."
-                % DATASETS_DIR.name)
+                % CARRIERS_DIR.name)
         return len(found)
 
-    def _add_dataset_row(self, info):
+    def _add_carrier_row(self, info):
         name = info["name"]
-        if name in self.ds_rows:
+        if name in self.car_rows:
             return
         row = QHBoxLayout()
         if info["ok"]:
@@ -2151,58 +2581,58 @@ class VolumeWindow(QMainWindow):
         load.setFixedWidth(48)
         load.setEnabled(info["ok"])
         load.clicked.connect(
-            lambda _=False, p=info["path"]: self._load_dataset(str(p)))
+            lambda _=False, p=info["path"]: self._load_carrier(str(p)))
         row.addWidget(cbox, 1)
         row.addWidget(load)
-        self.ds_dyn.addLayout(row)
-        self.ds_rows[name] = {"row": row, "cbox": cbox, "load": load,
-                              "info": info}
+        self.car_dyn.addLayout(row)
+        self.car_rows[name] = {"row": row, "cbox": cbox, "load": load,
+                               "info": info}
 
-    def _set_ds_current_label(self, path=None):
+    def _set_carrier_label(self, path=None):
         n_rows = len(self.engine.n)
-        label = "Open: %s" % (path or self.dataset_path or "the default set")
-        self.ds_current.setText("%s\n%d rows, n up to %d"
-                                % (label, n_rows, self.engine.n_max))
+        label = "Open: %s" % (path or self.carrier_path or "the default set")
+        self.car_current.setText("%s\n%d rows, n up to %d"
+                                 % (label, n_rows, self.engine.n_max))
 
-    def _load_dataset(self, path):
+    def _load_carrier(self, path):
         """Swap the carrier, on a worker thread. Returns True on success.
 
         Everything the filter is made of is carried across: the rule text, the
-        mode, the preset, the user datasets, the rays and the
-        series. A user dataset is re-aligned by lookup rather than trusted --
-        a column may name integers the smaller carrier does not carry, and
-        those are dropped and reported rather than materialised.
+        mode, the preset, the datasets, the rays and the series. A dataset is
+        re-aligned by lookup rather than trusted -- a column may name integers
+        the smaller carrier does not carry, and those are dropped and reported
+        rather than materialised.
         """
-        from app.data.dataset_loader import load_dataset
+        from app.data.dataset_loader import load_carrier
         if getattr(self, "_loading", False):
-            self.ds_status.setText("Already loading a dataset.")
+            self.car_status.setText("Already loading a carrier.")
             return False
         self._loading = True
-        self.ds_status.setText("Loading %s ..." % Path(path).name)
+        self.car_status.setText("Loading %s ..." % Path(path).name)
         self._set_busy(True)
         QApplication.processEvents()
         try:
-            data = load_dataset(path)
+            data = load_carrier(path)
             from app.core.filter_engine import FilterEngine
             engine = FilterEngine(data)
             self.rebind(engine)
-            self.dataset_path = path
+            self.carrier_path = path
         except Exception as exc:
-            self.ds_status.setText("Could not load %s: %s" % (Path(path).name, exc))
+            self.car_status.setText("Could not load %s: %s" % (Path(path).name, exc))
             return False
         finally:
             self._loading = False
             self._set_busy(False)
-        self._read_datasets()
-        self._set_ds_current_label(path)
-        self.ds_status.setText("Loaded %s." % Path(path).name)
+        self._read_carriers()
+        self._set_carrier_label(path)
+        self.car_status.setText("Loaded %s." % Path(path).name)
         return True
 
     def _set_busy(self, on):
         """A visible, non-blocking busy state for a load that takes seconds."""
         if on:
             if getattr(self, "_busy_label", None) is None:
-                lab = QLabel("Loading dataset…", self)
+                lab = QLabel("Loading carrier…", self)
                 lab.setObjectName("busyOverlay")
                 lab.setStyleSheet(
                     "QLabel{ background:%s; color:%s; border:1px solid %s;"
@@ -2250,38 +2680,38 @@ class VolumeWindow(QMainWindow):
                                   "count": count, "rm": rm}
 
     def _add_series(self, name=None, values=None, label=None):
-        name = str(name or self.ds_name.text() or "").strip()
+        name = str(name or self.series_name.text() or "").strip()
         if not name:
-            self.ds_status.setText("Enter a series name first.")
+            self.series_status.setText("Enter a series name first.")
             return False
         if values is None:
-            values, ignored = self._parse_ints(self.ds_text.toPlainText())
+            values, ignored = self._parse_ints(self.series_text.toPlainText())
         else:
             ignored = 0
         if not values:
-            self.ds_status.setText(
+            self.series_status.setText(
                 "No integers parsed (%d ignored)." % ignored
             )
             return False
         try:
-            in_carrier, clipped = self.engine.add_dataset(name, values)
+            in_carrier, clipped = self.engine.add_series(name, values)
         except Exception as exc:
-            self.ds_status.setText("Add failed: %s" % exc)
+            self.series_status.setText("Add failed: %s" % exc)
             return False
-        self.ds_text.clear()
-        self.ds_name.clear()
+        self.series_text.clear()
+        self.series_name.clear()
         self._add_series_row(name)
         self._refresh_bounds()
-        self.ds_status.setText(
+        self.series_status.setText(
             "%s: %d member(s) in carrier, %d clipped. Toggleable layer; "
             "filter with in_series('%s')." % (name, in_carrier, clipped, name)
         )
         self._save_series(silent=True)
         return True
 
-    def _add_dataset_file(self):
+    def _add_series_file(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Select dataset (integer list or CSV)", "",
+            self, "Select series file (integer list or CSV)", "",
             "Text/CSV (*.txt *.csv);;All files (*)"
         )
         if not path:
@@ -2289,7 +2719,7 @@ class VolumeWindow(QMainWindow):
         txt = Path(path).read_text(encoding="utf-8", errors="ignore")
         vals, _ = self._parse_ints(txt)
         if not vals:
-            self.ds_status.setText("No integers found in %s" % path)
+            self.series_status.setText("No integers found in %s" % path)
             return
         self._add_series(name=Path(path).stem, values=vals)
 
@@ -2317,7 +2747,7 @@ class VolumeWindow(QMainWindow):
         self._save_series(silent=True)
 
     def _remove_series(self, name):
-        self.engine.remove_dataset(name)
+        self.engine.remove_series(name)
         row = self.series_rows.pop(name, None)
         if row is not None:
             self._destroy_row(self.series_dyn, row["row"])
@@ -2350,12 +2780,12 @@ class VolumeWindow(QMainWindow):
                            old.series_colors.get(name),
                            old.series_visible.get(name, True))
                     for name, vals in old.series.items()}
-        # The user datasets' sparse key and values, not their derived columns.
+        # The datasets' sparse key and values, not their derived columns.
         # Carrying the columns would carry the OLD carrier's length; the new
         # engine re-derives them from this against its own n, which is the one
         # thing a switch can do to them.
-        ud_defs = {name: (n_vals, fields)
-                   for name, (n_vals, fields) in old.user_data.items()}
+        dat_defs = {name: (n_vals, fields)
+                    for name, (n_vals, fields) in old.datasets.items()}
         rule_text = old.rule_text
         highlight = old.highlight_mode
         preset = old.preset_idx
@@ -2364,8 +2794,8 @@ class VolumeWindow(QMainWindow):
         self.engine = engine
         self.canvas.rebind(engine)
 
-        # series first, and through carry_series rather than add_dataset: a
-        # series is carried as a *selection*, and add_dataset would re-append
+        # series first, and through carry_series rather than add_series: a
+        # series is carried as a *selection*, and add_series would re-append
         # every member that lies beyond the new carrier's range.  Going from the
         # 100k set to the 1k set that left 20666 rows instead of 999, so the
         # prior dataset was still in the coordinate system.
@@ -2375,26 +2805,26 @@ class VolumeWindow(QMainWindow):
             except Exception as exc:
                 print("rebind: series %r not carried: %s" % (name, exc))
                 continue
-        # Same for a user dataset, and the count of what the new carrier does
-        # not carry is reported rather than left to be discovered by a rule
+        # Same for a dataset, and the count of what the new carrier does not
+        # carry is reported rather than left to be discovered by a rule
         # matching nothing.
-        ud_carried, ud_dropped = [], []
-        for name, (n_vals, fields) in ud_defs.items():
+        dat_carried, dat_dropped = [], []
+        for name, (n_vals, fields) in dat_defs.items():
             try:
-                engine.set_user_columns(name, n_vals, fields)
+                engine.set_dataset_columns(name, n_vals, fields)
             except ValueError as exc:
-                print("rebind: user dataset %r not carried: %s" % (name, exc))
+                print("rebind: dataset %r not carried: %s" % (name, exc))
                 continue
             carrier = {int(v) for v in engine.n}
-            ud_carried.append(name)
-            ud_dropped.append(sum(1 for v in n_vals if int(v) not in carrier))
-        if ud_carried:
-            self.ud_status.setText(
+            dat_carried.append(name)
+            dat_dropped.append(sum(1 for v in n_vals if int(v) not in carrier))
+        if dat_carried:
+            self.dat_status.setText(
                 "%s carried onto the new carrier%s"
-                % (", ".join(ud_carried),
-                   "" if not any(ud_dropped) else
+                % (", ".join(dat_carried),
+                   "" if not any(dat_dropped) else
                    "; %d value(s) the new carrier lacks were dropped"
-                   % sum(ud_dropped)))
+                   % sum(dat_dropped)))
         engine.set_highlight_mode(highlight)
         engine.set_preset(preset)
         engine.set_color_count(color_count)
@@ -2410,7 +2840,7 @@ class VolumeWindow(QMainWindow):
         for name in list(self.engine.series):
             self._add_series_row(name)
         self._read_catalog()
-        self._read_datasets()
+        self._read_carriers()
         self.mode_showhide.setChecked(not self.engine.highlight_mode)
         self.mode_highlight.setChecked(self.engine.highlight_mode)
         # Signals blocked: the engine value was just set from the carried state,
@@ -2448,11 +2878,11 @@ class VolumeWindow(QMainWindow):
 
             n = save(self.engine)
             if not silent:
-                self.ds_status.setText(
+                self.series_status.setText(
                     "Saved %d series to engine/series/." % n)
         except Exception as exc:
             if not silent:
-                self.ds_status.setText("Save failed: %s" % exc)
+                self.series_status.setText("Save failed: %s" % exc)
 
     def _load_series(self):
         try:
@@ -2464,11 +2894,11 @@ class VolumeWindow(QMainWindow):
                 self._add_series_row(name)
             if n or set(self.engine.series) != before:
                 self._refresh_bounds()
-            self.ds_status.setText(
+            self.series_status.setText(
                 "Loaded %d saved series." % n if n else "No saved series found."
             )
         except Exception as exc:
-            self.ds_status.setText("Reload failed: %s" % exc)
+            self.series_status.setText("Reload failed: %s" % exc)
 
     def _on_color_count(self, on):
         """Repaint with the other prime-factor count.
@@ -2536,6 +2966,28 @@ class VolumeWindow(QMainWindow):
             combo.blockSignals(True)
             for r in range(combo.count()):
                 if combo.itemData(r) == want:
+                    combo.setCurrentIndex(r)
+                    break
+            combo.blockSignals(False)
+
+    def _sync_axis_fields(self):
+        """Refresh the axis picker combo boxes with current numeric axis fields.
+
+        Dataset fields may have been added or removed since the pickers were
+        built, so we rebuild each combo's item list from the engine's current
+        numeric_axis_fields.
+        """
+        fields = self.engine.numeric_axis_fields()
+        for combo in self.axis_pickers:
+            current = combo.currentData()
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItem("preset", None)
+            for key in fields:
+                combo.addItem(key, key)
+            # Restore selection if still valid
+            for r in range(combo.count()):
+                if combo.itemData(r) == current:
                     combo.setCurrentIndex(r)
                     break
             combo.blockSignals(False)

@@ -1,8 +1,7 @@
-# Dataset schema
+# Carrier schema
 
-The authority for what a default dataset carries. Every field a default dataset
-must have is listed in §2; a field's absence from that table is a decision to
-drop it.
+The authority for what a carrier carries. Every field a carrier must have is
+listed in §2; a field's absence from that table is a decision to drop it.
 
 ## Badge legend `[locked]`
 
@@ -24,24 +23,24 @@ table, where it is the **last column**.
 
 ## 1. General consensus / rules
 
-What a default dataset is expected to be, before any question of which fields it
+What a carrier is expected to be, before any question of which fields it
 carries.
 
-- **The files live in `engine/datasets/`, reachable from the root as `datasets`
+- **The files live in `engine/carriers/`, reachable from the root as `datasets`
   (symlink).** `[locked]`
-- **Four datasets, differing only in magnitude, and the magnitude is in the name.**
+- **Four carriers, differing only in magnitude, and the magnitude is in the name.**
   `[locked]`
-- **A dataset file is named `spectral_geometry_dataset_<size>.csv`,** with the size
+- **A carrier file is named `spectral_geometry_dataset_<size>.csv`,** with the size
   in Python integer form: `1_000`, `10_000`, `100_000`, `1_000_000`. `[locked]`
-- **A default dataset is exactly `n = 2..N`.** No family sampling, no rows above `N`,
+- **A carrier is exactly `n = 2..N`.** No family sampling, no rows above `N`,
   and therefore a row count of `N-1` always. `[locked]`
 - **Any schema change requires the renewal of all four.** `[locked]`
 - **The loader invents nothing.** Every whole-set array is a column of the file; no
   column is computed for the whole set at load time. The axis aliases that once were
   synthesised (`log_n`, `X`, `X_log`, `Y`, `Z`, `n_rows`) and the `sigma` fallback are
-  gone with it: axes map from dataset fields, and `sigma` must be present. `[locked]`
+  gone with it: axes map from carrier fields, and `sigma` must be present. `[locked]`
 
-### Default datasets
+### The four carriers
 
 | file | N | rows | |
 | --- | --- | --- | --- |
@@ -56,7 +55,7 @@ contiguity.
 
 ## 2. Standard fields
 
-The fields a default dataset carries, and all of them are required: a file missing any of
+The fields a carrier carries, and all of them are required: a file missing any of
 these does not load. A field's absence from this table is a decision to drop it.
 
 | Field | What it computes | Math | $n = 12$ | |

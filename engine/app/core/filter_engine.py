@@ -1,4 +1,4 @@
-"""Filter engine for the K(n) Explorer.
+"""Filter engine for the Integer Loom.
 
 Holds boolean mask layers over the loaded dataset. The custom expression filters
 are evaluated lazily and cached per text input, invalidated by an epoch that any
@@ -150,13 +150,13 @@ class FilterEngine:
         # override replaces that axis in coordinates(). Selecting a preset
         # clears all three, so a preset always names its own axes.
         self.axis_overrides = [None, None, None]
-        # Columns from a user dataset, {field: MaskedArray over the carrier},
+        # Columns from a dataset, {field: MaskedArray over the carrier},
         # masked where the file said nothing. Separate from self.data on purpose:
         # nothing here may ever overwrite a canonical column, and the refusal at
         # load is what guarantees that. A mask, not NaN, because a missing value
         # must read as absent -- NaN compares False under `>` but True under
         # `!=`, so a negated rule would select every row that has no data.
-        self.user_columns = {}
+        self.dataset_columns = {}
         # The sparse truth: {field: (n_values, raw_values)} as the file gave
         # them. The dense masked column is DERIVED from this and the carrier's n,
         # never the other way round, so every carrier change re-derives it by
@@ -166,7 +166,7 @@ class FilterEngine:
         # 100,001, and every rule naming it then compared mismatched arrays and
         # answered None -- which reads as "invalid rule" rather than as a broken
         # column.
-        self.user_data = {}
+        self.datasets = {}
         # Series raw storage: full user-provided integer lists (including out-of-range)
         # so series can be re-clipped when carrier bounds change.
         self.series_raw = {}
@@ -188,7 +188,7 @@ class FilterEngine:
         # the data dict so a consumer that iterates engine.data (session export,
         # rule help, the ragged-column check) never sees a CSR tuple. The cache
         # lives for the engine's life: the carrier is never changed in place,
-        # a dataset switch builds a new engine.
+        # a carrier switch builds a new engine.
         self._fibre_cache = data.pop("factorization_csr", None)
 
     def _normalise_series(self, name, values):
@@ -222,7 +222,7 @@ class FilterEngine:
                 np.asarray([0.2, 1.0, 0.45]),
             )
 
-    def add_dataset(self, name, values, color=None):
+    def add_series(self, name, values, color=None):
         """Add a series as a selection within the carrier.
 
         The full integer list is stored in `series_raw` for future re-clipping
@@ -242,7 +242,7 @@ class FilterEngine:
     def reclip_series(self):
         """Rebuild all series from series_raw against current carrier bounds.
 
-        Called when carrier bounds change (dataset switch or carrier expand).
+        Called when carrier bounds change (carrier switch or carrier expand).
         """
         for name, full_ints in self.series_raw.items():
             mask = (full_ints >= self.n_min) & (full_ints <= self.n_max)
@@ -250,7 +250,7 @@ class FilterEngine:
         self._bump_rule_epoch()
 
     def carry_series(self, name, values, color=None, visible=True):
-        """Register a series across a dataset switch WITHOUT adding rows.
+        """Register a series across a carrier switch WITHOUT adding rows.
 
         A series is a selection over rows, not a source of them: series_mask
         intersects with self.n, so a member outside the new carrier matches
@@ -265,7 +265,7 @@ class FilterEngine:
         self.series_visible[name] = bool(visible)
         return int(len(clipped))
 
-    def remove_dataset(self, name):
+    def remove_series(self, name):
         self.series.pop(name, None)
         self.series_raw.pop(name, None)
         self.series_colors.pop(name, None)
@@ -277,8 +277,8 @@ class FilterEngine:
             return np.zeros(len(self.n), dtype=bool)
         return np.isin(self.n, self.series[name])
 
-    def set_user_columns(self, name, n_values, columns):
-        """Register a user dataset's columns, keyed by the n they describe.
+    def set_dataset_columns(self, name, n_values, columns):
+        """Register a dataset's columns, keyed by the n they describe.
 
         `n_values` is the file's own key column and `columns` is {field: values}
         in the same order. The dense per-carrier arrays are derived from these,
@@ -288,44 +288,44 @@ class FilterEngine:
         dataset never replaces a canonical field. Re-registering the SAME
         dataset name is an update, not a collision, and is checked first: its
         own fields are in the namespace like everyone else's, so the canonical
-        check has to come after them or it would claim a user field is
+        check has to come after them or it would claim a dataset field is
         canonical.
         """
         n_values = np.asarray(n_values, dtype=np.int64)
-        others = {f for other, (_n, fs) in self.user_data.items() if other != str(name)
+        others = {f for other, (_n, fs) in self.datasets.items() if other != str(name)
                   for f in fs}
-        mine = set(self.user_data.get(str(name), (None, {}))[1])
+        mine = set(self.datasets.get(str(name), (None, {}))[1])
         for field in columns:
             if field in mine:
                 continue
             if field in others:
-                # user_columns is keyed by field name alone, so two datasets
+                # dataset_columns is keyed by field name alone, so two datasets
                 # offering the same field would silently share one column, and
                 # dropping either would take the other's field with it.
                 raise ValueError(
-                    "%r is already a field of another user dataset. Rename it; "
+                    "%r is already a field of another dataset. Rename it; "
                     "two datasets cannot both provide %r." % (field, field))
             if field in self.reserved_rule_names() or field in self.macros:
                 raise ValueError(
                     "%r is already a name a rule can use. Rename the field; a "
-                    "user dataset never replaces a canonical one." % field)
-        self.user_data[str(name)] = (n_values,
+                    "dataset never replaces a canonical one." % field)
+        self.datasets[str(name)] = (n_values,
                                      {f: np.asarray(v) for f, v in columns.items()})
-        self._realign_user_columns()
+        self._realign_dataset_columns()
         return len(columns)
 
-    def remove_user_dataset(self, name):
-        """Drop a user dataset. Its columns leave the namespace with it."""
-        if str(name) in self.user_data:
-            del self.user_data[str(name)]
-            self._realign_user_columns()
+    def remove_dataset(self, name):
+        """Drop a dataset. Its columns leave the namespace with it."""
+        if str(name) in self.datasets:
+            del self.datasets[str(name)]
+            self._realign_dataset_columns()
             return True
         return False
 
-    def user_dataset_names(self):
-        return sorted(self.user_data)
+    def dataset_names(self):
+        return sorted(self.datasets)
 
-    def _realign_user_columns(self):
+    def _realign_dataset_columns(self):
         """Re-derive every dense user column against the current carrier.
 
         A lookup, never an append: an n the carrier does not carry gets no value
@@ -335,7 +335,7 @@ class FilterEngine:
         previous carrier's length.
         """
         cols = {}
-        for _name, (n_values, fields) in self.user_data.items():
+        for _name, (n_values, fields) in self.datasets.items():
             # user n -> the user's own row. The carrier is walked below, so the
             # lookup has to be keyed by the FILE's key, not the carrier's: keyed
             # the other way round every carrier row matches and the user's array
@@ -350,7 +350,7 @@ class FilterEngine:
                     if src is not None:
                         col[row] = raw[src]
                 cols[field] = col
-        self.user_columns = cols
+        self.dataset_columns = cols
         self._bump_rule_epoch()
 
     def set_highlight_mode(self, on):
@@ -864,7 +864,7 @@ class FilterEngine:
             d["n"], self.series[series_name]
         )
         ns["fibre"] = lambda pattern, mode="contains": self.fibre_match(pattern, mode)
-        for name, col in self.user_columns.items():
+        for name, col in self.dataset_columns.items():
             ns[name] = col
         return ns
 
@@ -913,15 +913,18 @@ class FilterEngine:
     def numeric_axis_fields(self):
         """Every carrier field an axis may be overridden with, sorted.
 
-        A one-dimensional numeric column aligned to the carrier. Factorization,
-        K_exact and the CSR-like leftovers are excluded by dtype; anything else
-        numeric can stand on an axis.
+        Includes carrier fields and dataset columns that are numeric & aligned.
         """
         n = len(self.n)
         out = []
+        # Carrier fields
         for key, val in self.data.items():
             arr = np.asarray(val)
             if arr.ndim == 1 and arr.size == n and arr.dtype.kind in "iuf":
+                out.append(key)
+        # Dataset columns - numeric, 1D, aligned to carrier
+        for key, col in self.dataset_columns.items():
+            if col.ndim == 1 and col.size == n and col.dtype.kind in "iuf":
                 out.append(key)
         return sorted(out)
 
@@ -1167,12 +1170,13 @@ class FilterEngine:
         return out
 
     def axis_column(self, key):
-        """Float64 array for one axis key: a carrier field, verbatim.
+        """Float64 array for one axis key: a carrier field or dataset column.
 
-        Every axis key is a column now -- M1 and M2 are stored, Omega is read
-        under its own name and the separator view's x is M1 -- so there is no
-        synthesis to dispatch on and no special case to take.
+        Dataset columns are checked first since they share the same namespace
+        as carrier fields (collision prevented at registration).
         """
+        if key in self.dataset_columns:
+            return np.asarray(self.dataset_columns[key], dtype=np.float64)
         return np.asarray(self.data[key], dtype=np.float64)
 
     def set_preset(self, idx):

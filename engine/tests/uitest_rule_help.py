@@ -59,23 +59,43 @@ def _open_help(win, app):
 def run(ctx):
     from PySide6.QtWidgets import QAbstractButton, QDialog, QTextBrowser
     from uitest import _press_key
-    from app.ui.window import RULE_HELP_KEY, UI_PANEL_BG
+    from app.ui.window import RULE_HELP_KEY, UI_PANEL_BG, VERSION
 
     win, app, chk = ctx.win, ctx.app, ctx.chk
 
-    # ---- the affordance is there, on the bar, and says what it does --------
-    btn = getattr(win, "rule_help_btn", None)
-    chk("the help is a button on the search bar, not a hidden shortcut",
+    # ---- the affordance is there, at the top-right, and says what it does ---
+    # The help explains the BAR, so it belongs at the bar's right end just
+    # under it, not down on the rule bar where a reader is not looking. Two
+    # things are asserted: the placement (below the action bar, at its right
+    # end, in the canvas cell) and the identity (a real button carrying the
+    # key in its tooltip).
+    from PySide6.QtCore import QPoint
+
+    btn = getattr(win, "help_btn", None)
+    holder = getattr(win, "help_holder", None)
+    below = visible = same_cell = right_end = False
+    if isinstance(btn, QAbstractButton) and holder is not None:
+        btn_top = btn.mapToGlobal(QPoint(0, 0)).y()
+        bar_bottom = win.bar.mapToGlobal(QPoint(0, win.bar.height())).y()
+        holder_right = holder.mapToGlobal(
+            QPoint(holder.width(), 0)).x()
+        cell_right = ctx.cell.mapToGlobal(QPoint(ctx.cell.width(), 0)).x()
+        # "Just under it", not merely somewhere below it: the button used to be
+        # lifted by the bar's un-laid-out height and landed mid-canvas, which a
+        # plain below-the-bar test could not see.
+        below = bar_bottom <= btn_top <= bar_bottom + 20
+        visible = btn.isVisible() and holder.isVisible()
+        same_cell = holder.parentWidget() is ctx.cell
+        right_end = holder_right <= cell_right + 1
+    chk("the help is a button at the bar's right end, below it",
         isinstance(btn, QAbstractButton) and btn.text() == "?"
-        and btn.isVisible() and btn.toolTip()
-        and RULE_HELP_KEY in btn.toolTip()
-        # it has to sit on the rule bar, or it is not where a reader looks
-        and btn.parent() is win.rule_edit.parent(),
-        "text=%r visible=%s tip=%r parent-is-bar=%s"
+        and btn.toolTip() and RULE_HELP_KEY in btn.toolTip()
+        and below and visible and same_cell and right_end,
+        "text=%r visible=%s tip=%r below-bar=%s in-cell=%s right-end=%s"
         % (None if btn is None else btn.text(),
            None if btn is None else btn.isVisible(),
            None if btn is None else btn.toolTip()[:40],
-           btn is not None and btn.parent() is win.rule_edit.parent()))
+           below, same_cell, right_end))
 
     # ---- the key reaches the handler ---------------------------------------
     # Called rather than shown: the handler exec()s a modal dialog, and pumping
@@ -99,6 +119,9 @@ def run(ctx):
 
     # ---- the window opens, and is a real scrolling document ----------------
     dlg = _open_help(win, app)
+    chk("the help names the app and carries its version",
+        "Integer Loom" in dlg.windowTitle() and VERSION in dlg.windowTitle(),
+        "title=%r" % dlg.windowTitle())
     view = dlg.help_view
     txt = view.toPlainText()
     chk("the help is a modal, scrollable window with a close button",
@@ -162,7 +185,7 @@ def run(ctx):
     # A series added now has to appear, because the content is built per open.
     # This is the difference between a help screen and a manual page.
     before = "uitest-help-series" in html
-    win.engine.add_dataset("uitest-help-series", [6, 28, 496])
+    win.engine.add_series("uitest-help-series", [6, 28, 496])
     win.engine.series_visible["uitest-help-series"] = True
     try:
         after_html = build_html(win.engine)
@@ -176,7 +199,7 @@ def run(ctx):
                "uitest-help-series" in after_txt,
                "in_series('uitest-help-series')" in after_txt))
     finally:
-        win.engine.remove_dataset("uitest-help-series")
+        win.engine.remove_series("uitest-help-series")
 
     dlg.close()
     app.processEvents()

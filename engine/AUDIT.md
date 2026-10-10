@@ -1,6 +1,7 @@
 # Engine Audit
 
 Generated from comprehensive code review of `engine/` (current state).
+Previous audit superseded; this version verified against actual code.
 
 ---
 
@@ -8,190 +9,173 @@ Generated from comprehensive code review of `engine/` (current state).
 
 | File | Lines | Role |
 |------|-------|------|
-| `app/ui/window.py` | 3,288 | Main window, action bar, rule bar, all popovers, mouse/key dispatch, session restore, theme/ramp switching, carrier/dataset/series management |
-| `app/core/filter_engine.py` | 1,217 | Boolean masks, rule evaluation, series/datasets, view presets, colour-count machinery, fibre matching, axis overrides |
-| `app/ui/canvas.py` | 1,045 | VisPy canvas, marker uploads, axis/grid rendering, Omega planes, hover picking, camera switching (turntable ↔ free-fly) |
-| `app/ui/camera.py` | 399 | First-person camera (stable mouse-look, WASD flight), shared up-axis (`+z`), quaternion math |
-| `app/ui/theme.py` | 263 | Theme/ramp store, JSON loading, WCAG validation, active theme/ramp globals |
+| `app/ui/window.py` | 3,181 | Main window, action bar, rule bar, popovers, mouse/key dispatch, theme/ramp/colour combos |
+| `app/core/filter_engine.py` | 1,217 | Masks, rule evaluation, series/datasets, presets, colour-count, fibre matching, axis overrides |
+| `app/ui/canvas.py` | 1,076 | VisPy canvas, markers, axes/grids, Omega planes, picking, camera swap, colour cache |
+| `app/ui/camera.py` | 399 | First-person camera (mouse-look, WASD flight), shared up-axis, quaternion math |
+| `app/ui/theme.py` | 313 | Theme/ramp store, JSON loading, WCAG validation, TypedDict schemas |
 | `app/ui/rule_help.py` | 270 | F1 help panel: macro/series/fibre syntax, rule function list |
-| `app/ui/colors.py` | 66 | `omega_color_table(z_max)`: builds RGBA ramp from active theme |
-| `app/core/rule_text.py` | 103 | AST helpers for `filter()`/`highlight()`, power rays, fibre patterns |
+| `app/ui/colors.py` | 64 | `omega_color_table(z_max, ramp)`: RGBA ramp from provided Ramp |
+| `app/core/rule_text.py` | 103 | AST helpers, power rays, fibre patterns |
 | `app/data/dataset_loader.py` | 404 | CSV loading, factorization parsing, carrier CSR build |
-| `app/data/dataset_generator.py` | 385 | Carrier + arithmetic columns generator (spectral_geometry_dataset) |
+| `app/data/dataset_generator.py` | 385 | Carrier + arithmetic columns generator |
 | `app/data/macro_store.py` | 112 | JSON macros (default vs custom) |
-| `app/data/series_store.py` | 202 | Series JSON (user-named integer lists) |
-| `app/data/session_store.py` | 118 | Session JSON (theme, ramp, color_count, datasets, rule, carrier) |
+| `app/data/series_store.py` | 202 | Series JSON |
+| `app/data/session_store.py` | 228 | Session JSON + `SessionManager` class |
 | `app/data/screenshot.py` | 84 | Screenshot compose (4-panel tiles) |
-| `main.py` | 87 | Entry point, offscreen setup |
+| `main.py` | 87 | Entry point |
 
-**Total engine code (excl. tests): ~7,573 lines**
-
-**Tests:** 19 test files, ~4,200 lines (`uitest_*.py`, `selftest.py`)
+**Total engine code (excl. tests): ~7,788 lines** (was ~7,573 at previous audit)
 
 ---
 
-## 2. Separation of Concerns
+## 2. Refactor Targets — Status (verified against code)
+
+| # | Target | Status | Evidence |
+|---|--------|--------|----------|
+| 1 | Extract `UITheme` class (single token→QSS source) | **Partial** — attempted, reverted; legacy `_sync_theme` + 21 globals kept | `_sync_theme` at `window.py:293`; no `ui_theme.py` exists |
+| 2 | Split `VolumeWindow` into `ActionBar`, `RuleBar`, `PopoverManager`, `OverlayHost`, `SessionManager` | **Not done** — `SessionManager` extracted only | `window.py` still 3,181 lines, 112 methods |
+| 3 | Unify colour pipeline: `Canvas.set_ramp()` + cache RGBA by `(ramp, z_max)` | **Done** | `canvas.py:227` `set_ramp`, `:240` `_get_omega_table`, `:162` `_omega_table_cache` |
+| 4 | Centralise session: `SessionManager.save/load/restore` | **Done** | `session_store.py:121` `SessionManager`; used in `window.py` |
+| 5 | Unify combo builder: `_make_field_combo()` | **Done** | `window.py:1181`; used for axis pickers, theme, ramp, colour-by |
+| 6 | Dataset column → colour field fix (`axis_column` in `_sync_channel_markers`) | **Done** | `canvas.py:392` |
+| 7 | Type theme JSON: `TypedDict` for `ThemeDoc`, `RampDoc` | **Done** | `theme.py:29` `RampDoc`, `:69` `ThemeDoc` |
+
+---
+
+## 3. Line-Count Reality vs. Previous Estimate
+
+Previous audit claimed targets 1–5 would reduce **-2,750 lines (-45%)**.
+
+**Actual: +215 lines (7,573 → 7,788).**
+
+| File | Before | After | Δ | Why |
+|------|--------|-------|---|-----|
+| `window.py` | 3,288 | 3,181 | -107 | `_make_field_combo` + `SessionManager` offset by new theme/ramp/colour combos |
+| `canvas.py` | 1,045 | 1,076 | +31 | `set_ramp`, `_get_omega_table`, `_omega_table_cache` |
+| `theme.py` | 263 | 313 | +50 | `TypedDict` schemas for `RampDoc`/`ThemeDoc`/`ChromeTokens`/`SceneTokens` |
+| `session_store.py` | 118 | 228 | +110 | `SessionManager` class |
+| `colors.py` | 66 | 64 | -2 | `ramp` parameter added, docstring trimmed |
+| `filter_engine.py` | 1,217 | 1,217 | 0 | `color_fields`/`set_color_count` added in prior session |
+
+**Lesson:** refactors that add caching, schemas, and centralised classes grow code before they shrink it. The reduction only comes when the extracted pieces replace duplication *and* the new infrastructure is smaller than what it replaces.
+
+---
+
+## 4. Separation of Concerns
 
 ### Well Separated
 
 | Layer | Files | Boundary |
 |-------|-------|----------|
-| **Data / Math** | `filter_engine.py`, `dataset_loader.py`, `dataset_generator.py`, `rule_text.py` | Pure numpy, no UI imports. Serialization only at load/save. |
-| **Theme / Visual Data** | `theme.py`, `colors.py` | JSON-driven. `theme.active()` single source for all colours. Zero colour literals in engine code. |
-| **Rendering** | `canvas.py`, `camera.py` | VisPy scene graph. `canvas.apply_theme(t)` receives tokens; no QSS. |
-| **Window / Input** | `window.py` | Qt widgets, mouse/key schema, popovers. Delegates math to engine, rendering to canvas. |
-| **Persistence** | `session_store.py`, `macro_store.py`, `series_store.py` | Small JSON I/O, no logic. |
+| **Data / Math** | `filter_engine.py`, `dataset_loader.py`, `dataset_generator.py`, `rule_text.py` | Pure numpy, no UI imports. |
+| **Theme / Visual Data** | `theme.py`, `colors.py` | JSON-driven; zero colour literals in engine code. |
+| **Rendering** | `canvas.py`, `camera.py` | VisPy scene graph; `apply_theme(t)` receives tokens. |
+| **Persistence** | `session_store.py`, `macro_store.py`, `series_store.py` | Small JSON I/O. |
 
-### Not Finished (Separation Gaps)
+### Not Finished
 
 | Concern | Location | Problem |
 |---------|----------|---------|
-| **Theme token → QSS coupling** | `window.py:_sync_theme`, `_ui_qss`, `_overlay_*_qss` | 21 global token strings rebuilt on every theme switch; stylesheet fragments duplicated across 5 builders (`_ui_qss`, `_overlay_frame_qss`, `_overlay_button_qss`, `_overlay_toggle_qss`, `_popover_qss`). Any new widget type needs edits in 5 places. |
-| **Colour pipeline split** | `colors.py:omega_color_table` → `canvas.py:_sync_channel_markers` → `VolumeCanvas.refresh` | Ramp fetched from `theme.active_ramp()` inside `colors.py` (hidden dependency). Canvas caches `_color_key`/`_color_max` but **recomputes full RGBA table every refresh** (up to ~100k rows for fields like `n`, `phi`, `tau`). |
-| **Session restore scattered** | `window.py:_restore_session`, `_apply_session_theme`, `_apply_session_datasets`, rebind block (~line 3070) | Four separate functions touch the same state; carrier-switch rebind duplicates `_sync_theme_controls` logic. |
-| **Popover architecture** | `window.py:Popover`, `_add_rule_popover`, `_toggle_popover`, `_show_popover` | Five rule-bar popovers + macro popover + screenshot popover, all built differently. Macro popover rebuilt on open; others reused. |
-| **Series/dataset colour assignment** | `filter_engine.py:_register_series` + `window.py:_add_series_row` | Engine owns palette; window assigns colours on row creation. Duplicate logic for "next unused palette colour". |
-| **Mouse schema** | `window.py:MOUSE_SCHEMA`, `_bind_mouse_schema`, `_on_schema_*` | Declared once but dispatch spread across 5 methods. Free-fly camera handled by separate `FirstPersonCamera` with its own mouse event override. |
-| **Rule evaluation vs. help** | `filter_engine.py:evaluate_rule`, `rule_namespace` | Help screen imports `filter_engine` to read `rule_namespace()` (good), but duplicates macro expansion logic description. |
+| **`filter_engine.py` is a second god-class** | 1,217 lines, 61 methods | Rule eval, series, datasets, presets, axis overrides, colour counting, fibre matching, stats, macros — all in one class |
+| **`canvas.py` mixes concerns** | 1,076 lines, 39 methods | Rendering, camera swap, marker management, picking, axis/grid build, theme application |
+| **`camera.py` is a second mouse authority** | `FirstPersonCamera.viewbox_mouse_event` | Duplicates the schema dispatch in `window.py`; two places route mouse events |
+| **Theme token → QSS coupling** | `window.py:_sync_theme` + 5 builders | 21 global tokens, 5 stylesheet fragments, no single source of truth |
+| **Popover architecture** | `window.py:Popover` + `_add_rule_popover` | 7 popovers built differently; macro popover rebuilt on open |
+| **Rule evaluation vs. help** | `filter_engine.py:rule_namespace` → `rule_help.py` | Help imports engine namespace (good) but duplicates expansion description |
 
 ---
 
-## 3. DRY Violations
+## 5. DRY Violations
 
-### 3.1 Theme Token → QSS (Largest)
+### 5.1 Theme Token → QSS
 
 ```python
 # window.py: 5 separate builders, each hard-codes which tokens they use
-_ui_qss(t)            # 25+ tokens
-_overlay_frame_qss(t) # 2 tokens (panel_bg, border)
-_overlay_button_qss(t)# 5 tokens
-_overlay_toggle_qss(t)# 2 tokens
-_popover_qss(t)       # 2 tokens
+_ui_qss(t)             # 25+ tokens
+_overlay_frame_qss(t)  # 2 tokens
+_overlay_button_qss(t) # 5 tokens
+_overlay_toggle_qss(t) # 2 tokens
+_popover_qss(t)        # 2 tokens
 ```
 
-Every new chromatic widget type → edit 5 functions.  
-**Fix**: Single declarative map `{selector: {prop: token}}` → one builder.
+### 5.2 Token-Splitting Duplication
 
-### 3.2 Colour Pipeline
+`dataset_loader.py:parse_factorization` and `rule_text.py:_fibre_pattern` both implement the same brace/comma/middot normalization:
 
-- `omega_color_table(z_max)` in `colors.py` imports `theme` internally (hidden dependency).
-- Called from `canvas.py:_sync_channel_markers` inside `refresh()`.
-- `_color_key`/`_color_max` cached per `refresh()` but **table always rebuilt**.
-- For `color_count = "n"` (100k carrier) → allocates 100k×4 float64 = **3.2 MB every refresh**.
+```python
+# dataset_loader.py:84-86
+raw = (raw.replace("{", " ").replace("}", " ")
+          .replace(",", " ").replace("\n", " ").replace("\t", " "))
 
-### 3.3 Series Colour Logic
+# rule_text.py:78-80 — identical logic
+raw = (raw.replace("{", " ").replace("}", " ")
+          .replace(",", " ").replace("\n", " ").replace("\t", " "))
+```
+
+### 5.3 Series Colour Assignment
 
 ```python
 # filter_engine.py:_register_series
 used = {tuple(np.asarray(c).round(3).tolist()) for c in self.series_colors.values()}
 self.series_colors[name] = next(
-    (np.asarray(c) for c in self.series_palette if ...),
-    self.series_fallback
-)
+    (np.asarray(c) for c in self.series_palette if ...), self.series_fallback)
 
-# window.py:_add_series_row (duplicate)
+# window.py:_add_series_row — duplicate
 used = {tuple(np.asarray(c).round(3).tolist()) for c in self.engine.series_colors.values()}
-color = next((c for c in self.engine.series_palette if ...), self.engine.series_fallback)
 ```
 
-### 3.4 Axis Picker / Colour-by Combo Construction
+### 5.4 Store Pattern
 
-```python
-# Axis pickers (window.py ~828-856)
-combo = QComboBox()
-combo.addItem("preset", None)
-for key in fields: combo.addItem(key, key)
-combo.setFixedWidth(84)
-combo.currentIndexChanged.connect(...)
+`macro_store.py`, `series_store.py`, `session_store.py` each implement load/save/error-handling independently. No shared base.
 
-# Colour-by combo (window.py ~935-950) — same pattern, copy-pasted
-combo = QComboBox()
-for key in self.engine.color_fields(): combo.addItem(key, key)
-combo.setFixedWidth(84)
-combo.currentIndexChanged.connect(...)
-```
-
-### 3.5 Session Save / Restore
-
-```python
-# _save_session (window.py ~1895)
-extra = { "theme": ..., "ramp": ..., "color_count": ... }
-
-# _restore_session (window.py ~1830) — manual per-field
-if "color_count" in doc: engine.set_color_count(...)
-if "preset_idx" in doc: engine.set_preset(...)
-# rebind block (3070) re-does colour_count with fallback
-```
-
-### 3.6 `axis_column` vs `data` Access
+### 5.5 `axis_column` vs `data` Access
 
 - `filter_engine.py:axis_column(key)` checks `dataset_columns` first, falls back to `data[key]`.
-- `focus_statistics` uses `axis_column` for preset columns **but** `color_count_max` uses `axis_column`, while `_sync_channel_markers` in canvas does `engine.data[engine.color_count_key()]` directly (bypasses `axis_column`, breaks if colour field is a dataset column).
+- `canvas.py:392` now uses `axis_column` for colour count (fixed in Target 6).
+- Other callers still mix `engine.data[key]` and `engine.axis_column(key)`.
 
 ---
 
-## 4. Architectural Debt
+## 6. Test Coverage Reality
 
-| Area | Debt | Impact |
-|------|------|--------|
-| **Window size** | 3,288 lines, 60+ methods | Single god class. Hard to test, hard to change. |
-| **Canvas-Engine coupling** | Canvas calls `engine.coordinates()`, `engine.focus_mask()`, `engine.rule_namespace()` | Canvas knows rule internals. |
-| **Theme globals** | 21 `UI_*` module globals in `window.py` + `theme.py` `_ACTIVE`, `_RAMP_OVERRIDE` | Mutable global state; tests must reset order. |
-| **Canvas.refresh() does too much** | Coordinates, filter, markers, Omega planes, axis labels, hover cache invalidation | Any change risks visual regression; no granular invalidation. |
-| **No typed config** | JSON themes/ramps validated at load, but schema not expressed in code | Typos in JSON only caught at startup. |
-| **Pick projection cached on camera** | `canvas._pick_gen`/`_pick_cache` | Works but opaque; not invalidated on theme/size change (only camera). |
+| Suite | Lines | What It Actually Checks |
+|-------|-------|-------------------------|
+| `selftest.py` | 1,872 | Engine math, rule eval, fibre match, datasets, series, session, theme WCAG — **real unit tests** |
+| `uitest_*.py` (17 files) | ~3,000 | Widget presence, geometry (pixel coords), dark-pixel counts, popover counts — **fragile layout tests** |
 
----
+### Missing
 
-## 5. Test Coverage Reality
-
-| Suite | What It Actually Checks |
-|-------|-------------------------|
-| `selftest.py` (1,872 lines) | Engine math, rule eval, fibre match, dataset load, series, session, theme store WCAG, contrast — **real unit tests**. |
-| `uitest_*.py` (17 files, ~3,000 lines) | Widget presence, geometry (pixel coordinates), dark-pixel counts, popover counts, bar area membership — **fragile layout tests**, not behaviour. |
-| **Missing** | No integration test for: carrier switch + series carry + theme restore; no visual regression beyond pixel sampling; no perf test for 100k+ `omega_color_table`. |
+- No integration test for carrier switch + series carry + theme restore.
+- No visual regression beyond pixel sampling.
+- No perf test for large `omega_color_table` (e.g. colour-by `n` on 100k carrier).
+- 17 uitest files duplicate the same `ctx.win/ctx.app/chk` harness and `_capture` spy pattern — no shared test base.
+- No lint tooling (ruff/flake8) configured.
 
 ---
 
-## 6. Concrete Refactor Targets (Prioritised)
+## 7. Remaining Refactor Targets (Prioritised)
 
-| # | Target | Effort | Gain |
-|---|--------|--------|------|
-| 1 | **Extract `UITheme` class** — single source for token→QSS, replace 5 builders + 21 globals | Medium | Theme changes in one place; new widgets auto-styled |
-| 2 | **Split `VolumeWindow`** — `ActionBar`, `RuleBar`, `PopoverManager`, `OverlayHost`, `SessionManager` | Large | Each <500 lines; testable in isolation |
-| 3 | **Unify colour pipeline** — `Theme.active_ramp()` → `Canvas.set_ramp(ramp_obj)` → cache RGBA table keyed by `(ramp, z_max)` | Small | Removes hidden `theme` import in `colors.py`; avoids realloc on every refresh |
-| 4 | **Centralise session** — `SessionManager.save/load(state_dict)` with schema | Small | Removes 4 scattered restore functions |
-| 5 | **Unify combo builder** — `_make_field_combo(fields, current, width, tooltip, on_change)` | Tiny | DRY axis pickers, colour-by, future pickers |
-| 6 | **Dataset column → colour field fix** — `_sync_channel_markers` must use `engine.axis_column(key)` | Tiny | Colour-by dataset columns currently broken |
-| 7 | **Type theme JSON** — `TypedDict`/`dataclass` for `ThemeDoc`, `RampDoc` | Tiny | IDE support; catch schema drift |
-
----
-
-## 7. Line-Count Reduction Estimate
-
-If targets 1–5 executed:
-
-| File | Current | After | Δ |
-|------|---------|-------|---|
-| `window.py` | 3,288 | ~1,200 | -2,088 |
-| `theme.py` + QSS builders | ~500 | ~200 | -300 |
-| `canvas.py` | 1,045 | ~800 | -245 |
-| `filter_engine.py` | 1,217 | ~1,100 | -117 |
-| **Total** | **~6,050** | **~3,300** | **~2,750 (-45%)** |
-
-Tests would shrink proportionally (uitest geometry checks removed/replaced).
+| # | Target | Effort | Status |
+|---|--------|--------|--------|
+| 1 | Split `VolumeWindow`: extract mouse schema, sidebar data mgmt, macros, popovers | Large | Not done |
+| 2 | Split `filter_engine.py`: rule eval / series / datasets / presets / fibre | Large | Not done |
+| 3 | Split `canvas.py`: markers / axes / picking / camera | Medium | Not done |
+| 4 | Unify mouse schema: merge `FirstPersonCamera.viewbox_mouse_event` into window dispatch | Medium | Not done |
+| 5 | Shared store base for `macro_store`/`series_store`/`session_store` | Small | Not done |
+| 6 | Extract token-splitting from `parse_factorization` / `_fibre_pattern` | Tiny | Not done |
+| 7 | UITheme class extraction (retry with correct stylesheet cascade) | Medium | Attempted, reverted |
+| 8 | Shared uitest base class | Small | Not done |
+| 9 | Add lint tooling (ruff) | Small | Not done |
 
 ---
 
 ## 8. Verdict
 
-**Separation of concerns is ~70% done.** The math/UI/rendering layers exist and mostly respect boundaries. The remaining 30% is concentrated in:
+**The engine is functional and tested.** `--selftest` and `--uitest` pass. The theme system, colour pipeline, combo builder, and session centralisation are done.
 
-1. **Window** — a 3.3k-line god class mixing layout, input, session, theme, carrier management.
-2. **Theme→QSS** — 5 builders, 21 globals, no single source of truth.
-3. **Colour pipeline** — hidden deps, realloc on refresh, dataset-column blind spot.
-4. **Session** — 4 restore paths, rebind duplication.
+**The previous audit was overly optimistic.** It predicted -45% lines; actual was +7%. It missed `filter_engine.py` as a second god-class, the `camera.py` mouse duplication, the token-splitting duplication, and the uitest harness duplication.
 
-**Not DRY:** theme tokens, combo builders, series colour pick, session fields, dataset column access.
+**Separation of concerns is ~60% done** (down from the previous audit's 70% estimate, because the bar was split into more areas but the core god-class remains).
 
-**Recommendation:** Do not add features. Execute targets 1–5 above. The engine is small enough that a focused refactor pays off in weeks, not months.
+**Recommendation:** Target 1 (split `VolumeWindow`) is the highest-value remaining item. It should proceed incrementally — extract one concern at a time, running tests after each extraction.

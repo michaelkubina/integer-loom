@@ -463,8 +463,8 @@ def run(ctx):
     focus_before = int(win.engine.focus_mask().sum())
     expr_before = win.engine.focus_expression() or ""
     win.engine.set_color_count("omega")
-    win.color_count_cb.setChecked(True)
-    win.color_count_cb.setChecked(False)
+    win.colour_combo.setCurrentIndex(win.colour_combo.findData("omega"))
+    win.colour_combo.setCurrentIndex(win.colour_combo.findData("Omega"))
     chk("a colour change leaves the filter, the query and the epoch alone",
         win.engine._rule_epoch == epoch_before
         and int(win.engine.focus_mask().sum()) == focus_before

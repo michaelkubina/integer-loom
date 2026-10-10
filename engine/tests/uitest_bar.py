@@ -86,8 +86,8 @@ def run(ctx):
         "bar_h=%d tools_h=%d" % (win.bar.height(), win.bar_tools.height()))
 
     # --- the bar's three areas -------------------------------------------
-    # Left the coordinate system, middle the point cloud, right the camera: a
-    # control is found by what it acts on, not by where it happens to sit in
+    # Left the coordinate system, the middle the appearance, right the camera:
+    # a control is found by what it acts on, not by where it happens to sit in
     # the sidebar's old order. Asserted on which area holds which cluster,
     # since the areas are the grouping the reader actually sees.
     areas = [w for w in win.bar_tools.findChildren(QWidget)
@@ -97,11 +97,13 @@ def run(ctx):
     for i in range(tools.count()):
         w = tools.itemAt(i).widget()
         row.append(w.objectName() if w is not None else "")
-    chk("the bar is three areas: coordinate system, point cloud, camera",
+    chk("the bar is three areas: coordinate system, appearance, camera",
         len(areas) == 3
         and all(a.isAncestorOf(c) for a, c in
                 ((areas[0], win.mode_cluster), (areas[0], win.axis_cluster),
+                 (areas[1], win.appearance_cluster),
                  (areas[1], win.size_cluster), (areas[1], win.display_cluster),
+                 (areas[1], win.colour_cluster),
                  (areas[2], win.nav_cluster), (areas[2], win.cube)))
         and not areas[0].isAncestorOf(win.cube)
         and not areas[2].isAncestorOf(win.mode_cluster),

@@ -268,6 +268,7 @@ import uitest_popover      # noqa: E402
 import uitest_rule_help        # noqa: E402
 import uitest_rulefield    # noqa: E402
 import uitest_session       # noqa: E402
+import uitest_settings       # noqa: E402
 import uitest_shot          # noqa: E402
 import uitest_sizer        # noqa: E402
 import uitest_style        # noqa: E402
@@ -289,4 +290,5 @@ SUITES = (
     uitest_style,
     uitest_twosearch,
     uitest_carrier,
+    uitest_settings,
 )

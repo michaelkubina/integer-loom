@@ -203,8 +203,8 @@ def build_dialog(engine, parent=None):
     """The help dialog: markdown rendered dark, built for this session."""
     from PySide6.QtWidgets import QDialog, QTextBrowser, QVBoxLayout
     from PySide6.QtGui import QPalette, QColor
-    from app.ui.window import (UI_BORDER, UI_FONT, UI_PANEL_BG, UI_TEXT,
-                         UI_TEXT_STRONG, VERSION)
+    from app.ui.window import (UI_BORDER, UI_FONT, UI_HOVER_BG, UI_PANEL_BG,
+                        UI_TEXT, UI_TEXT_STRONG, VERSION)
     import markdown as md
     dlg = QDialog(parent)
     dlg.setWindowTitle("Search Bar Help \u2014 Integer Loom %s" % VERSION)
@@ -259,12 +259,13 @@ def build_dialog(engine, parent=None):
         "h2{{ color:{4}; }}"
         "code{{ color:{4}; }}"
         "QPushButton{{ background:{0}; color:{1}; border:1px solid {2}; border-radius:3px; {3} }}"
-        "QPushButton:hover{{ background:#2b3a55; }}"
+        "QPushButton:hover{{ background:{5}; }}"
         "QScrollBar:vertical{{ background:transparent; width:11px; margin:0; }}"
         "QScrollBar::handle:vertical{{ background:{0}; border-radius:5px; min-height:24px; }}"
         "QScrollBar::add-line, QScrollBar::sub-line{{ height:0; width:0; }}"
         "QScrollBar::add-page, QScrollBar::sub-page{{ background:transparent; }}"
-    ).format(UI_PANEL_BG, UI_TEXT, UI_BORDER, UI_FONT, UI_TEXT_STRONG)
+    ).format(UI_PANEL_BG, UI_TEXT, UI_BORDER, UI_FONT, UI_TEXT_STRONG,
+             UI_HOVER_BG)
     dlg.setStyleSheet(stylesheet)
     dlg.setObjectName("ruleHelp")
     return dlg

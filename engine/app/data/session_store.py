@@ -116,3 +116,113 @@ def load_session():
     except Exception:
         return None
     return doc if isinstance(doc, dict) else None
+
+
+class SessionManager:
+    """Centralised session handling: save, load, and restore to window/engine.
+
+    Encapsulates the session schema and the logic for applying a session to
+    the engine and window. Replaces the scattered `_apply_session_theme`,
+    `_restore_session`, `_apply_session_datasets`, and `_save_session` methods
+    that lived in VolumeWindow.
+    """
+
+    SESSION_KEYS = (
+        "rule_text", "preset_idx", "color_count", "highlight",
+        "carrier", "datasets", "theme", "ramp",
+    )
+
+    def __init__(self, window):
+        self.window = window
+        self.engine = window.engine
+        self.carrier_path = getattr(window, "carrier_path", None)
+
+    def save(self, extra=None):
+        """Save the current session state. Never raises."""
+        from app.ui import theme
+        try:
+            state = {
+                "rule_text": self.engine.rule_text,
+                "preset_idx": int(self.engine.preset_idx),
+                "color_count": self.engine.color_count_key(),
+                "highlight": bool(self.engine.highlight_mode),
+                "carrier": self.carrier_path or "",
+                "datasets": list(self.engine.dataset_names()),
+                "theme": theme.active().name,
+                "ramp": theme.active_ramp().name,
+            }
+            if extra:
+                state.update(extra)
+            save_session(self.engine, state)
+        except Exception:
+            pass
+
+    def load(self):
+        """Load session from disk. Returns the doc dict or None."""
+        return load_session()
+
+    def restore_theme(self, doc):
+        """Apply theme/ramp from session before any widgets are built."""
+        if not doc:
+            return
+        from app.ui import theme
+        from app.ui.window import _sync_theme
+        name = doc.get("theme")
+        if name in theme.THEMES:
+            t = theme.set_active(name)
+        else:
+            t = theme.active()
+        _sync_theme(t)
+        ramp = doc.get("ramp")
+        if ramp in theme.RAMPS and ramp != t.colorramp:
+            theme.set_ramp(ramp)
+
+    def restore_state(self, doc):
+        """Apply session state to engine and window controls after UI is built.
+
+        Returns True on success, False if session is incompatible (e.g. carrier
+        mismatch, invalid rule).
+        """
+        if not doc:
+            return False
+
+        # Carrier check
+        saved_carrier = doc.get("carrier") or doc.get("dataset")
+        if saved_carrier and self.carrier_path and \
+                Path(saved_carrier).name != Path(self.carrier_path).name:
+            return False
+
+        try:
+            if "color_count" in doc:
+                self.engine.set_color_count(doc["color_count"])
+                self.window._sync_theme_controls()
+            if "preset_idx" in doc:
+                self.engine.set_preset(int(doc["preset_idx"]))
+            if doc.get("highlight"):
+                self.engine.set_highlight_mode(True)
+        except Exception:
+            return False
+
+        # Sync mode buttons
+        for i, btn in enumerate(self.window.mode_buttons):
+            btn.setChecked(i == self.engine.preset_idx)
+        self.window.mode_highlight.setChecked(self.engine.highlight_mode)
+
+        # Apply datasets
+        self._apply_session_datasets(doc.get("datasets") or doc.get("userdata") or [])
+
+        # Rule text - validate before applying
+        text = doc.get("rule_text") or ""
+        if text and self.engine.evaluate_rule(text) is None:
+            self.window._set_rule_status("invalid rule", False)
+            return False
+        if text:
+            self.window.rule_edit.setText(text)
+
+        self.window._refresh_focus()
+        return True
+
+    def _apply_session_datasets(self, names):
+        wanted = {str(n) for n in names}
+        for name, row in list(self.window.dat_rows.items()):
+            row["cbox"].setChecked(name in wanted)

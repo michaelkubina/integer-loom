@@ -22,7 +22,8 @@ def run(ctx):
 
     win, app, chk = ctx.win, ctx.app, ctx.chk
     from app.data.screenshot import compose_quad, hex_rgb, save_png
-    from app.ui.canvas import VIEW_BG, VolumeCanvas
+    from app.ui import theme
+    from app.ui.canvas import VolumeCanvas
     from app.ui.window import VIEW_CUBE
 
     # ---- the camera each declared panel is rendered from -------------------
@@ -45,7 +46,7 @@ def run(ctx):
     colours = [(10, 20, 30, 255), (40, 50, 60, 255),
                (70, 80, 90, 255), (100, 110, 120, 255)]
     panels = [np.full((40, 40, 4), c, dtype=np.uint8) for c in colours]
-    quad = compose_quad(panels, gap_color=(11, 14, 20), gap=1)
+    quad = compose_quad(panels, gap_color=hex_rgb(theme.active().view_bg), gap=1)
     h = w = panels[0].shape[0] // 2
     chk("four panels tile to one image with a one-pixel gutter",
         quad.shape == (2 * h + 1, 2 * w + 1, 4)
@@ -62,10 +63,10 @@ def run(ctx):
     chk("the four panels land in reading order",
         got == colours, "got=%s" % got)
     chk("the gutter is the view background, not black",
-        tuple(int(v) for v in quad[h, mid])[:3] == hex_rgb(VIEW_BG)
-        and tuple(int(v) for v in quad[mid, w])[:3] == hex_rgb(VIEW_BG),
+        tuple(int(v) for v in quad[h, mid])[:3] == hex_rgb(theme.active().view_bg)
+        and tuple(int(v) for v in quad[mid, w])[:3] == hex_rgb(theme.active().view_bg),
         "gutter=%s view-bg=%s" % (tuple(int(v) for v in quad[h, mid]),
-                                  hex_rgb(VIEW_BG)))
+                                  hex_rgb(theme.active().view_bg)))
 
     # Nearest-neighbour halving, not a resample: a screenshot that averaged
     # two samples would invent pixels the renderer never produced, and the

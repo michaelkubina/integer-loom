@@ -33,8 +33,12 @@ def _rim_color(face_color, amount=0.55):
                             np.ones(face.shape[0])])
 
 
-def omega_color_table(z_max, alpha=0.85):
+def omega_color_table(z_max, ramp):
     """One (z_max, 4) RGBA row per count value, index value-1.
+
+    The colormap and its translucency come from the provided `Ramp` object.
+    The caller (canvas) is responsible for caching the result keyed by
+    (ramp.name, z_max) to avoid reallocation on every refresh.
 
     Named for Omega but the table is over whichever count the engine holds; the
     caller passes its extent. The argument kept its old name for the same reason
@@ -55,6 +59,6 @@ def omega_color_table(z_max, alpha=0.85):
 
     z_max = max(1, int(z_max))
     t = np.linspace(0.0, 1.0, z_max)
-    rgb = np.asarray(get_colormap("turbo").map(t), dtype=np.float64)[:, :3]
-    return np.column_stack([rgb, np.full(z_max, alpha)])
+    rgb = np.asarray(get_colormap(ramp.colormap).map(t), dtype=np.float64)[:, :3]
+    return np.column_stack([rgb, np.full(z_max, ramp.alpha)])
 

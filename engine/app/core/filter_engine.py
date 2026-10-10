@@ -60,19 +60,6 @@ RULE_NAMESPACE = {
     "isin": np.isin,
 }
 
-SERIES_PALETTE = [
-    [0.10, 0.95, 0.95],
-    [1.00, 0.55, 0.15],
-    [0.60, 0.45, 1.00],
-    [1.00, 0.30, 0.65],
-    [0.35, 1.00, 0.65],
-    [1.00, 0.95, 0.35],
-    [0.55, 0.75, 1.00],
-    [0.95, 0.60, 0.95],
-    [0.45, 0.45, 0.95],
-    [0.85, 0.85, 0.85],
-]
-
 # View presets: (axis_keys, (x_label, y_label, z_label), options).
 #
 # Both modes are logarithmic in x because M1 = ln n, and M1 is a column now:
@@ -130,6 +117,13 @@ class FilterEngine:
         self.series = {}
         self.series_colors = {}
         self.series_visible = {}
+        # The palette for series colours comes from the active theme. Imported
+        # lazily: the engine is a core module and must not make the whole UI
+        # reachable during an import -- the window drives the engine's __init__,
+        # so importing app.ui.theme at module scope would be a cycle.
+        from app.ui import theme
+        self.series_palette = list(theme.active().series_palette)
+        self.series_fallback = np.asarray(theme.active().series_fallback, dtype=float)
         self.n_min = int(self.n.min())
         self.n_max = int(self.n.max())
         self.omega_range = int(data["Omega"].max())
@@ -217,10 +211,21 @@ class FilterEngine:
         elif name not in self.series_colors:
             used = {tuple(np.asarray(c).round(3).tolist()) for c in self.series_colors.values()}
             self.series_colors[name] = next(
-                (np.asarray(c, dtype=float) for c in SERIES_PALETTE
+                (np.asarray(c, dtype=float) for c in self.series_palette
                  if tuple(np.asarray(c).round(3).tolist()) not in used),
-                np.asarray([0.2, 1.0, 0.45]),
+                self.series_fallback,
             )
+
+    def set_series_palette(self, palette, fallback=None):
+        """Swap the palette new series colours are drawn from.
+
+        Called when the theme changes: existing series keep their colour, so a
+        palette switch never repaints anything already on screen -- only the
+        colours of series added afterwards.
+        """
+        self.series_palette = list(palette)
+        if fallback is not None:
+            self.series_fallback = np.asarray(fallback, dtype=float)
 
     def add_series(self, name, values, color=None):
         """Add a series as a selection within the carrier.
@@ -820,7 +825,8 @@ class FilterEngine:
                         float(vals.max()), float(vals.mean()),
                         float(vals.std())) if len(vals) else None
         try:
-            col = np.asarray(self.data[self.color_count_key()], dtype=np.float64)
+            col = np.asarray(self.axis_column(self.color_count_key()),
+                             dtype=np.float64)
             vals = col[sel]
             out["colour_count"] = (float(vals.min()), float(np.median(vals)),
                                    float(vals.max()), float(vals.mean()),
@@ -1015,20 +1021,40 @@ class FilterEngine:
     # number of distinct primes, so those same three are omega 1, 2 and 3. They
     # agree exactly on the squarefree n and disagree on 39% of a typical
     # carrier, which is why this is a choice and not a detail.
-    COLOR_COUNTS = ("Omega", "omega")
+
+    def color_fields(self):
+        """Every field the ramp may colour by: integer-valued and sorted.
+
+        The ramp is indexed by value-1 (see canvas `_sync_channel_markers`), so
+        a field has to be whole-numbered to be coloured at all. Omega and omega
+        lead, since they are the counts the switch started with; the rest of
+        the carrier's and the datasets' integer columns follow alphabetically.
+        """
+        n = len(self.n)
+        fields = []
+        for key, val in self.data.items():
+            arr = np.asarray(val)
+            if arr.ndim == 1 and arr.size == n and arr.dtype.kind in "iu":
+                fields.append(key)
+        for key, col in self.dataset_columns.items():
+            if col.ndim == 1 and col.size == n and col.dtype.kind in "iu":
+                fields.append(key)
+        fields = sorted(fields)
+        lead = [k for k in ("Omega", "omega") if k in fields]
+        return lead + [k for k in fields if k not in lead]
 
     def color_count_key(self):
-        """Which prime-factor count the colour ramp is built over.
+        """Which field the colour ramp is built over.
 
         Deliberately not an axis setting. The z axis keeps whatever the current
         preset says -- in the Separation preset that is Omega -- so in that
-        preset height and colour can legitimately encode different counts. The
+        preset height and colour can legitimately encode different fields. The
         axis is labelled, so it reads, but it is worth knowing before switching.
         """
         return self.color_count
 
     def set_color_count(self, key):
-        """Choose the count the colour ramp encodes. Omega is the default.
+        """Choose the field the colour ramp encodes. Omega is the default.
 
         Does not touch the rule epoch, and that is the whole care here: this is
         how points are painted, not what is selected. Bumping the epoch would
@@ -1037,9 +1063,9 @@ class FilterEngine:
         would be worse than useless.
         """
         key = str(key).strip()
-        if key not in self.COLOR_COUNTS:
-            raise ValueError("color count %r: expected one of %s"
-                             % (key, ", ".join(self.COLOR_COUNTS)))
+        if key not in self.color_fields():
+            raise ValueError("color count %r: not an integer-valued field"
+                             % key)
         if key != self.color_count:
             self.color_count = key
             return True
@@ -1051,7 +1077,7 @@ class FilterEngine:
         Not the axis extent and not omega_range: that drives the level
         pickers, and this drives only how many colours the ramp has.
         """
-        return int(self.data[self.color_count_key()].max())
+        return int(np.asarray(self.axis_column(self.color_count_key())).max())
 
     def toggle_color_count(self):
         """Flip between the two counts and report the new one."""

@@ -24,26 +24,12 @@ from app.ui.camera import (
     _quat_from_forward,
     _quat_from_matrix,
 )
+from app.ui import theme
 from app.ui.colors import _rim_color, omega_color_table
 
-# The per-class colour table is gone with the classes. It was never on screen:
-# the Omega ramp is applied per channel in _sync_channel_markers, so a class
-# channel was painted in the ramp colour regardless of what this said. Fifteen
-# hand-picked RGBA triples that nothing read.
-HIGHLIGHT_COLOR = np.array([1.0, 1.0, 1.0])
-DEFAULT_MARKER_COLOR = np.array([0.75, 0.75, 0.75])
-BACKDROP_COLOR = np.array([0.55, 0.58, 0.62])
-BACKDROP_ALPHA = 0.16
-# Near-white and opaque, so a marked point reads as lit against every class
-# colour and both ends of the turbo ramp, which reaches yellow and red. A
-# mid-grey mark disappears into both. Not UI_TEXT_STRONG: this is a mark on a
-# dark panel, not type on it, and the panel tint would grey it.
-MARKED_COLOR = np.array([0.96, 0.97, 1.0])
-
-# The scene's background, and the colour the screenshot gutter is drawn in. One
-# name for both so a composed screenshot cannot carry a gutter that does not
-# match the panel it separates.
-VIEW_BG = "#0b0e14"
+# Every scene colour lives in the active theme (app/ui/theme.py): the
+# background, the grids, the highlight and the backdrop. apply_theme copies the
+# values onto the canvas, which is the drop-replacement for exported constants.
 
 # Point size is a named scale, not a continuous knob: five steps, in pixels,
 # so a saved view means the same thing to everyone who opens it.
@@ -166,10 +152,15 @@ class VolumeCanvas(SceneCanvas):
         self.fly_camera = None
         self.is_fly = False
         self._fly_entry = None
-        self.view.bgcolor = VIEW_BG
+        self.apply_theme(theme.active())
 
         self._color_key = None
         self._color_max = 1
+        # Cache for RGBA colour tables: (ramp_name, z_max) -> (N, 4) array.
+        # Avoids reallocating the full Omega table on every refresh when the
+        # colour count field has a large extent (e.g. phi, tau, n).
+        self._omega_table_cache = {}
+        self._current_ramp = None
         self.axis = visuals.XYZAxis(parent=self.view.scene)
         self.axis.set_gl_state("translucent", depth_test=True)
         self.axis_texts = []
@@ -213,6 +204,52 @@ class VolumeCanvas(SceneCanvas):
         self.reset_view()
         self.freeze()
 
+    def apply_theme(self, t):
+        """Copy the scene colours of theme `t` onto this canvas.
+
+        The values are read fresh so switching theme at runtime repaints purely
+        by calling this again; the textures always draw the current theme, and
+        a theme switch does not need this canvas rebuilt.
+        """
+        self.axis_label_color = tuple(t.axis_label)
+        self.grid_label_color = tuple(t.grid_label)
+        self.grid_slab = tuple(t.grid_slab)
+        self.highlight_color = np.asarray(t.highlight)
+        self.marker_color = np.asarray(t.marker)
+        self.marked = tuple(np.append(np.asarray(t.marked), t.marked_alpha))
+        self.backdrop = tuple(np.append(np.asarray(t.backdrop), t.backdrop_alpha))
+        self.view.bgcolor = t.view_bg
+        for s in getattr(self, "axis_texts", []):
+            s.color = self.axis_label_color
+        for s in getattr(self, "grid_texts", []):
+            s.color = self.grid_label_color
+
+    def set_ramp(self, ramp):
+        """Set the active colour ramp and clear the Omega table cache.
+
+        Called when the theme or ramp override changes. The cache is keyed by
+        (ramp.name, z_max), so a new ramp invalidates all cached tables.
+        """
+        if self._current_ramp is ramp:
+            return
+        self._current_ramp = ramp
+        self._omega_table_cache.clear()
+        self._color_key = None
+        self._color_max = 1
+
+    def _get_omega_table(self, z_max):
+        """Return cached or newly built RGBA table for the current ramp."""
+        if self._current_ramp is None:
+            from app.ui import theme
+            self._current_ramp = theme.active_ramp()
+        key = (self._current_ramp.name, z_max)
+        table = self._omega_table_cache.get(key)
+        if table is None:
+            from app.ui.colors import omega_color_table
+            table = omega_color_table(z_max, self._current_ramp)
+            self._omega_table_cache[key] = table
+        return table
+
     def _norm(self, points):
         p = np.asarray(points, dtype=np.float64)
         return (p - self._lo) / self._spn
@@ -221,9 +258,12 @@ class VolumeCanvas(SceneCanvas):
         for t in getattr(self, "axis_texts", []):
             t.parent = None
         self.axis_texts = [
-            scene.visuals.Text(labels[0], color="w", parent=self.view.scene, font_size=7),
-            scene.visuals.Text(labels[1], color="w", parent=self.view.scene, font_size=7),
-            scene.visuals.Text(labels[2], color="w", parent=self.view.scene, font_size=7),
+            scene.visuals.Text(labels[0], color=self.axis_label_color,
+                               parent=self.view.scene, font_size=7),
+            scene.visuals.Text(labels[1], color=self.axis_label_color,
+                               parent=self.view.scene, font_size=7),
+            scene.visuals.Text(labels[2], color=self.axis_label_color,
+                               parent=self.view.scene, font_size=7),
         ]
         self._position_axis_labels()
 
@@ -252,7 +292,7 @@ class VolumeCanvas(SceneCanvas):
         if z_span < 1e-9:
             z_span = 1.0
         sx = 0.02
-        slab_rgba = (0.30, 0.35, 0.45, 0.08)
+        slab_rgba = self.grid_slab
 
         def emit(zc, half_h, color, label=None):
             zn = (zc - z_lo) / z_span
@@ -276,7 +316,7 @@ class VolumeCanvas(SceneCanvas):
             if label is not None:
                 t = scene.visuals.Text(
                     label,
-                    color=(0.75, 0.8, 0.9),
+                    color=self.grid_label_color,
                     parent=self.view.scene,
                     font_size=7,
                 )
@@ -296,14 +336,14 @@ class VolumeCanvas(SceneCanvas):
         series > neutral.
         """
         if key == "neutral":
-            return HIGHLIGHT_COLOR, 1.2
+            return self.highlight_color, 1.2
         if key.startswith("series:"):
             name = key.split(":", 1)[1]
             colour = self.engine.series_colors.get(name)
             if colour is None:
-                colour = np.array([0.2, 1.0, 0.45])
+                colour = np.asarray(theme.active().series_fallback, dtype=float)
             return np.asarray(colour, dtype=float), 0.6
-        return DEFAULT_MARKER_COLOR, 0.0
+        return self.marker_color, 0.0
 
     def _sync_channel_markers(self, npos, ids, descs, omega_colors, marked):
         """One Markers per live channel, plus one for the marked population.
@@ -348,7 +388,8 @@ class VolumeCanvas(SceneCanvas):
                 # it covers the cloud and the channel markers together because
                 # they share this table. Clipped, because a count can exceed the
                 # built extent if the switch flipped after the table was made.
-                counts = self.engine.data[self.engine.color_count_key()][rows]
+                # Use axis_column so dataset columns are supported, not just carrier fields.
+                counts = self.engine.axis_column(self.engine.color_count_key())[rows]
                 z = np.clip(counts.astype(np.int64), 1, len(omega_colors)) - 1
                 rgba = omega_colors[z]
             else:
@@ -377,7 +418,7 @@ class VolumeCanvas(SceneCanvas):
         rows = np.flatnonzero(marked)
         if len(rows):
             mpos, msize, mcolor = self._marker_args(
-                npos[rows], np.append(MARKED_COLOR, 1.0), self.point_size)
+                npos[rows], np.asarray(self.marked), self.point_size)
             self._set_markers(self.marked_layer, mpos, msize, mcolor,
                               edge_width=0.0)
             self.marked_layer.visible = True
@@ -507,7 +548,7 @@ class VolumeCanvas(SceneCanvas):
         if self.engine.highlight_mode:
             bpos, bsize, bcolor = self._marker_args(
                 npos[plain],
-                np.append(BACKDROP_COLOR, BACKDROP_ALPHA),
+                np.asarray(self.backdrop),
                 max(1.0, self.point_size * 0.5),
             )
             self._set_markers(self.backdrop_layer, bpos, bsize, bcolor,
@@ -528,7 +569,7 @@ class VolumeCanvas(SceneCanvas):
                 # over an integer column per switch rather than one per redraw.
                 self._color_key = key
                 self._color_max = self.engine.color_count_max()
-            omega_colors = omega_color_table(self._color_max)
+            omega_colors = self._get_omega_table(self._color_max)
         self._sync_channel_markers(npos, ids, descs, omega_colors, marked)
 
         # Picking is the focus, and in Highlight mode the backdrop is

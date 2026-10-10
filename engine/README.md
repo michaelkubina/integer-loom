@@ -52,12 +52,14 @@ $M_1 = \ln n$ so that $\exp(M_1) = n$ reconstructs the carrier.
 | `app/ui/canvas.py` | the 3-D scene |
 | `app/ui/camera.py` | free-fly camera: shared up axis, mouse look, flight |
 | `app/ui/colors.py` | point colours: lightening blend, count ramp |
+| `app/ui/theme.py` | the theme and ramp store, with WCAG contrast validation |
 | `app/core/filter_engine.py` | boolean mask layers |
 | `app/data/dataset_generator.py`, `app/data/dataset_loader.py` | where a row is computed (`core_row`), and its inverse |
 | `app/data/series_store.py` | named sets, as text so membership re-derives |
 | `app/data/macro_store.py`, `macros/` | named filters: the engine's eight, fixed, and yours |
 | `app/data/session_store.py` | session persistence |
-| `tests/selftest.py`, `tests/uitest.py`, `tests/uitest_*.py` | the headless suite, the UI test entry point, and its 13 per-area modules |
+| `tests/selftest.py`, `tests/uitest.py`, `tests/uitest_*.py` | the headless suite, the UI test entry point, and its 14 per-area modules |
+| `config/themes/`, `config/colorramps/` | the shipped themes and colour ramps, as JSON data |
 | `carriers/` | the canonical carriers, reachable from the root as `datasets/` |
 | `datasets/` | your own fields, keyed by `n`; tick a file to use its columns |
 | `IDEAS.md` | considered, not scheduled |

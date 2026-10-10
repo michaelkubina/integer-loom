@@ -32,12 +32,17 @@ its rationale are never stated twice.
   never from a number typed into `setFixedWidth`. **If a label can grow, derive the
   width.**
 
-## 2. One palette, and it is dark
+## 2. One palette per theme, dark by default
 
-- Every colour is a token in `app/ui/window.py`. There are no colour literals in the chrome,
-  and the panel background is a single value used by every frame, popover, bar and
+- Every colour is a token in a JSON theme under `config/themes/`, read by
+  `app/ui/theme.py`. There are no colour literals in the chrome, and the panel
+  background is a single value per theme, used by every frame, popover, bar and
   overlay.
-- Text is always a light tint of the panel:
+- A theme is validated as it loads — structurally, and against the WCAG 2.1
+  contrast floors in `theme.py`; a theme that cannot be read fails at launch.
+  Four ship: `dark` (default), `light`, and `cb-dark`/`cb-light` for
+  colour-vision deficiencies.
+- Text is always a light tint of the panel. The default `dark` theme:
 
 | token | hex | on `UI_PANEL_BG` | used for |
 |---|---|---|---|

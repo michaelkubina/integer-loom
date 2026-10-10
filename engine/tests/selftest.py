@@ -715,9 +715,10 @@ def run(engine, data):
 
     # The colour ramp is a pure function of Omega, so it needs no GL.
     from app.ui.colors import omega_color_table as _OCT
+    from app.ui import theme
     om_i = np.asarray(data["Omega"], dtype=np.int64)
     z_max = int(om_i.max())
-    table = _OCT(z_max)
+    table = _OCT(z_max, theme.active_ramp())
     # Indexed Omega-1, one row per Omega value, equal arithmetic steps.
     # Turbo does not span 0..1 on every channel, so assert what actually
     # matters: every row distinct, opaque, and inside gamut.
@@ -734,6 +735,32 @@ def run(engine, data):
        "rows=%d unique=%d alpha>0=%s end-to-end-separation=%s"
        % (len(table), len(np.unique(np.round(table[:, :3], 6), axis=0)),
           (table[:, 3] > 0).all(), spread_ok))
+
+    # ---- the theme store is data that validates itself --------------------
+    # The loader refuses a theme that is broken or fails its contrast floors,
+    # so loading every shipped theme is the test that none of them regressed.
+    # Each must also name a ramp that exists, and every shipped ramp must
+    # build the Omega table the view draws.
+    from app.ui import theme as _theme
+    themes_ok = all(
+        _theme.get(n) and not _theme.contrast_failures(_theme.get(n))
+        for n in _theme.names())
+    named_ramp_ok = all(
+        t.colorramp in _theme.RAMPS for t in _theme.THEMES.values())
+    ramps_ok = True
+    hold_ramp = _theme.active_ramp().name
+    for name in _theme.ramps():
+        _theme.set_ramp(name)
+        tab = _OCT(z_max, _theme.active_ramp())
+        ramps_ok = (ramps_ok and tab.shape[1] == 4
+                    and (tab >= 0).all() and (tab <= 1).all()
+                    and (tab[:, 3] > 0).all())
+    _theme.set_ramp(hold_ramp)
+    ck("every shipped theme passes its contrast floors and names a real ramp",
+       themes_ok and named_ramp_ok and ramps_ok,
+       "themes=%d ramps=%d contrast-ok=%s named-ramp-ok=%s ramp-build-ok=%s"
+       % (len(_theme.names()), len(_theme.ramps()), themes_ok,
+          named_ramp_ok, ramps_ok))
 
     ck("markers pin the border to zero, and point size is a 5-step ramp",
        none_ok and steps_ok and rim_ok,
@@ -855,8 +882,21 @@ def run(engine, data):
        and padded_differs and padded_key == "omega"
        and engine.set_color_count(" Omega ") is False
        and engine.color_count_key() == "Omega",
-       "refused=%r accepted=%r padded-omega=%s"
-       % (refused, accepted, padded_differs))
+"refused=%r accepted=%r padded-omega=%s"
+        % (refused, accepted, padded_differs))
+    # The ramp is indexed by value-1, so the choice is wider than the two
+    # counts: any integer-valued field (encodes the same "level" idea) may be
+    # coloured, and its ramp's extent is its own maximum.
+    fields = engine.color_fields()
+    tau = engine.set_color_count("tau")
+    tau_max = engine.color_count_max()
+    back = engine.set_color_count("Omega")
+    ck("the ramp may colour by any integer-valued field, not only the two counts",
+       "Omega" in fields and "omega" in fields and "tau" in fields
+       and tau and tau_max == int(engine.data["tau"].max())
+       and back and engine.color_count_key() == "Omega",
+       "fields=%s colour-max=%d tau-max=%d"
+       % (fields, tau_max, int(engine.data["tau"].max())))
     engine.set_color_count("Omega")
 
     # ---- the search bar's help screen ------------------------------------

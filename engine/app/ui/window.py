@@ -79,6 +79,7 @@ from app.ui.canvas import (
     POINT_SIZE_STEPS,
     VolumeCanvas,
 )
+from app.ui import theme
 
 # One button per coordinate plane, plus the oblique default. This used to be
 # six compass faces (Top/Bottom/Left/Right/Fwd/Back), which is two views of
@@ -282,9 +283,46 @@ UI_FONT = "font-family:%s; font-size:%dpt;" % (UI_FONT_FAMILY, UI_FONT_PT)
 # A control is anything you can click, type into or scroll. Kept as a helper
 # because the border is the whole point: the fill of a checkbox or a spin box
 # is small, so the boundary is what makes it look interactive.
+UI_HOVER_BG = "#2b3a55"  # Legacy global for tests; updated by _sync_theme
+
 def _control(extra=""):
     return ("{ background:%s; border:1px solid %s; border-radius:3px; %s%s}"
             % (UI_FIELD_BG, UI_BORDER_INPUT, UI_FONT, extra))
+
+
+def _sync_theme(t):
+    """Update legacy global token variables from theme `t` for backwards compatibility.
+
+    Tests and rule_help read these module globals directly; this keeps them
+    in sync after a theme change without requiring those modules to import
+    the theme system.
+    """
+    global UI_PANEL_BG, UI_FIELD_BG, UI_HOVER_BG, UI_BORDER
+    global UI_BORDER_INPUT, UI_BORDER_FOCUS, UI_TEXT, UI_TEXT_STRONG
+    global UI_TEXT_DIM, UI_ACCENT, UI_OK, UI_ERR, UI_TEXT_DISABLED
+    global UI_DISABLED_FIELD_BG, UI_DISABLED_BG, UI_DISABLED_BORDER
+    global UI_QSS, OVERLAY_FRAME_QSS, OVERLAY_BUTTON_QSS, OVERLAY_TOGGLE_QSS
+    global POPOVER_QSS
+    UI_PANEL_BG = t.panel_bg
+    UI_FIELD_BG = t.field_bg
+    UI_HOVER_BG = t.hover_bg
+    UI_BORDER = t.border
+    UI_BORDER_INPUT = t.border_input
+    UI_BORDER_FOCUS = t.border_focus
+    UI_TEXT = t.text
+    UI_TEXT_STRONG = t.text_strong
+    UI_TEXT_DIM = t.text_dim
+    UI_ACCENT = t.accent
+    UI_OK = t.ok
+    UI_ERR = t.err
+    UI_TEXT_DISABLED = t.text_disabled
+    UI_DISABLED_FIELD_BG = t.disabled_field_bg
+    UI_DISABLED_BG = t.disabled_bg
+    UI_DISABLED_BORDER = t.disabled_border
+
+
+# Initial sync at import time
+_sync_theme(theme.active())
 
 
 # Applies to the window, so it cascades to every child including the widgets
@@ -524,6 +562,11 @@ class VolumeWindow(QMainWindow):
         self.engine = engine
         self.canvas = canvas if canvas is not None else VolumeCanvas(engine)
 
+        # The theme is settled before anything is built, so every widget is
+        # styled once rather than restyled after the fact. A session names one;
+        # an unknown or absent name falls back to the default.
+        self._apply_session_theme()
+
         self.setWindowTitle("Integer Loom")
         self.resize(1560, 900)
         # The authoritative stylesheet, set on the window so it cascades to
@@ -592,6 +635,36 @@ class VolumeWindow(QMainWindow):
         label, tip = VIEW_MODES[bool(self.canvas.is_fly)]
         self.mode_toggle.setText(label)
         self.mode_toggle.setToolTip(tip)
+
+    def _apply_session_theme(self):
+        """Adopt the theme and ramp the last session named, before any widget is
+        built. Never raises: a session is a convenience, not a dependency."""
+        from app.data.session_store import SessionManager
+        mgr = SessionManager(self)
+        doc = mgr.load()
+        mgr.restore_theme(doc)
+
+    def set_theme(self, name, ramp=None):
+        """Switch the theme at once: chrome, scene, series palette and session.
+
+        Runtime, not launch-time: a reader who cannot read the screen should not
+        have to restart to fix it. `ramp` overrides the theme's own colour ramp
+        when the bar's ramp box offers one. The scene repaints right here, so a
+        theme that takes effect is also a theme that is seen: without the
+        repaint the old Omega colours would stay until some unrelated control
+        called refresh.
+        """
+        t = theme.set_active(name)
+        theme.set_ramp(ramp if ramp in theme.RAMPS else None)
+        _sync_theme(t)
+        self.setStyleSheet(UI_QSS)
+        self.canvas.apply_theme(t)
+        self.canvas.set_ramp(theme.active_ramp())
+        self.engine.set_series_palette(t.series_palette, t.series_fallback)
+        self._sync_theme_controls()
+        self.canvas.repaint_colors(self.rule_edit.text())
+        self._save_session()
+        return t
 
     def _build_ui(self):
         """One pane: the canvas, with every control floating on top of it.
@@ -730,33 +803,36 @@ class VolumeWindow(QMainWindow):
             "Switching the view mode resets all three to the new preset's axes.",
             into=area)
 
-        # The middle area: the point cloud. The point size leads it, and the
-        # painting decisions follow.
+        # The middle area: how the point cloud looks. The theme and the ramp it
+        # is painted with lead, then the point size, then the two painting
+        # decisions -- display mode and which field the colour ramp encodes.
         area = self._begin_bar_area()
-        area.addWidget(self.size_cluster)
 
-        # Which count the colour ramp encodes. It was a checkbox above the Omega level
-        # picker and it is the one thing from that popover that survives: it
-        # paints and does not filter, so there is no rule that replaces it. It
-        # sits with the display modes below, which are the other two painting
-        # decisions, so it is built before the cluster that holds all three.
-        self.color_count_cb = QCheckBox("Colour by distinct primes (omega)")
-        self.color_count_cb.setToolTip(
-            "Which prime-factor count the colour ramp encodes.\n\n"
-            "Unchecked (the default) colours by Omega, the total number of prime "
-            "factors counting repeats: 8 = 2^3, 12 = 2^2*3 and 30 = 2*3*5 are all "
-            "Omega 3 and share one colour, and so do any three factors however "
-            "they are arranged.\n\n"
-            "Checked colours by omega, the number of distinct primes, which "
-            "separates those three into 1, 2 and 3 -- at the cost of collapsing "
-            "8 = 2^3 and 4 = 2^2 onto one colour instead, since both have a "
-            "single distinct prime.\n\n"
-            "It changes the painting only: the rule field and the z axis are "
-            "untouched. In the Separation view the z axis is Omega, so height "
-            "and colour can show different counts there."
-        )
-        self.color_count_cb.setChecked(False)
-        self.color_count_cb.toggled.connect(self._on_color_count)
+        # Theme and colour ramp, two short boxes in one cluster. The theme owns
+        # a ramp, and the ramp box overrides it for this session only. Both
+        # repaint the open scene at once via set_theme.
+        self.theme_combo = self._make_field_combo(
+            theme.names(),
+            current=theme.active().name,
+            width=90,
+            tooltip="The colour theme: window chrome and scene in one palette. %s." % ", ".join(theme.names()),
+            on_change=self._on_theme_pick)
+        themeq = QLabel("Theme")
+        themeq.setToolTip(self.theme_combo.toolTip())
+        self.ramp_combo = self._make_field_combo(
+            theme.ramps(),
+            current=theme.active_ramp().name,
+            width=84,
+            tooltip="The colour ramp the point cloud is painted with, overriding the theme's own for this session. %s." % ", ".join(theme.ramps()),
+            on_change=self._on_ramp_pick)
+        rampq = QLabel("Ramp")
+        rampq.setToolTip(self.ramp_combo.toolTip())
+        self.appearance_cluster = self._add_bar_cluster(
+            [themeq, self.theme_combo, rampq, self.ramp_combo],
+            "The colour theme and, overriding it for this session, the colour "
+            "ramp the point cloud is painted with.",
+            into=area)
+        area.addWidget(self.size_cluster)
 
         # Display Mode. There are exactly two renderings of ONE filter now, so
         # these radios say what each one does with it rather than naming an
@@ -779,7 +855,7 @@ class VolumeWindow(QMainWindow):
         display_group.addButton(self.mode_showhide)
         display_group.addButton(self.mode_highlight)
         self.display_cluster = self._add_bar_cluster(
-            [self.mode_showhide, self.mode_highlight, self.color_count_cb],
+            [self.mode_showhide, self.mode_highlight],
             "How the points are painted. Focus shows the reduced set normally "
             "and turns the highlighted points white; Context fades the reduced "
             "set and lets them shine. What is selected comes from the rule "
@@ -787,6 +863,31 @@ class VolumeWindow(QMainWindow):
             into=area)
         self.mode_showhide.toggled.connect(self._on_display_mode)
         self.mode_highlight.toggled.connect(self._on_display_mode)
+
+        # Colour by: which integer-valued field the colour ramp encodes. It was
+        # a checkbox that only knew the two prime-factor counts, but the ramp is
+        # indexed by value-1 (canvas _sync_channel_markers), so the requirement
+        # is a whole-numbered column and the choice is wider; the engine owns
+        # the field list the same way it owns the axis pickers'.
+        self.colour_combo = self._make_field_combo(
+            self.engine.color_fields(),
+            current=self.engine.color_count_key(),
+            width=84,
+            tooltip=("The field the colour ramp encodes. Omega is the total number of "
+                     "prime factors counting repeats: 8 = 2^3, 12 = 2^2*3 and 30 = "
+                     "2*3*5 are all Omega 3 and share one colour. omega is the number "
+                     "of distinct primes, separating those three into 1, 2 and 3. Any "
+                     "integer-valued field may be used, since the ramp is indexed by "
+                     "value-1. It changes the painting only: the rule field and the z "
+                     "axis are untouched; in the Separation view the z axis is Omega, "
+                     "so height and colour can show different fields there."),
+            on_change=self._on_colour_pick)
+        self.colour_cluster = self._add_bar_cluster(
+            [QLabel("Colour by"), self.colour_combo],
+            "Which field the colour ramp encodes. Paints only: the rule field "
+            "and the z axis are untouched (though in the Separation view the z "
+            "axis is Omega, so height and colour can differ there).",
+            into=area)
 
         # The right area: the camera. The mode toggle and the view snaps.
         area = self._begin_bar_area()
@@ -1076,6 +1177,32 @@ class VolumeWindow(QMainWindow):
             cluster.setToolTip(tooltip)
         (into if into is not None else self._bar_tools_layout).addWidget(cluster)
         return cluster
+
+    def _make_field_combo(self, items, current, width, tooltip, on_change, include_preset=False):
+        """Create a standardised QComboBox for field selection.
+
+        `items` is an iterable of (display_text, data_value) or just values.
+        `current` is the data value to select initially.
+        `width` is the fixed pixel width.
+        `tooltip` is the hover text.
+        `on_change` is the slot connected to currentIndexChanged.
+        `include_preset` adds a "preset" item with data=None at the top.
+        """
+        combo = QComboBox()
+        if include_preset:
+            combo.addItem("preset", None)
+        for item in items:
+            if isinstance(item, tuple):
+                combo.addItem(item[0], item[1])
+            else:
+                combo.addItem(item, item)
+        idx = combo.findData(current)
+        if idx >= 0:
+            combo.setCurrentIndex(idx)
+        combo.setFixedWidth(width)
+        combo.setToolTip(tooltip)
+        combo.currentIndexChanged.connect(on_change)
+        return combo
 
     def _begin_bar_area(self):
         """Start the next of the bar's three areas and return its layout.
@@ -1547,7 +1674,6 @@ class VolumeWindow(QMainWindow):
         down with it.
         """
         from app.data.screenshot import compose_quad, hex_rgb, save_png
-        from app.ui.canvas import VIEW_BG
 
         self._close_popover()
         quad = mode == "quad"
@@ -1565,7 +1691,7 @@ class VolumeWindow(QMainWindow):
                     if name == "Default":
                         continue
                     panels.append(self.canvas.render_view(az, elev))
-                image = compose_quad(panels, gap_color=hex_rgb(VIEW_BG))
+                image = compose_quad(panels, gap_color=hex_rgb(theme.active().view_bg))
             else:
                 image = self.canvas.render_frame()
             save_png(path, image)
@@ -1623,48 +1749,10 @@ class VolumeWindow(QMainWindow):
         must still leave a window that opens. Nothing here may raise, and nothing
         half-applies.
         """
-        from app.data.session_store import load_session
-
-        doc = load_session()
-        if not doc:
-            return False
-        engine = self.engine
-        try:
-            saved_carrier = doc.get("carrier") or doc.get("dataset")
-            if saved_carrier and self.carrier_path and \
-                    Path(saved_carrier).name != Path(self.carrier_path).name:
-                # The saved query was written against a different carrier, whose
-                # columns may not mean the same thing there. Applying it would
-                # make the rule bar a query about numbers not on screen.
-                return False
-            if "color_count" in doc:
-                engine.set_color_count(doc["color_count"])
-                self.color_count_cb.blockSignals(True)
-                self.color_count_cb.setChecked(engine.color_count_key() == "omega")
-                self.color_count_cb.blockSignals(False)
-            if "preset_idx" in doc:
-                engine.set_preset(int(doc["preset_idx"]))
-            if doc.get("highlight"):
-                engine.set_highlight_mode(True)
-        except Exception:
-            return False
-        for i, btn in enumerate(self.mode_buttons):
-            btn.setChecked(i == engine.preset_idx)
-        self.mode_highlight.setChecked(engine.highlight_mode)
-        # The rule is checked against the engine BEFORE the datasets go
-        # back in, so a session that names a field from a file which has since
-        # been deleted is refused whole rather than restored as a rule that
-        # cannot parse. Re-apply the files, then re-check the rule: the two
-        # orderings are not equivalent, and only the second one is correct.
-        self._apply_session_datasets(doc.get("datasets") or doc.get("userdata") or [])
-        text = doc.get("rule_text") or ""
-        if text and engine.evaluate_rule(text) is None:
-            self._set_rule_status("invalid rule", False)
-            return False
-        if text:
-            self.rule_edit.setText(text)
-        self._refresh_focus()
-        return True
+        from app.data.session_store import SessionManager
+        mgr = SessionManager(self)
+        doc = mgr.load()
+        return mgr.restore_state(doc)
 
     def _apply_session_datasets(self, names):
         """Re-apply the datasets the last session had applied.
@@ -1679,18 +1767,8 @@ class VolumeWindow(QMainWindow):
 
     def _save_session(self):
         """Record the query and view state. Never raises; a session is a nicety."""
-        try:
-            from app.data.session_store import save_session
-            save_session(self.engine, {
-                "carrier": self.carrier_path or "",
-                # Which datasets were applied. The files are found by scanning
-                # the folder, so without this a session that had three columns
-                # loaded came back with none -- the same loss a series used to
-                # suffer.
-                "datasets": list(self.engine.dataset_names()),
-            })
-        except Exception:
-            pass
+        from app.data.session_store import SessionManager
+        SessionManager(self).save()
 
     def _on_rule_help(self):
         """Open the help for the bar, from rule_help's dark dialog."""
@@ -2846,9 +2924,7 @@ class VolumeWindow(QMainWindow):
         # Signals blocked: the engine value was just set from the carried state,
         # so letting the toggle fire would repaint a second time for nothing.
         # Set before _refresh_focus, which paints once with the right ramp.
-        self.color_count_cb.blockSignals(True)
-        self.color_count_cb.setChecked(self.engine.color_count == "omega")
-        self.color_count_cb.blockSignals(False)
+        self._sync_theme_controls()
         for i, btn in enumerate(self.mode_buttons):
             btn.setChecked(i == self.engine.preset_idx)
         self._refresh_focus()
@@ -2900,18 +2976,44 @@ class VolumeWindow(QMainWindow):
         except Exception as exc:
             self.series_status.setText("Reload failed: %s" % exc)
 
-    def _on_color_count(self, on):
-        """Repaint with the other prime-factor count.
+    def _on_theme_pick(self, _idx):
+        """Switch the theme from the bar's box, repainting the scene at once."""
+        name = self.theme_combo.currentData()
+        if name:
+            self.set_theme(name)
 
-        Deliberately not routed through _refresh_focus. The engine's rule epoch
-        is untouched by a colour change, so the focus is already correct; going
-        through the filter path would recompute every cached mask and republish
-        a query that reads identically, and a control that appears to filter
-        when it does not is the sort of thing that makes a UI untrustworthy.
-        The camera is left alone too, since nothing about the view changed.
+    def _on_ramp_pick(self, _idx):
+        """Override the active theme's ramp from the bar's box for this session."""
+        name = self.ramp_combo.currentData()
+        if name:
+            self.set_theme(theme.active().name, ramp=name)
+
+    def _on_colour_pick(self, _idx):
+        """Repaint with the field the colour ramp was told to encode.
+
+        Deliberately not routed through _refresh_focus (see the engine's
+        set_color_count): a colour change leaves the rule epoch alone, so
+        recomputing the focus would throw cached masks away for a change that
+        cannot move them. The camera is left alone too, since nothing about the
+        view changed.
         """
-        self.engine.set_color_count("omega" if on else "Omega")
+        key = self.colour_combo.currentData()
+        if key and key != self.engine.color_count_key():
+            self.engine.set_color_count(key)
         self.canvas.repaint_colors(self.rule_edit.text())
+
+    def _sync_theme_controls(self):
+        """Point the bar's theme, ramp and colour-by boxes at what is in use."""
+        for combo, want in ((self.theme_combo, theme.active().name),
+                            (self.ramp_combo, theme.active_ramp().name),
+                            (self.colour_combo,
+                             self.engine.color_count_key())):
+            idx = combo.findData(want)
+            if idx < 0 or idx == combo.currentIndex():
+                continue
+            combo.blockSignals(True)
+            combo.setCurrentIndex(idx)
+            combo.blockSignals(False)
 
     def _apply_preset(self, idx):
         """Switch to a view preset, ignoring out-of-range indices."""

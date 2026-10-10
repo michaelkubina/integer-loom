@@ -17,7 +17,7 @@ from PySide6.QtGui import QImage
 
 
 def hex_rgb(text):
-    """(r, g, b) for a "#rrggbb" colour, the form canvas.VIEW_BG is declared in."""
+    """(r, g, b) for a "#rrggbb" colour, the form theme view_bg is written in."""
     digits = str(text).lstrip("#")
     if len(digits) != 6:
         raise ValueError("not a #rrggbb colour: %r" % (text,))

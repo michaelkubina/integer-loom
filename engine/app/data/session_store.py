@@ -224,5 +224,5 @@ class SessionManager:
 
     def _apply_session_datasets(self, names):
         wanted = {str(n) for n in names}
-        for name, row in list(self.window.dat_rows.items()):
+        for name, row in list(self.window.sidebar.dat_rows.items()):
             row["cbox"].setChecked(name in wanted)

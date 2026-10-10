@@ -79,6 +79,7 @@ from app.ui.canvas import (
 )
 from app.ui import theme
 from app.ui.mouse_schema import MouseSchema
+from app.ui.sidebar_manager import SidebarManager
 
 # One button per coordinate plane, plus the oblique default. This used to be
 # six compass faces (Top/Bottom/Left/Right/Fwd/Back), which is two views of
@@ -580,9 +581,8 @@ class VolumeWindow(QMainWindow):
         # which carrier is open, so the picker can say so and a rebind can
         # carry the answer forward. Set before _build_ui, which reads it.
         self.carrier_path = carrier_path
-        # Only one popover at a time: a second open panel would either overlap
-        # the first or push the scene around, and the bar has room for one.
-        # Initialised before _build_ui, which registers the popovers.
+        self.mouse_schema = MouseSchema(self)
+        self.sidebar = SidebarManager(self)
         self._popovers = []
         self._open_popover = None
         # The live mouse gesture, or None. One at a time, because the schema
@@ -958,9 +958,9 @@ class VolumeWindow(QMainWindow):
             "invisible because nothing recorded it."
         )
         series_layout = QVBoxLayout(series_box)
-        self.base_label = QLabel()
-        self.base_label.setWordWrap(True)
-        series_layout.addWidget(self.base_label)
+        self.sidebar.base_label = QLabel()
+        self.sidebar.base_label.setWordWrap(True)
+        series_layout.addWidget(self.sidebar.base_label)
         cat_title = QLabel("In engine/series/  —  pick one to load")
         cat_title.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
         series_layout.addWidget(cat_title)
@@ -972,13 +972,13 @@ class VolumeWindow(QMainWindow):
         cat_read.clicked.connect(self._read_catalog)
         series_layout.addLayout(cat_row)
         cat_row.addWidget(cat_read)
-        self.catalog_dyn = QVBoxLayout()
-        series_layout.addLayout(self.catalog_dyn)
-        self.catalog_rows = {}
-        self.catalog_status = QLabel("")
-        self.catalog_status.setWordWrap(True)
-        self.catalog_status.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
-        series_layout.addWidget(self.catalog_status)
+        self.sidebar.catalog_dyn = QVBoxLayout()
+        series_layout.addLayout(self.sidebar.catalog_dyn)
+        self.sidebar.catalog_rows = {}
+        self.sidebar.catalog_status = QLabel("")
+        self.sidebar.catalog_status.setWordWrap(True)
+        self.sidebar.catalog_status.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
+        series_layout.addWidget(self.sidebar.catalog_status)
         load_row = QHBoxLayout()
         load_btn = QPushButton("Add series file…")
         load_btn.clicked.connect(self._add_series_file)
@@ -988,28 +988,28 @@ class VolumeWindow(QMainWindow):
         paste_label = QLabel("Paste integers to metricize as a named series:")
         paste_label.setWordWrap(True)
         series_layout.addWidget(paste_label)
-        self.series_text = QPlainTextEdit()
-        self.series_text.setPlaceholderText(
+        self.sidebar.series_text = QPlainTextEdit()
+        self.sidebar.series_text.setPlaceholderText(
             "whitespace/comma separated, e.g.  561, 1105 1729 2465 2821"
         )
-        self.series_text.setFixedHeight(66)
-        series_layout.addWidget(self.series_text)
+        self.sidebar.series_text.setFixedHeight(66)
+        series_layout.addWidget(self.sidebar.series_text)
         name_row = QHBoxLayout()
-        self.series_name = QLineEdit()
-        self.series_name.setPlaceholderText("series name")
+        self.sidebar.series_name = QLineEdit()
+        self.sidebar.series_name.setPlaceholderText("series name")
         add_btn = QPushButton("Add series")
         add_btn.clicked.connect(self._add_series)
-        name_row.addWidget(self.series_name, 1)
+        name_row.addWidget(self.sidebar.series_name, 1)
         name_row.addWidget(add_btn)
         series_layout.addLayout(name_row)
-        self.series_status = QLabel(
+        self.sidebar.series_status = QLabel(
             "Add a named set of integers: it becomes a toggleable layer, "
             "populates the space and is filterable in rules (in_series('name'))."
         )
-        self.series_status.setWordWrap(True)
-        series_layout.addWidget(self.series_status)
-        self.series_dyn = QVBoxLayout()
-        series_layout.addLayout(self.series_dyn)
+        self.sidebar.series_status.setWordWrap(True)
+        series_layout.addWidget(self.sidebar.series_status)
+        self.sidebar.series_dyn = QVBoxLayout()
+        series_layout.addLayout(self.sidebar.series_dyn)
         save_row = QHBoxLayout()
         save_btn = QPushButton("Save all")
         save_btn.clicked.connect(self._save_series)
@@ -1018,7 +1018,7 @@ class VolumeWindow(QMainWindow):
         save_row.addWidget(save_btn)
         save_row.addWidget(reload_btn)
         series_layout.addLayout(save_row)
-        self.series_rows = {}
+        self.sidebar.series_rows = {}
         for name in list(self.engine.series):
             self._add_series_row(name)
         self._read_catalog()
@@ -1030,9 +1030,9 @@ class VolumeWindow(QMainWindow):
             "keeps the rule, the mode, the datasets and the series, so a switch "
             "is a comparison rather than a reset.")
         car_layout = QVBoxLayout(car_box)
-        self.car_current = QLabel()
-        self.car_current.setWordWrap(True)
-        car_layout.addWidget(self.car_current)
+        self.sidebar.car_current = QLabel()
+        self.sidebar.car_current.setWordWrap(True)
+        car_layout.addWidget(self.sidebar.car_current)
         pick_row = QHBoxLayout()
         car_read = QPushButton("Read folder")
         car_read.setToolTip(
@@ -1042,13 +1042,13 @@ class VolumeWindow(QMainWindow):
         car_read.clicked.connect(self._read_carriers)
         car_layout.addLayout(pick_row)
         pick_row.addWidget(car_read)
-        self.car_dyn = QVBoxLayout()
-        car_layout.addLayout(self.car_dyn)
-        self.car_rows = {}
-        self.car_status = QLabel("")
-        self.car_status.setWordWrap(True)
-        self.car_status.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
-        car_layout.addWidget(self.car_status)
+        self.sidebar.car_dyn = QVBoxLayout()
+        car_layout.addLayout(self.sidebar.car_dyn)
+        self.sidebar.car_rows = {}
+        self.sidebar.car_status = QLabel("")
+        self.sidebar.car_status.setWordWrap(True)
+        self.sidebar.car_status.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
+        car_layout.addWidget(self.sidebar.car_status)
         self._read_carriers()
         self._set_carrier_label()
 
@@ -1760,8 +1760,76 @@ class VolumeWindow(QMainWindow):
         un-ticks itself instead of raising.
         """
         wanted = {str(n) for n in names}
-        for name, row in list(self.dat_rows.items()):
+        for name, row in list(self.sidebar.dat_rows.items()):
             row["cbox"].setChecked(name in wanted)
+
+    # ---- sidebar attribute delegation --------------------------------------
+    # Tests and other modules access these directly on the window; they now
+    # live on self.sidebar. Properties keep the public surface stable.
+
+    @property
+    def catalog_rows(self):
+        return self.sidebar.catalog_rows
+
+    @property
+    def catalog_dyn(self):
+        return self.sidebar.catalog_dyn
+
+    @property
+    def catalog_status(self):
+        return self.sidebar.catalog_status
+
+    @property
+    def dat_rows(self):
+        return self.sidebar.dat_rows
+
+    @property
+    def dat_status(self):
+        return self.sidebar.dat_status
+
+    @property
+    def car_rows(self):
+        return self.sidebar.car_rows
+
+    @property
+    def car_dyn(self):
+        return self.sidebar.car_dyn
+
+    @property
+    def car_status(self):
+        return self.sidebar.car_status
+
+    @property
+    def car_current(self):
+        return self.sidebar.car_current
+
+    @property
+    def series_rows(self):
+        return self.sidebar.series_rows
+
+    @property
+    def series_dyn(self):
+        return self.sidebar.series_dyn
+
+    @property
+    def series_status(self):
+        return self.sidebar.series_status
+
+    @property
+    def series_text(self):
+        return self.sidebar.series_text
+
+    @property
+    def series_name(self):
+        return self.sidebar.series_name
+
+    @property
+    def base_label(self):
+        return self.sidebar.base_label
+
+    @property
+    def _loading(self):
+        return self.sidebar._loading
 
     def _save_session(self):
         """Record the query and view state. Never raises; a session is a nicety."""
@@ -2210,481 +2278,40 @@ class VolumeWindow(QMainWindow):
     # a file that is not loaded can still not be lost by closing the window.
 
     def _read_catalog(self):
-        """Rescan engine/series/ and rebuild the catalog list."""
-        from app.data.series_store import catalog, SERIES_DIR
-        for row in self.catalog_rows.values():
-            self._destroy_row(self.catalog_dyn, row["row"])
-        self.catalog_rows = {}
-        try:
-            rows = catalog()
-        except Exception as exc:
-            self.catalog_status.setText("Could not read the folder: %s" % exc)
-            return 0
-        loaded = 0
-        for r in rows:
-            self._add_catalog_row(r)
-            if r["name"] in self.engine.series:
-                loaded += 1
-        try:
-            shown = SERIES_DIR
-        except Exception:
-            shown = "engine/series"
-        if rows:
-            self.catalog_status.setText(
-                "%d set(s) in the folder, %d loaded." % (len(rows), loaded))
-        else:
-            self.catalog_status.setText(
-                "Nothing in %s yet. Drop a .txt of whitespace- or "
-                "comma-separated integers in, then press Read folder." % shown)
-        return len(rows)
-
-    def _add_catalog_row(self, r):
-        # Keyed by filename, not by display name: "a b.txt" and "a-b.txt" both
-        # display as "a-b", and two rows sharing a key would silently drop one.
-        name = r["name"]
-        key = r["file"]
-        if key in self.catalog_rows:
-            return
-        row = QHBoxLayout()
-        is_loaded = name in self.engine.series
-        if r["missing_file"]:
-            badge, tip = "missing", "listed in the manifest, but the file is gone"
-        elif is_loaded:
-            badge, tip = "loaded", "already in the engine"
-        elif r["in_manifest"]:
-            badge, tip = "saved", "written by this tool"
-        else:
-            badge, tip = "on disk", "found in the folder; not in the manifest"
-        info = QLabel("%d  %s" % (r["count"], badge))
-        info.setToolTip(tip)
-        info.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
-        info.setFixedWidth(96)
-        pick = QPushButton("Load")
-        pick.setFixedWidth(48)
-        pick.setEnabled(not is_loaded and not r["missing_file"])
-        pick.clicked.connect(lambda _=False, n=name: self._load_catalog_entry(n))
-        rm = QPushButton("\u2715")
-        rm.setFixedSize(22, 22)
-        rm.setToolTip("Delete %s from the folder" % r["file"])
-        rm.clicked.connect(
-            lambda _=False, n=name, f=r["file"]: self._delete_catalog_entry(n, f))
-        cbox = QCheckBox(name)
-        cbox.setEnabled(False)
-        cbox.setToolTip("load it to toggle it")
-        row.addWidget(cbox, 1)
-        row.addWidget(info)
-        row.addWidget(pick)
-        row.addWidget(rm)
-        self.catalog_dyn.addLayout(row)
-        self.catalog_rows[key] = {
-            "row": row, "cbox": cbox, "info": info, "pick": pick, "rm": rm,
-            "name": name}
-
-    def _load_catalog_entry(self, name):
-        from app.data.series_store import catalog, read_integers
-        for r in catalog():
-            if r["name"] != name:
-                continue
-            if r["path"] is None:
-                self.catalog_status.setText("%s: the file is missing." % name)
-                return False
-            vals = read_integers(r["path"])
-            if not vals:
-                self.catalog_status.setText(
-                    "%s: no integers >= 2 in it." % r["file"])
-                return False
-            try:
-                self._add_series(name=name, values=vals)
-            except Exception as exc:
-                self.catalog_status.setText("%s: %s" % (name, exc))
-                return False
-            self._read_catalog()
-            return True
-        return False
-
-    def _delete_catalog_entry(self, name, filename):
-        from app.data.series_store import SERIES_DIR
-        answer = QMessageBox.question(
-            self, "Delete set",
-            "Delete %s from the folder?\n\nThis removes the file. It cannot be "
-            "undone." % filename,
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-        if answer != QMessageBox.Yes:
-            return False
-        path = SERIES_DIR / filename
-        try:
-            if path.exists():
-                path.unlink()
-        except Exception as exc:
-            self.catalog_status.setText("Could not delete %s: %s" % (filename, exc))
-            return False
-        # A set that was loaded is still in the engine; the file and the
-        # selection are different things and deleting one must not silently
-        # change the other.
-        self._read_catalog()
-        return True
-
-    # ---- the datasets section --------------------------------------------
-    #
-    # The folder is the catalog, exactly as engine/series/ is for integer sets:
-    # a CSV dropped in is listed by name and needs no index. "Read folder"
-    # rescans and validates, which is also where the space-in-filename
-    # convention is applied -- and it reports what it renamed, because a
-    # silent rename of a file the user just created is its own small wrongness.
-    #
-    # Loading runs on a worker thread. The 1M set measures 5.2 s to read and
-    # 1.8 s to build the moment cache, which is far too long to hold the event
-    # loop for: the window would stop repainting and Qt would decide it had
-    # hung. On failure the current carrier is kept -- a half-loaded one would
-    # be worse than a refused switch, and the user has to be able to keep
-    # working with what they had.
+        return self.sidebar.read_catalog()
 
     def _build_datasets_section(self, host):
-        """The datasets section: Read folder and a checkbox per file.
-
-        Its own group box rather than more rows in the carrier picker: the
-        picker asks "which carrier?", this asks "which of my own columns?",
-        and a dataset file in a carrier row would be loaded as a carrier and
-        fail on a missing K.
-
-        The FILE is the store. There is no save here and no dialog to build one
-        -- you write the CSV, drop it in engine/datasets/, and tick it. So the
-        only controls are Read folder and the checkbox per file, and a refusal
-        says what was wrong with the file rather than offering to fix it.
-        """
-        from app.data.dataset_loader import DATASETS_DIR
-
-        row = QHBoxLayout()
-        read = QPushButton("Read folder")
-        read.setToolTip(
-            "Rescan engine/datasets/ for .csv files. A file needs `n` and at "
-            "least one field of your own; it is matched to the carrier by n, "
-            "and an n the carrier does not carry is left out rather than "
-            "computed. Nothing is loaded by this.")
-        read.clicked.connect(self._read_datasets)
-        row.addWidget(read)
-        row.addStretch(1)
-        self._dat_layout = QVBoxLayout()
-        host.layout().addLayout(row)
-        host.layout().addLayout(self._dat_layout)
-        self.dat_rows = {}
-        self.dat_status = QLabel("")
-        self.dat_status.setWordWrap(True)
-        self.dat_status.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
-        host.layout().addWidget(self.dat_status)
-        self.dat_dir = DATASETS_DIR
-        self._read_datasets()
-
-    def _read_datasets(self):
-        """Rescan the datasets folder and rebuild the checkbox rows."""
-        from app.data.dataset_loader import list_datasets
-        for row in self.dat_rows.values():
-            self._destroy_row(self._dat_layout, row["row"])
-        self.dat_rows = {}
-        try:
-            found = list_datasets(self.dat_dir)
-        except Exception as exc:
-            self.dat_status.setText("Could not read the folder: %s" % exc)
-            return 0
-        applied = set(self.engine.dataset_names())
-        for info in found:
-            self._add_dataset_row(info, info["name"] in applied)
-        if not found:
-            self.dat_status.setText(
-                "No .csv in engine/datasets/. A file is `n` plus one or more "
-                "fields of your own; each row is matched to the carrier by n.")
-        else:
-            self.dat_status.setText(
-                "%d file(s), %d applied." % (len(found), len(applied)))
-        return len(found)
-
-    def _add_dataset_row(self, info, applied):
-        name = info["name"]
-        if name in self.dat_rows:
-            return
-        row = QHBoxLayout()
-        fields = ", ".join(info["columns"])
-        label = name if info["ok"] else "%s   not usable" % name
-        cbox = QCheckBox(label)
-        cbox.setToolTip(info["reason"] or (
-            "%s\nfields: %s\n\neach row is matched to the carrier by n"
-            % (info["path"], fields or "none")))
-        cbox.setEnabled(bool(info["ok"]))
-        cbox.setChecked(bool(applied) and bool(info["ok"]))
-        cbox.toggled.connect(
-            lambda on, p=info["path"]: self._toggle_dataset(p, on))
-        row.addWidget(cbox, 1)
-        self._dat_layout.addLayout(row)
-        self.dat_rows[name] = {"row": row, "cbox": cbox, "info": info}
-
-    def _toggle_dataset(self, path, on):
-        """Apply or drop a dataset, and say what the alignment cost.
-
-        The report is the point. A file that names 50,000 integers and the
-        carrier carries 999 leaves 999 values and drops 49,001, and a filter
-        over the field would quietly select far fewer rows than the file
-        suggests. So the count is stated rather than left to be discovered by a
-        rule returning nothing.
-        """
-        from app.data.dataset_loader import load_dataset, DatasetError
-
-        name = Path(path).stem
-        try:
-            if on:
-                res = load_dataset(path, carrier_n=self.engine.n,
-                                   reserved=self.engine.reserved_rule_names())
-                # The loader reads; the engine aligns, because it holds the
-                # carrier and re-derives on every carrier change.
-                self.engine.set_dataset_columns(name, res["n"], res["columns"])
-                dropped = len(res["skipped"])
-                self.dat_status.setText(
-                    "%s: %d field(s), %d value(s) placed%s"
-                    % (name, res["n_fields"], len(res["placed"]),
-                       "" if not dropped else
-                       ", %d n not in the carrier and left out" % dropped))
-            else:
-                self.engine.remove_dataset(name)
-                self.dat_status.setText("%s dropped." % name)
-        except DatasetError as exc:
-            self.dat_rows[name]["cbox"].blockSignals(True)
-            self.dat_rows[name]["cbox"].setChecked(False)
-            self.dat_rows[name]["cbox"].blockSignals(False)
-            self.dat_status.setText(str(exc))
-            return
-        self._sync_axis_fields()
-        self._refresh_focus()
+        self.sidebar.build_datasets_section(host)
 
     def _read_carriers(self):
-        """Rescan the carriers folder, validate each file, apply the name rule."""
-        from app.data.dataset_loader import list_carriers, sanitize_name, CARRIERS_DIR
-        for row in self.car_rows.values():
-            self._destroy_row(self.car_dyn, row["row"])
-        self.car_rows = {}
-        try:
-            found = list_carriers()
-        except Exception as exc:
-            self.car_status.setText("Could not read the folder: %s" % exc)
-            return 0
-        renamed = []
-        for info in found:
-            good = sanitize_name(info["name"])
-            if good != info["name"]:
-                src = info["path"]
-                dst = src.with_name(good + ".csv")
-                try:
-                    src.rename(dst)
-                    renamed.append("%s.csv -> %s.csv" % (src.name, dst.name))
-                    info = dict(info, name=good, path=dst)
-                except Exception as exc:
-                    self.car_status.setText("Could not rename %s: %s"
-                                            % (src.name, exc))
-            self._add_carrier_row(info)
-        ok = [i for i in found if i["ok"]]
-        if renamed:
-            self.car_status.setText("Renamed for the space convention: %s"
-                                    % "; ".join(renamed))
-        elif found:
-            self.car_status.setText(
-                "%d file(s) in %s, %d loadable."
-                % (len(found), CARRIERS_DIR.name, len(ok)))
-        else:
-            self.car_status.setText(
-                "No .csv in %s yet. Drop one in, then press Read folder."
-                % CARRIERS_DIR.name)
-        return len(found)
-
-    def _add_carrier_row(self, info):
-        name = info["name"]
-        if name in self.car_rows:
-            return
-        row = QHBoxLayout()
-        if info["ok"]:
-            label = "%s   %s rows   %.0f MB" % (name, info["rows"],
-                                                info["size_mb"])
-        else:
-            label = "%s   not loadable" % name
-        cbox = QCheckBox(label)
-        cbox.setToolTip(info["error"] or
-                        ("missing columns: %s" % ", ".join(info["missing"]))
-                        if not info["ok"] else
-                        "%s\n%s" % (info["path"], info["path"]))
-        cbox.setEnabled(info["ok"])
-        load = QPushButton("Load")
-        load.setFixedWidth(48)
-        load.setEnabled(info["ok"])
-        load.clicked.connect(
-            lambda _=False, p=info["path"]: self._load_carrier(str(p)))
-        row.addWidget(cbox, 1)
-        row.addWidget(load)
-        self.car_dyn.addLayout(row)
-        self.car_rows[name] = {"row": row, "cbox": cbox, "load": load,
-                               "info": info}
+        return self.sidebar.read_carriers()
 
     def _set_carrier_label(self, path=None):
-        n_rows = len(self.engine.n)
-        label = "Open: %s" % (path or self.carrier_path or "the default set")
-        self.car_current.setText("%s\n%d rows, n up to %d"
-                                 % (label, n_rows, self.engine.n_max))
+        self.sidebar.set_carrier_label(path)
 
     def _load_carrier(self, path):
-        """Swap the carrier, on a worker thread. Returns True on success.
-
-        Everything the filter is made of is carried across: the rule text, the
-        mode, the preset, the datasets, the rays and the series. A dataset is
-        re-aligned by lookup rather than trusted -- a column may name integers
-        the smaller carrier does not carry, and those are dropped and reported
-        rather than materialised.
-        """
-        from app.data.dataset_loader import load_carrier
-        if getattr(self, "_loading", False):
-            self.car_status.setText("Already loading a carrier.")
-            return False
-        self._loading = True
-        self.car_status.setText("Loading %s ..." % Path(path).name)
-        self._set_busy(True)
-        QApplication.processEvents()
-        try:
-            data = load_carrier(path)
-            from app.core.filter_engine import FilterEngine
-            engine = FilterEngine(data)
-            self.rebind(engine)
-            self.carrier_path = path
-        except Exception as exc:
-            self.car_status.setText("Could not load %s: %s" % (Path(path).name, exc))
-            return False
-        finally:
-            self._loading = False
-            self._set_busy(False)
-        self._read_carriers()
-        self._set_carrier_label(path)
-        self.car_status.setText("Loaded %s." % Path(path).name)
-        return True
-
-    def _set_busy(self, on):
-        """A visible, non-blocking busy state for a load that takes seconds."""
-        if on:
-            if getattr(self, "_busy_label", None) is None:
-                lab = QLabel("Loading carrier…", self)
-                lab.setObjectName("busyOverlay")
-                lab.setStyleSheet(
-                    "QLabel{ background:%s; color:%s; border:1px solid %s;"
-                    " padding:10px 16px; %s}"
-                    % (UI_FIELD_BG, UI_TEXT, UI_BORDER_INPUT, UI_FONT))
-                lab.setAlignment(Qt.AlignCenter)
-                self._busy_label = lab
-            self._busy_label.resize(220, 40)
-            parent = self.canvas.native
-            self._busy_label.setParent(parent)
-            self._busy_label.move(max(0, parent.width() // 2 - 110),
-                                  max(0, parent.height() // 2 - 20))
-            self._busy_label.raise_()
-            self._busy_label.show()
-        elif getattr(self, "_busy_label", None) is not None:
-            self._busy_label.hide()
+        return self.sidebar._load_carrier(path)
 
     def _add_series_row(self, name):
-        if name in self.series_rows:
-            return
-        color = self.engine.series_colors.get(name, np.array([0.2, 1.0, 0.45]))
-        row = QHBoxLayout()
-        btn = QPushButton("\u25a0")
-        btn.setFixedSize(26, 22)
-        btn.setStyleSheet(
-            "QPushButton{ border:none; color:%s; font-weight:bold; %s}"
-            % (_qcolor(color), UI_FONT)
-        )
-        btn.clicked.connect(lambda _=False, n=name: self._pick_series_color(n))
-        cbox = QCheckBox(name)
-        cbox.setChecked(self.engine.series_visible.get(name, True))
-        cbox.toggled.connect(lambda on, n=name: self._toggle_series(n, on))
-        count = QLabel("%d" % int(self.engine.series[name].size))
-        count.setFixedWidth(48)
-        count.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
-        rm = QPushButton("\u2715")
-        rm.setFixedSize(22, 22)
-        rm.clicked.connect(lambda _=False, n=name: self._remove_series(n))
-        row.addWidget(btn)
-        row.addWidget(cbox, 1)
-        row.addWidget(count)
-        row.addWidget(rm)
-        self.series_dyn.addLayout(row)
-        self.series_rows[name] = {"row": row, "btn": btn, "cbox": cbox,
-                                  "count": count, "rm": rm}
+        self.sidebar.add_series_row(name)
 
     def _add_series(self, name=None, values=None, label=None):
-        name = str(name or self.series_name.text() or "").strip()
-        if not name:
-            self.series_status.setText("Enter a series name first.")
-            return False
-        if values is None:
-            values, ignored = self._parse_ints(self.series_text.toPlainText())
-        else:
-            ignored = 0
-        if not values:
-            self.series_status.setText(
-                "No integers parsed (%d ignored)." % ignored
-            )
-            return False
-        try:
-            in_carrier, clipped = self.engine.add_series(name, values)
-        except Exception as exc:
-            self.series_status.setText("Add failed: %s" % exc)
-            return False
-        self.series_text.clear()
-        self.series_name.clear()
-        self._add_series_row(name)
-        self._refresh_bounds()
-        self.series_status.setText(
-            "%s: %d member(s) in carrier, %d clipped. Toggleable layer; "
-            "filter with in_series('%s')." % (name, in_carrier, clipped, name)
-        )
-        self._save_series(silent=True)
-        return True
+        return self.sidebar.add_series(name, values, label)
 
     def _add_series_file(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Select series file (integer list or CSV)", "",
-            "Text/CSV (*.txt *.csv);;All files (*)"
-        )
-        if not path:
-            return
-        txt = Path(path).read_text(encoding="utf-8", errors="ignore")
-        vals, _ = self._parse_ints(txt)
-        if not vals:
-            self.series_status.setText("No integers found in %s" % path)
-            return
-        self._add_series(name=Path(path).stem, values=vals)
+        self.sidebar.add_series_file()
 
-    def _toggle_series(self, name, on):
-        self.engine.series_visible[name] = bool(on)
-        self._refresh_focus()
+    def _refresh_bounds(self):
+        self.sidebar.refresh_bounds()
 
-    def _pick_series_color(self, name):
-        cur = np.asarray(self.engine.series_colors.get(name, [0.2, 1.0, 0.45]), dtype=float)
-        rgb = np.clip(cur[:3] * 255.0, 0, 255)
-        alpha = int(cur[3] * 255) if cur.size > 3 else 255
-        q = QColorDialog.getColor(
-            QColor(int(rgb[0]), int(rgb[1]), int(rgb[2]), alpha), self, name
-        )
-        if not q.isValid():
-            return
-        self.engine.series_colors[name] = np.array(
-            [q.red() / 255.0, q.green() / 255.0, q.blue() / 255.0, q.alpha() / 255.0]
-        )
-        self.series_rows[name]["btn"].setStyleSheet(
-            "QPushButton{ border:none; color:%s; font-weight:bold; %s}"
-            % (_qcolor(self.engine.series_colors[name]), UI_FONT)
-        )
-        self._refresh_focus()
-        self._save_series(silent=True)
+    def _update_base_label(self):
+        self.sidebar.update_base_label()
 
-    def _remove_series(self, name):
-        self.engine.remove_series(name)
-        row = self.series_rows.pop(name, None)
-        if row is not None:
-            self._destroy_row(self.series_dyn, row["row"])
-        self._refresh_focus()
-        self._save_series(silent=True)
+    def _save_series(self, silent=False):
+        self.sidebar.save_series(silent)
+
+    def _load_series(self):
+        self.sidebar.load_series()
 
     def rebind(self, engine):
         """Adopt a different carrier, carrying the whole filter across.
@@ -2704,18 +2331,10 @@ class VolumeWindow(QMainWindow):
           consistent request rather than a dangling one.
         """
         old = self.engine
-        # Everything the user has set, read off the old engine before it goes.
-        # The series need their *definitions* carried, not just
-        # their visibility: a new FilterEngine has neither, and carrying the tick
-        # state alone left "six" silently gone after a switch.
         ser_defs = {name: (np.asarray(vals, dtype=np.int64),
                            old.series_colors.get(name),
                            old.series_visible.get(name, True))
                     for name, vals in old.series.items()}
-        # The datasets' sparse key and values, not their derived columns.
-        # Carrying the columns would carry the OLD carrier's length; the new
-        # engine re-derives them from this against its own n, which is the one
-        # thing a switch can do to them.
         dat_defs = {name: (n_vals, fields)
                     for name, (n_vals, fields) in old.datasets.items()}
         rule_text = old.rule_text
@@ -2726,20 +2345,12 @@ class VolumeWindow(QMainWindow):
         self.engine = engine
         self.canvas.rebind(engine)
 
-        # series first, and through carry_series rather than add_series: a
-        # series is carried as a *selection*, and add_series would re-append
-        # every member that lies beyond the new carrier's range.  Going from the
-        # 100k set to the 1k set that left 20666 rows instead of 999, so the
-        # prior dataset was still in the coordinate system.
         for name, (vals, colour, on) in ser_defs.items():
             try:
                 engine.carry_series(name, vals, color=colour, visible=on)
             except Exception as exc:
                 print("rebind: series %r not carried: %s" % (name, exc))
                 continue
-        # Same for a dataset, and the count of what the new carrier does not
-        # carry is reported rather than left to be discovered by a rule
-        # matching nothing.
         dat_carried, dat_dropped = [], []
         for name, (n_vals, fields) in dat_defs.items():
             try:
@@ -2751,7 +2362,7 @@ class VolumeWindow(QMainWindow):
             dat_carried.append(name)
             dat_dropped.append(sum(1 for v in n_vals if int(v) not in carrier))
         if dat_carried:
-            self.dat_status.setText(
+            self.sidebar.dat_status.setText(
                 "%s carried onto the new carrier%s"
                 % (", ".join(dat_carried),
                    "" if not any(dat_dropped) else
@@ -2759,14 +2370,13 @@ class VolumeWindow(QMainWindow):
                    % sum(dat_dropped)))
         engine.set_highlight_mode(highlight)
         engine.set_preset(preset)
-        engine.set_color_count(color_count)
+        try:
+            engine.set_color_count(color_count)
+        except ValueError:
+            engine.set_color_count("Omega")
         engine.set_rule_text(rule_text)
 
-        self._refresh_bounds()
-        # The rule text is owned by the field, not the engine: every refresh
-        # reads the field and writes it into the engine. Carrying it onto the
-        # engine alone therefore loses it at the first refresh after the switch,
-        # which is exactly what happened.
+        self.sidebar.refresh_bounds()
         if self.rule_edit.text() != rule_text:
             self.rule_edit.setText(rule_text)
         for name in list(self.engine.series):
@@ -2775,60 +2385,11 @@ class VolumeWindow(QMainWindow):
         self._read_carriers()
         self.mode_showhide.setChecked(not self.engine.highlight_mode)
         self.mode_highlight.setChecked(self.engine.highlight_mode)
-        # Signals blocked: the engine value was just set from the carried state,
-        # so letting the toggle fire would repaint a second time for nothing.
-        # Set before _refresh_focus, which paints once with the right ramp.
         self._sync_theme_controls()
         for i, btn in enumerate(self.mode_buttons):
             btn.setChecked(i == self.engine.preset_idx)
         self._refresh_focus()
         self._sync_preset_controls()
-
-    def _refresh_bounds(self):
-        """After the carrier grows: rebuild the layer-level pickers and reclip series."""
-        hi = self.engine.n_max
-        self.engine.reclip_series()
-        for name in list(self.engine.series):
-            self._add_series_row(name)
-            rows = self.series_rows.get(name)
-            if rows:
-                rows["count"].setText("%d" % int(self.engine.series[name].size))
-        self._update_base_label()
-        self._refresh_focus()
-
-    def _update_base_label(self):
-        self.base_label.setText(
-            "Base: n = %d .. %d  (%d rows)  \u00b7  series layered over it."
-            % (self.engine.n_min, self.engine.n_max, len(self.engine.n))
-        )
-
-    def _save_series(self, silent=False):
-        try:
-            from app.data.series_store import save
-
-            n = save(self.engine)
-            if not silent:
-                self.series_status.setText(
-                    "Saved %d series to engine/series/." % n)
-        except Exception as exc:
-            if not silent:
-                self.series_status.setText("Save failed: %s" % exc)
-
-    def _load_series(self):
-        try:
-            from app.data.series_store import load
-
-            before = set(self.engine.series)
-            n = load(self.engine)
-            for name in self.engine.series:
-                self._add_series_row(name)
-            if n or set(self.engine.series) != before:
-                self._refresh_bounds()
-            self.series_status.setText(
-                "Loaded %d saved series." % n if n else "No saved series found."
-            )
-        except Exception as exc:
-            self.series_status.setText("Reload failed: %s" % exc)
 
     def _on_theme_pick(self, _idx):
         """Switch the theme from the bar's box, repainting the scene at once."""

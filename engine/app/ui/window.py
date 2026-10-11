@@ -80,6 +80,7 @@ from app.ui.canvas import (
 from app.ui import theme
 from app.ui.mouse_schema import MouseSchema
 from app.ui.sidebar_manager import SidebarManager
+from app.ui.macro_manager import MacroManager
 
 # One button per coordinate plane, plus the oblique default. This used to be
 # six compass faces (Top/Bottom/Left/Right/Fwd/Back), which is two views of
@@ -583,6 +584,7 @@ class VolumeWindow(QMainWindow):
         self.carrier_path = carrier_path
         self.mouse_schema = MouseSchema(self)
         self.sidebar = SidebarManager(self)
+        self.macro_manager = MacroManager(self)
         self._popovers = []
         self._open_popover = None
         # The live mouse gesture, or None. One at a time, because the schema
@@ -1396,15 +1398,15 @@ class VolumeWindow(QMainWindow):
         # typed, and prime() is seven characters that are easy to mistype, so
         # the names are one pick away. Beside the store button, because both
         # are about the named filters, and this one only ever writes text.
-        self.macro_insert_combo = QComboBox()
-        self.macro_insert_combo.setFixedWidth(96)
-        self.macro_insert_combo.setToolTip(
+        self.macro_manager.macro_insert_combo = QComboBox()
+        self.macro_manager.macro_insert_combo.setFixedWidth(96)
+        self.macro_manager.macro_insert_combo.setToolTip(
             "Insert a stored macro's call, e.g. prime(), at the cursor in the "
             "rule field. Choosing a name replaces any selected text.")
-        self.macro_insert_combo.activated.connect(self._on_insert_macro)
+        self.macro_manager.macro_insert_combo.activated.connect(self._on_insert_macro)
         row.addWidget(self.macro_name_edit, 0)
         row.addWidget(self.macro_store_btn, 0)
-        row.addWidget(self.macro_insert_combo, 0)
+        row.addWidget(self.macro_manager.macro_insert_combo, 0)
         self._populate_macro_insert()
         # Everything that is a menu or a picker goes here, between the store
         # button and the export: `_rule_export_index` tracks where the export
@@ -1488,160 +1490,25 @@ class VolumeWindow(QMainWindow):
         return host
 
     def _on_store_macro(self):
-        """Keep the rule in the field as a named filter, usable at once.
-
-        Written to macros/macros.json and registered in the same call, so
-        `name()` works in the field the moment this returns -- no restart and no
-        reload, which is the whole point of having a store rather than a
-        constant.
-
-        Every refusal is a message naming the reason, because define_macro
-        refuses four different things (a reserved name, an engine macro, a body
-        that is not an expression, a body calling something unknown) and a
-        silent no would leave the user with a button that did nothing.
-        """
-        name = self.macro_name_edit.text().strip()
-        body = self.rule_edit.text().strip()
-        if not name:
-            self._set_rule_status("give the filter a name first", False)
-            return
-        if not body:
-            self._set_rule_status("there is no rule to store", False)
-            return
-        try:
-            self.engine.define_macro(name, body)
-        except ValueError as exc:
-            self._set_rule_status(str(exc), False)
-            return
-        try:
-            self.engine.save_macros()
-        except OSError as exc:
-            # The macro is live either way, and saying so is better than
-            # pretending the store failed: the registry and the file are two
-            # things, and only one of them failed.
-            self._set_rule_status(
-                "%s() works now, but macros.json was not written: %s"
-                % (name, exc), True)
-            return
-        self.macro_name_edit.clear()
-        self._set_rule_status("stored %s()" % name, True)
-        self._populate_macro_insert()
+        self.macro_manager.on_store_macro()
 
     def _on_insert_macro(self, index):
-        """Write a macro call -- name() -- into the rule field.
-
-        `insert`, not `setText`: it deletes any selection first, so picking a
-        name with text highlighted replaces it, and otherwise lands at the
-        cursor. The combo snaps back to its placeholder so the same name can be
-        picked twice in a row; `activated` is used rather than
-        currentIndexChanged, so that reset cannot re-enter here.
-        """
-        name = self.macro_insert_combo.itemData(index)
-        if name is None:
-            return
-        self.rule_edit.insert("%s()" % name)
-        self.rule_edit.setFocus()
-        self.macro_insert_combo.setCurrentIndex(0)
+        self.macro_manager.on_insert_macro(index)
 
     def _populate_macro_insert(self):
-        """Refill the insert combo from the live registry.
-
-        Called at build time and again after every store and remove, so the
-        list never offers a name that was just deleted or misses one just
-        stored. The first entry is a placeholder that carries no name.
-        """
-        combo = self.macro_insert_combo
-        combo.clear()
-        combo.addItem("insert\u2026", None)
-        for name in self.engine.macro_names():
-            combo.addItem(name, name)
-        combo.setCurrentIndex(0)
-
-    # ---- the macros menu --------------------------------------------------
-    # The "+" beside the name writes ONE macro; this menu is the whole registry
-    # as it stands: what exists, what each body is, and the two operations the
-    # engine offers on a custom one. Built as rows rather than a table because
-    # the rows are the same shape as every other list here (see _add_series_row).
+        self.macro_manager.populate_macro_insert()
 
     def _build_macros_box(self):
-        box = QGroupBox("Macros")
-        box.setToolTip(
-            "Named filters. Store the rule in the field under the name beside "
-            "it with +, and it is callable as name() at once.\n\n"
-            "The engine's own are listed too and cannot be edited or removed.")
-        lay = QVBoxLayout(box)
-        hint = QLabel(
-            "edit loads a custom one back into the field; remove drops it from "
-            "the store. The engine's own are listed dimmed.")
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
-        lay.addWidget(hint)
-        self._mac_layout = QVBoxLayout()
-        lay.addLayout(self._mac_layout)
-        self._mac_rows = {}
-        return box
+        return self.macro_manager.build_macros_box()
 
     def _populate_macros(self):
-        """Rebuild the rows from the engine's live registry. Never raises."""
-        for row in list(self._mac_rows.values()):
-            self._destroy_row(self._mac_layout, row["row"])
-        self._mac_rows = {}
-        fm = QFontMetrics(self.font())
-        for name in self.engine.macro_names():
-            body = self.engine.macro_body(name) or ""
-            default = self.engine.macro_is_default(name)
-            text = "%s() = %s" % (name, body)
-            row = QHBoxLayout()
-            label = QLabel(fm.elidedText(text, Qt.ElideRight, 300))
-            label.setToolTip(text)
-            label.setStyleSheet(
-                "color:%s; %s"
-                % (UI_TEXT_DIM if default else UI_TEXT, UI_FONT))
-            row.addWidget(label, 1)
-            if not default:
-                edit = QPushButton("edit")
-                edit.setFixedHeight(22)
-                edit.setToolTip("load %s() into the rule field" % name)
-                edit.clicked.connect(lambda _=False, n=name: self._edit_macro(n))
-                rm = QPushButton("✕")
-                rm.setFixedSize(22, 22)
-                rm.setToolTip("remove %s() from the store" % name)
-                rm.clicked.connect(lambda _=False, n=name: self._remove_macro(n))
-                row.addWidget(edit)
-                row.addWidget(rm)
-            else:
-                # No button is the mark of an engine macro: removal is refused
-                # by the engine, so offering it here would be a lie.
-                edit = rm = None
-            self._mac_layout.addLayout(row)
-            self._mac_rows[name] = {
-                "row": row, "label": label, "edit": edit, "rm": rm}
+        self.macro_manager.populate_macros()
 
     def _edit_macro(self, name):
-        """Load a custom macro's body back into the field, ready to change."""
-        self._close_popover()
-        self.macro_name_edit.setText(name)
-        self.rule_edit.setText(self.engine.macro_body(name) or "")
-        self.rule_edit.setFocus()
-        self._set_rule_status("editing %s()" % name, True)
+        self.macro_manager._edit_macro(name)
 
     def _remove_macro(self, name):
-        """Drop a custom macro from the registry and from macros.json."""
-        try:
-            self.engine.remove_macro(name)
-            self.engine.save_macros()
-        except (ValueError, OSError) as exc:
-            self._set_rule_status(str(exc), False)
-            return False
-        self._populate_macros()
-        # After the refresh, not before: _refresh_focus republishes the status
-        # line and would overwrite the confirmation with the composed query.
-        self._refresh_focus()
-        self._set_rule_status("removed %s()" % name, True)
-        self._populate_macro_insert()
-        return True
-
-    # ---- the screenshot tool ----------------------------------------------
+        return self.macro_manager._remove_macro(name)
 
     def _build_screenshot_box(self):
         box = QGroupBox("Screenshot")
@@ -1830,6 +1697,18 @@ class VolumeWindow(QMainWindow):
     @property
     def _loading(self):
         return self.sidebar._loading
+
+    @property
+    def macro_insert_combo(self):
+        return self.macro_manager.macro_insert_combo
+
+    @property
+    def _mac_rows(self):
+        return self.macro_manager._mac_rows
+
+    @property
+    def _mac_layout(self):
+        return self.macro_manager._mac_layout
 
     def _save_session(self):
         """Record the query and view state. Never raises; a session is a nicety."""

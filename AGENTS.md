@@ -4,6 +4,12 @@ Rules for working in this repository.
 
 A direct instruction from the owner overrides this file.
 
+# UI
+
+For any changes under `engine/`, read `UI_RULES.md` first.
+Consult `UI_ENGINE_NOTES.md` for implementation traps and test limitations relevant to your change.
+Preserve the documented contract and run `--uitest` for UI changes.
+
 ---
 
 # AGENT MODE

@@ -158,6 +158,27 @@ def run(ctx):
         "light px: dialog=%d view=%d (panel=%s border=%s)"
         % (panel_px, view_px, UI_PANEL_BG, UI_BORDER))
 
+    # ---- the headings are the one engine font ------------------------------
+    # HTML headings only *inherit* the body's font-family, so a separate top-
+    # level window is the one help surface that can quietly resolve the generic
+    # name to a proportional face instead. Sampled from the char format at each
+    # heading and resolved the way the renderer resolves it.
+    from PySide6.QtGui import QFontInfo
+    engine_font = QFontInfo(app.font()).family()
+    bad_heads = []
+    for h in ("The search bar", "The language", "Worked examples"):
+        c = view.document().find(h, 0)
+        if c.isNull():
+            bad_heads.append((h, "<missing>"))
+            continue
+        f = QFontInfo(c.charFormat().font())
+        if f.family() != engine_font or not f.fixedPitch():
+            bad_heads.append((h, f.family(), f.fixedPitch()))
+    chk("the help headings are the one engine font",
+        not bad_heads,
+        "engine=%r fixed=%s offenders=%s"
+        % (engine_font, QFontInfo(app.font()).fixedPitch(), bad_heads[:4]))
+
     # ---- it describes this session, not the one it was written for ---------
     from app.ui.rule_help import (COLUMN_DOCS, build_html, function_names,
                            unreachable_columns)

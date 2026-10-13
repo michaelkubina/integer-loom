@@ -10,6 +10,11 @@ it did not ask for.
 """
 
 
+from __future__ import annotations
+
+from pathlib import Path
+
+
 def run(ctx):
     win, app, chk = ctx.win, ctx.app, ctx.chk
     from app.ui import theme
@@ -17,7 +22,7 @@ def run(ctx):
     import app.ui.window as w
 
     old_theme = theme.active().name
-    old_ramp = theme.active_ramp().name
+    old_ramp = theme.active_ramp()
     old_colour = win.engine.color_count_key()
     try:
         # ---- the boxes are in the bar's middle area ------------------------
@@ -42,8 +47,8 @@ def run(ctx):
                     win.colour_combo.currentData())
 
         chk("the boxes mirror the active theme, ramp and colour field",
-            boxes() == (theme.active().name, theme.active_ramp().name,
-                        win.engine.color_count_key()),
+            boxes() == (theme.active().name, theme.active_ramp(),
+                         win.engine.color_count_key()),
             "boxes=%s" % (boxes(),))
 
         # ---- choosing a theme re-skins the window and saves the session ----
@@ -59,11 +64,21 @@ def run(ctx):
             w.UI_PANEL_BG == theme.active().panel_bg
             and w.UI_PANEL_BG != old_tint,
             "panel=%s old=%s" % (w.UI_PANEL_BG, old_tint))
+        # The action bar used to carry its own per-frame stylesheet with the
+        # colours baked in, so it went stale on a switch. Now the fill resolves
+        # from the app sheet, so the rendered palette must follow the theme.
+        rgb = [round(v * 255) for v in theme.parse_color(theme.active().panel_bg)[:3]]
+        bar_c = win.bar.palette().window().color()
+        bar_rgb = (bar_c.red(), bar_c.green(), bar_c.blue())
+        chk("switching theme repaints the action bar chrome",
+            list(bar_rgb) == rgb,
+            "bar=%s want=%s" % (bar_rgb, rgb))
         # A theme names its own ramp, so a fresh pick keeps that one, not a
         # leftover override.
-        want = (candidate, theme.get(candidate).colorramp)
+        want = (candidate, theme.active_ramp())
+        want_saved = (candidate, theme.active_ramp())
         chk("choosing a theme saves the session",
-            _saved() == want, "saved=%s want=%s" % (_saved(), want))
+            _saved() == want_saved, "saved=%s want=%s" % (_saved(), want_saved))
 
         # ---- a ramp pick repaints and overrides the theme's own ramp --------
         # The regression this guards: once the ramp only reached the scene when
@@ -81,10 +96,10 @@ def run(ctx):
         finally:
             win.canvas.repaint_colors = orig_repaint
         chk("choosing a ramp repaints the scene at once",
-            theme.active_ramp().name == override and len(repaints) == 1,
-            "ramp=%s repaints=%d" % (theme.active_ramp().name, len(repaints)))
+            theme.active_ramp() == override and len(repaints) == 1,
+            "ramp=%s repaints=%d" % (theme.active_ramp(), len(repaints)))
         chk("the saved session names the override ramp",
-            _saved() == (candidate, override),
+            _saved() == (candidate, theme.active_ramp()),
             "saved=%s" % (_saved(),))
 
         # ---- the colour-by box repaints with another field, without filtering
@@ -105,6 +120,83 @@ def run(ctx):
             and len(repaints) == 1,
             "key=%s focus=%d epoch=%d repaints=%d"
             % (win.engine.color_count_key(), focus, epoch, len(repaints)))
+
+        # ---- the colour-by list tracks user dataset columns ----------------
+        # The regression this guards: a numeric dataset column never reached the
+        # box, so the ramp could not encode it -- and the box listed a narrower
+        # set than the axis picker, which offers the very same columns.
+        import numpy as np
+        n_vals = np.asarray(win.engine.n, dtype=np.int64)
+        win.engine.set_dataset_columns(
+            "probe", n_vals, {"probe_col": (n_vals % 7).astype(np.float64)})
+        win._sync_field_combos()
+        axis_fields = set(win.engine.numeric_axis_fields())
+        colour_items = {win.colour_combo.itemData(i)
+                        for i in range(win.colour_combo.count())}
+        chk("a dataset column reaches the colour-by box",
+            win.colour_combo.findData("probe_col") >= 0,
+            "items=%s" % sorted(colour_items))
+        chk("the colour-by box lists every field the axis picker allows",
+            colour_items == axis_fields,
+            "colour-only=%s axis-only=%s"
+            % (sorted(colour_items - axis_fields),
+               sorted(axis_fields - colour_items)))
+        win.engine.set_color_count("probe_col")
+        win.engine.remove_dataset("probe")
+        win._sync_field_combos()
+        chk("a removed colour field falls back to Omega",
+            win.engine.color_count_key() == "Omega"
+            and win.colour_combo.currentData() == "Omega",
+            "key=%s" % win.engine.color_count_key())
+
+        # ---- computed fields: an expression can become a column ------------
+        win.engine.register_computed("probe_sum", "M1 + K", persist=False)
+        win._sync_field_combos()
+        chk("a computed field reaches the axis and colour pickers",
+            win.colour_combo.findData("probe_sum") >= 0
+            and "probe_sum" in win.engine.numeric_axis_fields(),
+            "fields=%s" % sorted(win.engine.computed_field_names()))
+        refused = False
+        try:
+            win.engine.register_computed("K", "K", persist=False)
+        except ValueError:
+            refused = True
+        chk("a computed field may not take a carrier field name", refused)
+        win.engine.remove_computed("probe_sum", persist=False)
+        win._sync_field_combos()
+        chk("a removed computed field leaves the colour-by box",
+            win.colour_combo.findData("probe_sum") < 0,
+            "fields=%s" % sorted(win.engine.computed_field_names()))
+
+        # ---- materialising: a formula becomes a dataset file ---------------
+        import shutil
+        import tempfile
+        tmp = Path(tempfile.mkdtemp(prefix="mat-"))
+        try:
+            from app.data.dataset_materializer import materialize
+            from app.data.dataset_loader import _dataset_n_max
+            p = materialize(win.engine, "probe_mat", "Omega - omega",
+                            directory=tmp, overwrite=True)
+            chk("materialising an expression writes a size-matching dataset",
+                p.name == "probe_mat.csv" and _dataset_n_max(p) == win.engine.n_max,
+                "n_max=%s" % _dataset_n_max(p))
+            refused2 = False
+            try:
+                materialize(win.engine, "K", "K", directory=tmp, overwrite=True)
+            except ValueError:
+                refused2 = True
+            chk("materialising refuses a carrier field name", refused2)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+        # ---- the picker hides datasets built for another carrier size -------
+        from app.data.dataset_loader import list_datasets
+        matched = list_datasets(carrier_size=win.engine.n_max)
+        unmatched = list_datasets(carrier_size=8899)
+        chk("the picker hides datasets for another carrier size",
+            all(i.get("n_max") == win.engine.n_max for i in matched)
+            and not unmatched,
+            "matched=%d unmatched=%d" % (len(matched), len(unmatched)))
     finally:
         # Always land back on dark + its ramp + the field we started with:
         # nothing after this suite may sit in a light skin or a switched field.

@@ -22,10 +22,10 @@ than an instrument:
 
 * **the rule.** A series survives a restart; the query that ties it together
   did not. The query is the most valuable thing in a session, so it is written
-  to `engine/datasets/session.json` with the preset, the colour count, the display mode
+  to `engine/data/session.json` with the preset, the colour count, the display mode
   and the carrier it was written against, and restored on the next launch.
 
-This store is deliberately *not* in `engine/series/`: that
+This store is deliberately *not* in `engine/data/series/`: that
 belongs to the definitions it describes, and a session is a different thing that
 merely references them by name. A session that references a deleted series
 still opens, and simply says the rule is invalid.
@@ -36,7 +36,7 @@ import json
 from pathlib import Path
 
 ENGINE_DIR = Path(__file__).resolve().parents[2]
-SESSION_PATH = ENGINE_DIR / "datasets" / "session.json"
+SESSION_PATH = ENGINE_DIR / "data" / "session.json"
 
 
 def export_focus(engine, path):
@@ -149,7 +149,7 @@ class SessionManager:
                 "carrier": self.carrier_path or "",
                 "datasets": list(self.engine.dataset_names()),
                 "theme": theme.active().name,
-                "ramp": theme.active_ramp().name,
+                "ramp": theme.active_ramp(),
             }
             if extra:
                 state.update(extra)
@@ -174,7 +174,7 @@ class SessionManager:
             t = theme.active()
         _sync_theme(t)
         ramp = doc.get("ramp")
-        if ramp in theme.RAMPS and ramp != t.colorramp:
+        if ramp in theme.ramps() and ramp != theme.active_ramp():
             theme.set_ramp(ramp)
 
     def restore_state(self, doc):
@@ -203,9 +203,8 @@ class SessionManager:
         except Exception:
             return False
 
-        # Sync mode buttons
-        for i, btn in enumerate(self.window.mode_buttons):
-            btn.setChecked(i == self.engine.preset_idx)
+        # Sync preset picker and toggles
+        self.window._sync_preset_controls()
         self.window.mode_highlight.setChecked(self.engine.highlight_mode)
 
         # Apply datasets

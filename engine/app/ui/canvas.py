@@ -55,6 +55,23 @@ _NONE_POS = np.zeros((1, 3))
 _NONE_SIZE = 0.0
 _NONE_COLOR = np.zeros((1, 4))
 
+
+def _scene_font_face():
+    """The concrete monospace face the scene labels must use.
+
+    vispy's Text default is a bundled proportional OpenSans, and it cannot take
+    the generic name "monospace" (fontconfig resolves that alias to a symbol
+    face). So the same alias the chrome resolves through Qt -- QFont("monospace")
+    with the Monospace style hint, exactly as apply_ui_font does -- is resolved
+    to its concrete family and handed to vispy, keeping both surfaces on the
+    face the platform actually picked.
+    """
+    from PySide6.QtGui import QFont, QFontInfo
+    q = QFont("monospace")
+    q.setStyleHint(QFont.StyleHint.Monospace)
+    q.setFixedPitch(True)
+    return QFontInfo(q).family()
+
 # The per-class glyph table went with the per-class colour table. Both were
 # driven by a preset flag asking to symbol-code the classes, and both were
 # unreachable in practice: the class channels did not exist on screen to
@@ -225,10 +242,10 @@ class VolumeCanvas(SceneCanvas):
             s.color = self.grid_label_color
 
     def set_ramp(self, ramp):
-        """Set the active colour ramp and clear the Omega table cache.
+        """Set the active colour ramp name and clear the Omega table cache.
 
-        Called when the theme or ramp override changes. The cache is keyed by
-        (ramp.name, z_max), so a new ramp invalidates all cached tables.
+        Called when the ramp override changes. The cache is keyed by
+        (ramp, z_max), so a new ramp invalidates all cached tables.
         """
         if self._current_ramp is ramp:
             return
@@ -242,7 +259,7 @@ class VolumeCanvas(SceneCanvas):
         if self._current_ramp is None:
             from app.ui import theme
             self._current_ramp = theme.active_ramp()
-        key = (self._current_ramp.name, z_max)
+        key = (self._current_ramp, z_max)
         table = self._omega_table_cache.get(key)
         if table is None:
             from app.ui.colors import omega_color_table
@@ -259,11 +276,14 @@ class VolumeCanvas(SceneCanvas):
             t.parent = None
         self.axis_texts = [
             scene.visuals.Text(labels[0], color=self.axis_label_color,
-                               parent=self.view.scene, font_size=7),
+                               parent=self.view.scene, font_size=7,
+                               face=_scene_font_face()),
             scene.visuals.Text(labels[1], color=self.axis_label_color,
-                               parent=self.view.scene, font_size=7),
+                               parent=self.view.scene, font_size=7,
+                               face=_scene_font_face()),
             scene.visuals.Text(labels[2], color=self.axis_label_color,
-                               parent=self.view.scene, font_size=7),
+                               parent=self.view.scene, font_size=7,
+                               face=_scene_font_face()),
         ]
         self._position_axis_labels()
 
@@ -319,6 +339,7 @@ class VolumeCanvas(SceneCanvas):
                     color=self.grid_label_color,
                     parent=self.view.scene,
                     font_size=7,
+                    face=_scene_font_face(),
                 )
                 t.pos = (sx + 0.02, 0.0, zn)
                 self.grid_texts.append(t)

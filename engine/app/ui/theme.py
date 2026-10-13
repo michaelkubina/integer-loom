@@ -1,10 +1,15 @@
-"""Themes and colour ramps, read from `engine/config`.
+"""Themes and the colour-ramp list.
 
-Every colour the engine draws lives in a JSON file under `config/`, never in
-code. A theme names its chrome (the panels, fields and text of the UI) and its
-scene (the canvas background, the grids and the point colours); a ramp names the
-colormap the Omega colours are drawn from. This module is the one place that
-reads them, and `active()` is the one the rest of the engine asks.
+Every colour the chrome and scene draw lives in a JSON file under
+`engine/data/themes/`, never in code. A theme names its chrome (the panels,
+fields and text of the UI) and its scene (the canvas background, the grids and
+the point colours). This module is the one place that reads them, and
+`active()` is the one the rest of the engine asks.
+
+The colour ramp is *not* part of a theme and is not data: the ramps are vispy's
+own colormaps, so a ramp is just the colormap's name. `RAMP_NAMES` is the
+curated list the bar offers; the choice is a session-level override
+(`active_ramp`/`set_ramp`), independent of the theme in use.
 
 A theme is validated as it loads -- structurally, and against the WCAG contrast
 floors a UI colour has to clear to be legible -- so a broken or unreadable theme
@@ -18,19 +23,23 @@ import re
 from pathlib import Path
 from typing import TypedDict
 
-CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
-THEMES_DIR = CONFIG_DIR / "themes"
-RAMPS_DIR = CONFIG_DIR / "colorramps"
+DATA_DIR = Path(__file__).resolve().parents[2] / "data"
+THEMES_DIR = DATA_DIR / "themes"
 DEFAULT_NAME = "dark"
 
+# The ramps the bar offers, in the order it shows them: vispy's perceptual maps
+# first, then the classic sequential ones. Vispy resolves each name (its own
+# colormaps, and matplotlib's through `MatplotlibColormap`), so the list is the
+# only thing that decides what a user may pick.
+DEFAULT_RAMP = "turbo"
+RAMP_NAMES = (
+    "turbo", "viridis", "cividis", "plasma", "magma", "inferno",
+    "cool", "ice", "cubehelix",
+    "spring", "summer", "autumn", "grays",
+)
 
-# ---- TypedDict schemas for theme/ramp JSON -----------------------------------
 
-class RampDoc(TypedDict):
-    label: str
-    colormap: str
-    alpha: float
-
+# ---- TypedDict schemas for theme JSON ----------------------------------------
 
 class ChromeTokens(TypedDict):
     panel_bg: str
@@ -68,7 +77,6 @@ class SceneTokens(TypedDict):
 
 class ThemeDoc(TypedDict):
     label: str
-    colorramp: str
     chrome: ChromeTokens
     scene: SceneTokens
 
@@ -144,20 +152,10 @@ def contrast(a, b):
     return (hi + 0.05) / (lo + 0.05)
 
 
-class Ramp:
+class Theme:
     def __init__(self, name, doc):
         self.name = name
-        self.label = doc["label"]
-        self.colormap = doc["colormap"]
-        self.alpha = float(doc["alpha"])
-
-
-class Theme:
-    def __init__(self, name, doc, ramps):
-        self.name = name
         self.label = doc.get("label", name)
-        self.colorramp = doc["colorramp"]
-        self.ramp = ramps[self.colorramp]
         chrome = doc["chrome"]
         for token in CHROME_TOKENS:
             setattr(self, token, chrome[token])
@@ -172,19 +170,6 @@ def _read(path):
         return json.loads(path.read_text())
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError("cannot read %s: %s" % (path.name, exc))
-
-
-def _load_ramps():
-    ramps = {}
-    for path in sorted(RAMPS_DIR.glob("*.json")):
-        doc = _read(path)
-        try:
-            ramps[path.stem] = Ramp(path.stem, doc)
-        except (KeyError, TypeError, ValueError) as exc:
-            raise ValueError("ramp %s: %s" % (path.name, exc))
-    if not ramps:
-        raise ValueError("no colour ramps in %s" % RAMPS_DIR)
-    return ramps
 
 
 def _check_chrome(name, chrome):
@@ -236,7 +221,7 @@ def contrast_failures(theme):
     return failures
 
 
-def _load_themes(ramps):
+def _load_themes():
     themes = {}
     for path in sorted(THEMES_DIR.glob("*.json")):
         name = path.stem
@@ -246,9 +231,7 @@ def _load_themes(ramps):
                 raise ValueError("needs both a chrome and a scene group")
             _check_chrome(name, doc["chrome"])
             _check_scene(name, doc["scene"])
-            if doc.get("colorramp") not in ramps:
-                raise ValueError("unknown colorramp %r" % doc.get("colorramp"))
-            theme = Theme(name, doc, ramps)
+            theme = Theme(name, doc)
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError("theme %s: %s" % (path.name, exc))
         failures = contrast_failures(theme)
@@ -261,12 +244,10 @@ def _load_themes(ramps):
     return themes
 
 
-RAMPS = _load_ramps()
-THEMES = _load_themes(RAMPS)
+THEMES = _load_themes()
 _ACTIVE = None
-# A session override for the ramp, independent of the theme that names its own.
-# The settings screen offers every ramp; picking one covers the active theme's
-# until another theme is chosen.
+# The ramp is a session choice, not a theme's: it outlives a theme switch, so a
+# reader who picked a ramp keeps it while changing the skin.
 _RAMP_OVERRIDE = None
 
 
@@ -277,8 +258,8 @@ def names():
 
 
 def ramps():
-    """Ramp names, alphabetical."""
-    return sorted(RAMPS)
+    """The ramp names the bar offers, in the curated order."""
+    return list(RAMP_NAMES)
 
 
 def get(name):
@@ -295,19 +276,18 @@ def active():
 
 
 def set_active(name):
-    global _ACTIVE, _RAMP_OVERRIDE
+    global _ACTIVE
     _ACTIVE = get(name)
-    # A theme names its own ramp; switching theme goes back to that one.
-    _RAMP_OVERRIDE = None
     return _ACTIVE
 
 
 def active_ramp():
-    """The ramp in use: the session override if one is set, else the theme's."""
-    return _RAMP_OVERRIDE or active().ramp
+    """The ramp in use: the session override, else the default."""
+    return _RAMP_OVERRIDE or DEFAULT_RAMP
 
 
 def set_ramp(name):
+    """Set the session ramp to `name`, or clear the override with None/an unknown."""
     global _RAMP_OVERRIDE
-    _RAMP_OVERRIDE = RAMPS[name] if name in RAMPS else None
+    _RAMP_OVERRIDE = name if name in RAMP_NAMES else None
     return _RAMP_OVERRIDE

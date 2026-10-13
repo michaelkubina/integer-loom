@@ -126,7 +126,7 @@ These are the columns a rule may name. *flag* stands alone as a condition, *numb
 
 ## Series
 
-Series are named integer sets you paste or load from `engine/series/`. They are reachable through `in_series('name')` and appear in the help with their row counts.
+Series are named integer sets you paste or load from `engine/data/series/`. They are reachable through `in_series('name')` and appear in the help with their row counts.
 
 ## Worked examples
 
@@ -167,7 +167,7 @@ Called with parentheses. The parentheses are the whole disambiguation: `prime()`
 
 ## Series, fibre sets and the isocline
 
-Series are named integer sets you paste or load from `engine/series/`. They are reachable through `in_series('name')` and appear in the help with their row counts.
+Series are named integer sets you paste or load from `engine/data/series/`. They are reachable through `in_series('name')` and appear in the help with their row counts.
 
 The `fibre()` function lets you select rows by factorisation pattern (see Functions above). It replaces the former fibre set UI.
 

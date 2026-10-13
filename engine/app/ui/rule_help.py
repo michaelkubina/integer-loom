@@ -167,11 +167,17 @@ def undocumented_names(engine):
     Should be empty. It is a function rather than a test-local calculation so the
     help screen can surface it to the user as a known gap rather than hiding it,
     and so the test and the screen cannot disagree about what is missing.
+
+    A user's own columns -- dataset and computed fields -- are excluded: the
+    static help describes the built-in language, and a column the user added
+    cannot be part of what it promises to document.
     """
     ns = engine.rule_namespace()
+    user = set(engine.dataset_columns) | set(engine.computed_fields)
     return sorted(
         name for name in ns
-        if name not in COLUMN_DOCS and not callable(ns[name])
+        if name not in user
+        and name not in COLUMN_DOCS and not callable(ns[name])
     )
 
 
@@ -227,9 +233,9 @@ def build_dialog(engine, parent=None):
         table {{ border-collapse: collapse; width: 100%; }}
         th, td {{ border: 1px solid {UI_BORDER}; padding: 4px 8px; }}
         th {{ background-color: {UI_BORDER}; color: {UI_TEXT_STRONG}; }}
-        h2 {{ color: {UI_TEXT_STRONG}; }}
-        code {{ background-color: {UI_BORDER}; color: {UI_TEXT_STRONG}; padding: 2px 4px; border-radius: 3px; }}
-        pre {{ background-color: {UI_BORDER}; color: {UI_TEXT}; padding: 8px; overflow: auto; }}
+        h1, h2, h3, h4 {{ color: {UI_TEXT_STRONG}; {UI_FONT} }}
+        code {{ background-color: {UI_BORDER}; color: {UI_TEXT_STRONG}; padding: 2px 4px; border-radius: 3px; {UI_FONT} }}
+        pre {{ background-color: {UI_BORDER}; color: {UI_TEXT}; padding: 8px; overflow: auto; {UI_FONT} }}
         a {{ color: {UI_TEXT_STRONG}; }}
     """
     dark_html = f"<html><head><style>{css}</style></head>" \

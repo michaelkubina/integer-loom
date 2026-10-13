@@ -2,7 +2,7 @@
 
 Owns the macro store UI: the insert combo, the macros menu rows, and the
 store/remove/edit operations. Macros are named filters stored in
-macros/macros.json and callable as name() in the rule field.
+macros live in engine/data/macros/macros.json and are callable as name() in the rule field.
 """
 
 from __future__ import annotations
@@ -10,11 +10,6 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QGroupBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
-
-
-def _ui_tokens():
-    from app.ui.window import UI_FONT, UI_TEXT, UI_TEXT_DIM
-    return UI_FONT, UI_TEXT, UI_TEXT_DIM
 
 
 class MacroManager:
@@ -35,7 +30,7 @@ class MacroManager:
     def on_store_macro(self):
         """Keep the rule in the field as a named filter, usable at once.
 
-        Written to macros/macros.json and registered in the same call, so
+        Written to engine/data/macros/macros.json and registered in the same call, so
         `name()` works in the field the moment this returns -- no restart and no
         reload, which is the whole point of having a store rather than a
         constant.
@@ -110,8 +105,8 @@ class MacroManager:
         hint = QLabel(
             "edit loads a custom one back into the field; remove drops it from "
             "the store. The engine's own are listed dimmed.")
+        hint.setObjectName("macroHint")
         hint.setWordWrap(True)
-        hint.setStyleSheet("color:%s; %s" % _ui_tokens()[0:3:2])
         lay.addWidget(hint)
         self._mac_layout = QVBoxLayout()
         lay.addLayout(self._mac_layout)
@@ -130,10 +125,9 @@ class MacroManager:
             text = "%s() = %s" % (name, body)
             row = QHBoxLayout()
             label = QLabel(fm.elidedText(text, Qt.ElideRight, 300))
+            label.setObjectName("macroRowLbl")
+            label.setProperty("macMuted", bool(default))
             label.setToolTip(text)
-            label.setStyleSheet(
-                "color:%s; %s"
-                % (_ui_tokens()[2] if default else _ui_tokens()[1], _ui_tokens()[0]))
             row.addWidget(label, 1)
             if not default:
                 edit = QPushButton("edit")

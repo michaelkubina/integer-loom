@@ -34,7 +34,7 @@ RESERVED_RULE_NAMES = frozenset((
 # point is in 2.9 of them on average, so unticking one usually left its points
 # selected by another, and what it changed reliably was their colour.
 #
-# The eight anyone reached for are default macros (engine/macros/macros.json), as
+# The eight anyone reached for are default macros (engine/data/macros/macros.json), as
 # call syntax, and each one was checked against the class it stood in for on the
 # 100k carrier. The other seven became series files in engine/series: they are
 # sparse, so a column of mostly-false booleans is mostly carrier weight, and
@@ -99,6 +99,11 @@ PRESETS = [
      {"name": "Separation"}),
 ]
 
+# The "· 0" axis: a flat coordinate, plotted as a constant zero column. It is
+# not a field (no identifier can collide with it) and it never reaches the
+# colour picker, only the three axis pickers.
+NEUTRAL_AXIS_KEY = "\u00b7 0"
+
 
 # "extension" is the name the first version of this had; accepted on load so a
 # store written by that version still opens, and folded onto "anywhere", which
@@ -144,6 +149,9 @@ class FilterEngine:
         # override replaces that axis in coordinates(). Selecting a preset
         # clears all three, so a preset always names its own axes.
         self.axis_overrides = [None, None, None]
+        # The effective presets: the built-in PRESETS, plus any stored custom
+        # ones (appended later in __init__, once computed fields have loaded).
+        self._presets = list(PRESETS)
         # Columns from a dataset, {field: MaskedArray over the carrier},
         # masked where the file said nothing. Separate from self.data on purpose:
         # nothing here may ever overwrite a canonical column, and the refusal at
@@ -161,6 +169,15 @@ class FilterEngine:
         # answered None -- which reads as "invalid rule" rather than as a broken
         # column.
         self.datasets = {}
+        # Computed fields: {name: float array over the carrier}, each derived
+        # from an expression the user wrote. Unlike a dataset they are not a
+        # file, but they are the same kind of thing to the engine -- a numeric
+        # column a rule and the axis/colour pickers may use -- so they enter the
+        # namespace and the field lists the same way. `computed_exprs` keeps the
+        # text so the set can be persisted and re-evaluated against a new
+        # carrier.
+        self.computed_fields = {}
+        self.computed_exprs = {}
         # Series raw storage: full user-provided integer lists (including out-of-range)
         # so series can be re-clipped when carrier bounds change.
         self.series_raw = {}
@@ -184,6 +201,90 @@ class FilterEngine:
         # lives for the engine's life: the carrier is never changed in place,
         # a carrier switch builds a new engine.
         self._fibre_cache = data.pop("factorization_csr", None)
+        self._load_computed_fields()
+        self._load_custom_presets()
+
+    def _load_computed_fields(self):
+        """Register the fields persisted in settings, against this carrier."""
+        try:
+            from app.data import settings_store
+            saved = settings_store.load_settings().get("computed_fields", [])
+        except Exception:
+            return
+        for entry in saved:
+            try:
+                self.register_computed(entry["name"], entry["expr"], persist=False)
+            except Exception as exc:
+                print("computed field %r: %s" % (entry.get("name"), exc))
+
+    def _load_custom_presets(self):
+        """Append the stored custom presets to the effective preset list.
+
+        No key-resolution here: a preset may point at a dataset column that is
+        not present yet (datasets apply after the engine is built), so it is
+        left in place and simply not pickable until its columns resolve.
+        """
+        try:
+            from app.data import settings_store
+            saved = settings_store.load_settings().get("presets", [])
+        except Exception:
+            return
+        for entry in saved:
+            opts = {"name": entry["name"], "custom": True}
+            self._presets.append((tuple(entry["axes"]), tuple(entry["labels"]), opts))
+
+    def _persist_computed_fields(self):
+        try:
+            from app.data import settings_store
+            s = settings_store.load_settings()
+            s["computed_fields"] = [{"name": n, "expr": e}
+                                    for n, e in sorted(self.computed_exprs.items())]
+            settings_store.save_settings(s)
+        except Exception:
+            pass
+
+    def register_computed(self, name, expr, persist=True):
+        """Add a computed field from an expression, and return its values.
+
+        The name may not be one a rule already uses -- a canonical column, a
+        dataset field, a macro or a rule function -- by the same convention that
+        refuses those names to a dataset. `persist` writes the name/expr pair to
+        the settings so the field is re-derived on the next launch.
+        """
+        name = str(name).strip()
+        expr = (expr or "").strip()
+        if not name or not name.isidentifier():
+            raise ValueError("a field name must be a valid identifier")
+        if name in self.computed_fields:
+            raise ValueError("%r is already a computed field" % name)
+        if name in self.reserved_rule_names() or name in self.macros:
+            raise ValueError(
+                "%r is already a name a rule can use. Rename the field; a "
+                "computed field never replaces a canonical one." % name)
+        vals = self.evaluate_values(expr)
+        if vals is None:
+            raise ValueError("the expression does not give one value per row")
+        self.computed_fields[name] = vals
+        self.computed_exprs[name] = expr
+        self._bump_rule_epoch()
+        if persist:
+            self._persist_computed_fields()
+        return vals
+
+    def remove_computed(self, name, persist=True):
+        """Drop a computed field. Returns False if there was none."""
+        name = str(name)
+        if name not in self.computed_fields:
+            return False
+        del self.computed_fields[name]
+        self.computed_exprs.pop(name, None)
+        self._bump_rule_epoch()
+        if persist:
+            self._persist_computed_fields()
+        return True
+
+    def computed_field_names(self):
+        return sorted(self.computed_fields)
 
     def _normalise_series(self, name, values):
         name = str(name).strip()
@@ -872,6 +973,8 @@ class FilterEngine:
         ns["fibre"] = lambda pattern, mode="contains": self.fibre_match(pattern, mode)
         for name, col in self.dataset_columns.items():
             ns[name] = col
+        for name, col in self.computed_fields.items():
+            ns[name] = col
         return ns
 
     def evaluate_rule(self, text):
@@ -910,11 +1013,58 @@ class FilterEngine:
         self._expr_cache[key] = mask
         return mask
 
+    def evaluate_values(self, text):
+        """Evaluate an expression to a per-row float column, aligned to n.
+
+        The same language and namespace as evaluate_rule, but the answer is the
+        expression's *value* rather than a mask, so `floor(K * 100)` or
+        `Omega - omega` can become a field. A boolean expression comes back as
+        0.0/1.0. Returns None when the text does not parse or does not give one
+        value per carrier row.
+        """
+        text = (text or "").strip()
+        if not text:
+            return None
+        ns = self.rule_namespace()
+        try:
+            tree = ast.parse(text, mode="eval")
+            tree = self._transform(tree)
+            ast.fix_missing_locations(tree)
+            result = eval(compile(tree, "<value>", "eval"), dict(RULE_NAMESPACE), ns)
+            if np.ma.isMaskedArray(result):
+                result = result.astype(np.float64).filled(np.nan)
+            arr = np.asarray(result)
+            if arr.dtype == bool:
+                arr = arr.astype(np.float64)
+            elif not np.issubdtype(arr.dtype, np.number):
+                return None
+            arr = np.broadcast_to(arr, (len(self.n),))
+            return np.array(arr, dtype=np.float64)
+        except Exception:
+            return None
+
     def axis_keys(self):
         """(x, y, z) effective axis keys: per-axis override, or preset key."""
-        cols = PRESETS[self.preset_idx][0]
+        cols = self._presets[self.preset_idx][0]
         return tuple(o if o is not None else c
                      for o, c in zip(self.axis_overrides, cols))
+
+    def preset_axes(self, idx=None):
+        """The (x, y, z) axis keys a preset itself names, overrides not applied."""
+        i = self.preset_idx if idx is None else int(idx)
+        return tuple(self._presets[i][0])
+
+    def preset_resolvable(self, idx=None):
+        """True when every axis the preset names is a field that exists now.
+
+        A saved preset may point at a dataset column that is not loaded in this
+        session -- datasets apply after the engine is built -- or at a computed
+        field that was removed. Until its columns are present it cannot be
+        plotted, so selection must refuse it rather than KeyError later.
+        """
+        fields = set(self.numeric_axis_fields())
+        fields.add(NEUTRAL_AXIS_KEY)
+        return all(k in fields for k in self.preset_axes(idx))
 
     def numeric_axis_fields(self):
         """Every carrier field an axis may be overridden with, sorted.
@@ -932,14 +1082,19 @@ class FilterEngine:
         for key, col in self.dataset_columns.items():
             if col.ndim == 1 and col.size == n and col.dtype.kind in "iuf":
                 out.append(key)
+        # Computed fields - always numeric, 1D, aligned
+        for key, col in self.computed_fields.items():
+            if col.ndim == 1 and col.size == n and col.dtype.kind in "iuf":
+                out.append(key)
         return sorted(out)
 
     def set_axis_override(self, idx, key):
         """Replace one axis of the active preset with a numeric carrier field.
 
         `idx` is the axis position (0=x, 1=y, 2=z). `key` may be None to go
-        back to the preset's own column for that axis. Does not touch the rule
-        epoch -- changing what is *plotted* selects nothing.
+        back to the preset's own column for that axis, or NEUTRAL_AXIS_KEY for
+        a flat axis. Does not touch the rule epoch -- changing what is
+        *plotted* selects nothing.
         """
         i = int(idx)
         if not 0 <= i < 3:
@@ -948,7 +1103,7 @@ class FilterEngine:
             self.axis_overrides[i] = None
             return
         key = str(key)
-        if key not in self.numeric_axis_fields():
+        if key != NEUTRAL_AXIS_KEY and key not in self.numeric_axis_fields():
             raise ValueError("axis %d: %r is not a carrier column" % (i, key))
         self.axis_overrides[i] = key
 
@@ -963,36 +1118,36 @@ class FilterEngine:
         but is called "ln n", by design -- and an overridden axis is labelled
         with the column that now stands there.
         """
-        labs = PRESETS[self.preset_idx][1]
+        labs = self._presets[self.preset_idx][1]
         return tuple(o if o is not None else lab
                      for o, lab in zip(self.axis_overrides, labs))
 
     def preset_count(self):
         """How many view presets exist (the number keys are 1..this)."""
-        return len(PRESETS)
+        return len(self._presets)
 
     def preset_labels_list(self):
-        """Labels of every preset, for the mode buttons' tooltips."""
-        return [tuple(labs) for _cols, labs, _opts in PRESETS]
+        """Labels of every preset, for the preset pickers' tooltips."""
+        return [tuple(labs) for _cols, labs, _opts in self._presets]
 
     def preset_name(self, idx=None):
         """The canonical name of one preset: the coordinate system's own name.
 
-        This is the single source for the name. The bar's mode buttons render
+        This is the single source for the name. The bar's preset picker renders
         it rather than an index, so a reader sees "Moment-Fibre" instead of
         having to count to a preset, and the prose here, the tooltips and the
         tests all name the same thing instead of three sets of words drifting.
         """
         i = self.preset_idx if idx is None else int(idx)
-        return PRESETS[i][2].get("name") or "Mode %d" % (i + 1)
+        return self._presets[i][2].get("name") or "Mode %d" % (i + 1)
 
     def preset_names(self):
-        """Canonical name of every preset, in order, for the mode buttons."""
-        return [self.preset_name(i) for i in range(len(PRESETS))]
+        """Canonical name of every preset, in order, for the preset picker."""
+        return [self.preset_name(i) for i in range(len(self._presets))]
 
     def preset_options(self):
         """Per-preset behaviour flags, e.g. intrinsic / omega colouring."""
-        return PRESETS[self.preset_idx][2]
+        return self._presets[self.preset_idx][2]
 
     def preset_is_intrinsic(self):
         """True when the preset's axes are the quantities themselves.
@@ -1015,6 +1170,57 @@ class FilterEngine:
         """
         return self.preset_options().get("color", "omega")
 
+    def save_custom_preset(self, name, persist=True):
+        """Store the current axis configuration as a custom preset.
+
+        Captures each axis's effective key and label -- whatever stands there
+        now, including the neutral axis -- under `name`. `persist` writes the
+        preset to settings so it returns on the next launch. A preset's axes
+        are resolved only when it is picked, so a column that is gone later is
+        not a problem here; the preset simply sits unpickable until it returns.
+        """
+        name = str(name).strip()
+        if not name:
+            raise ValueError("a preset name may not be empty")
+        if len(name) > 40:
+            raise ValueError("a preset name may not exceed 40 characters")
+        for i in range(len(self._presets)):
+            if self._presets[i][2].get("name") == name:
+                raise ValueError("%r is already a view preset" % name)
+        entry = {"name": name,
+                 "axes": [str(k) for k in self.axis_keys()],
+                 "labels": [str(l) for l in self.preset_labels()]}
+        self._presets.append((tuple(entry["axes"]), tuple(entry["labels"]),
+                              {"name": name, "custom": True}))
+        if persist:
+            try:
+                from app.data import settings_store
+                s = settings_store.load_settings()
+                s["presets"] = [p for p in s.get("presets", [])] + [entry]
+                settings_store.save_settings(s)
+            except Exception:
+                pass
+
+    def remove_custom_preset(self, idx, persist=True):
+        """Forget one user-saved preset; built-in presets cannot be removed."""
+        idx = int(idx)
+        base = len(PRESETS)
+        if not base <= idx < len(self._presets):
+            raise ValueError("preset %d is not a custom preset" % idx)
+        removed = self._presets[idx][2].get("name")
+        self._presets.pop(idx)
+        if persist:
+            try:
+                from app.data import settings_store
+                s = settings_store.load_settings()
+                s["presets"] = [p for p in s.get("presets", [])
+                                if p.get("name") != removed]
+                settings_store.save_settings(s)
+            except Exception:
+                pass
+        if self.preset_idx >= len(self._presets):
+            self.set_preset(0)
+
     # The two prime-factor counts, which differ only in whether repeats count.
     # Omega is the sum of the exponents -- every prime counted once per power,
     # so 8 = 2^3, 12 = 2^2*3 and 30 = 2*3*5 are all Omega = 3. omega is the
@@ -1023,21 +1229,27 @@ class FilterEngine:
     # carrier, which is why this is a choice and not a detail.
 
     def color_fields(self):
-        """Every field the ramp may colour by: integer-valued and sorted.
+        """Every field the ramp may colour by: numeric and sorted.
 
-        The ramp is indexed by value-1 (see canvas `_sync_channel_markers`), so
-        a field has to be whole-numbered to be coloured at all. Omega and omega
-        lead, since they are the counts the switch started with; the rest of
-        the carrier's and the datasets' integer columns follow alphabetically.
+        The same set the axis picker offers (`numeric_axis_fields`): the ramp is
+        indexed by the field's integer part -- canvas `_sync_channel_markers`
+        casts to int64 -- so a whole-numbered field colours exactly and a float
+        field buckets by its floor. Not a separate, narrower list, because a
+        column you may plot on an axis you may also colour by. Omega and omega
+        lead, since they are the counts the switch started with; the rest of the
+        carrier's and the datasets' columns follow alphabetically.
         """
         n = len(self.n)
         fields = []
         for key, val in self.data.items():
             arr = np.asarray(val)
-            if arr.ndim == 1 and arr.size == n and arr.dtype.kind in "iu":
+            if arr.ndim == 1 and arr.size == n and arr.dtype.kind in "iuf":
                 fields.append(key)
         for key, col in self.dataset_columns.items():
-            if col.ndim == 1 and col.size == n and col.dtype.kind in "iu":
+            if col.ndim == 1 and col.size == n and col.dtype.kind in "iuf":
+                fields.append(key)
+        for key, col in self.computed_fields.items():
+            if col.ndim == 1 and col.size == n and col.dtype.kind in "iuf":
                 fields.append(key)
         fields = sorted(fields)
         lead = [k for k in ("Omega", "omega") if k in fields]
@@ -1064,8 +1276,7 @@ class FilterEngine:
         """
         key = str(key).strip()
         if key not in self.color_fields():
-            raise ValueError("color count %r: not an integer-valued field"
-                             % key)
+            raise ValueError("color count %r: not a numeric field" % key)
         if key != self.color_count:
             self.color_count = key
             return True
@@ -1196,18 +1407,29 @@ class FilterEngine:
         return out
 
     def axis_column(self, key):
-        """Float64 array for one axis key: a carrier field or dataset column.
+        """Float64 array for one axis key: a carrier field, dataset or computed column.
 
-        Dataset columns are checked first since they share the same namespace
-        as carrier fields (collision prevented at registration).
+        Dataset and computed columns are checked first since they share the
+        same namespace as carrier fields (collision prevented at registration).
         """
+        if key == NEUTRAL_AXIS_KEY:
+            return np.zeros(len(self.n), dtype=np.float64)
         if key in self.dataset_columns:
             return np.asarray(self.dataset_columns[key], dtype=np.float64)
+        if key in self.computed_fields:
+            return np.asarray(self.computed_fields[key], dtype=np.float64)
         return np.asarray(self.data[key], dtype=np.float64)
 
     def set_preset(self, idx):
         idx = int(idx)
-        self.preset_idx = max(0, min(len(PRESETS) - 1, idx))
+        idx = max(0, min(len(self._presets) - 1, idx))
+        # A preset whose axes are not all present cannot be plotted -- a saved
+        # preset may name a dataset column that is not loaded yet -- so the
+        # switch is refused rather than KeyErroring on the first draw. The
+        # picker greyed it out, and once its columns return the switch works.
+        if not self.preset_resolvable(idx):
+            return
+        self.preset_idx = idx
         # A preset names its own axes; an override from a previous mode must
         # not leak across the switch and silently plot tau where M2 was asked
         # for.

@@ -137,7 +137,7 @@ def build_fibre_csr(factorization):
     )
 
 
-def load_carrier(path=None):
+def load_carrier(path=None, size=None):
     """Load the CSV, map aliases and return the carrier as a dict.
 
     Returns a dict with the EXPECTED fields as numpy arrays (factorization as
@@ -145,10 +145,16 @@ def load_carrier(path=None):
     the engine's fibre cache. The maximum n is read from the data itself,
     never guessed from the filename, and every fallback is gone: the required
     columns are required.
+
+    With no `path`, the carrier of `size` (or the settings' carrier_size) is
+    used, generated on demand if it is not on disk.
     """
-    p = Path(path) if path is not None else CARRIERS_DIR / "spectral_geometry_dataset_100_000.csv"
-    if not p.exists():
-        raise CarrierError("carrier not found: %s" % p)
+    if path is None:
+        p = ensure_carrier(size)
+    else:
+        p = Path(path)
+        if not p.exists():
+            raise CarrierError("carrier not found: %s" % p)
     df = pd.read_csv(p)
 
     cols = set(df.columns)
@@ -211,7 +217,51 @@ def load_carrier(path=None):
 
 # The folder the carrier picker reads. CSVs dropped in here are listed by name,
 # so a carrier is picked rather than typed as a path.
-CARRIERS_DIR = Path(__file__).resolve().parents[2] / "carriers"
+CARRIERS_DIR = Path(__file__).resolve().parents[2] / "data" / "carriers"
+
+# A carrier is exactly n = 2..N. The engine uses the one size the settings ask
+# for (default 100k) and generates it lazily rather than keeping every size.
+DEFAULT_CARRIER_SIZE = 100_000
+
+
+def carrier_path_for_size(size):
+    """The conventional path a carrier of `size` lives at.
+
+    The name uses underscore thousands separators (spectral_geometry_dataset_1_000_000.csv),
+    matching the shipped sets, so a lookup finds the file that exists.
+    """
+    return CARRIERS_DIR / (
+        "spectral_geometry_dataset_%s.csv" % format(int(size), "_"))
+
+
+def carrier_size_from_name(name):
+    """The size a carrier filename encodes (e.g. ..._1_000_000.csv -> 1000000)."""
+    digits = "".join(ch for ch in Path(name).stem if ch.isdigit())
+    return int(digits) if digits else None
+
+
+def configured_carrier_size():
+    """The carrier size the settings ask for, defaulting to 1M."""
+    try:
+        from app.data import settings_store
+        return int(settings_store.load_settings().get(
+            "carrier_size", DEFAULT_CARRIER_SIZE))
+    except Exception:
+        return DEFAULT_CARRIER_SIZE
+
+
+def ensure_carrier(size=None, progress=None):
+    """Path to the carrier of `size`, generating it on disk if missing."""
+    if size is None:
+        size = configured_carrier_size()
+    size = int(size)
+    p = carrier_path_for_size(size)
+    if not p.exists():
+        if progress:
+            progress(size)
+        from app.data.dataset_generator import generate_carrier
+        generate_carrier(size, p)
+    return p
 
 
 def _row_count(path, chunk=1 << 20):
@@ -288,18 +338,40 @@ class DatasetError(RuntimeError):
 # probe() demands the whole carrier schema and would refuse an `n,field` file
 # outright, so one folder cannot hold both shapes without teaching probe() to
 # tell them apart. Split by location instead of by guessing from a header.
-DATASETS_DIR = Path(__file__).resolve().parents[2] / "datasets"
+DATASETS_DIR = Path(__file__).resolve().parents[2] / "data" / "datasets"
 
 
-def list_datasets(directory=None):
+def list_datasets(directory=None, carrier_size=None):
     """Every .csv in the dataset folder, described but not loaded.
 
     Cheap: header and dtypes only, so a folder of large files can be listed.
+
+    A carrier is one size (n = 2..N), so a dataset built for another size does
+    not line up and is hidden when `carrier_size` is given. Only the `n` column
+    is read to learn a file's size, and only then.
     """
     d = Path(directory) if directory is not None else DATASETS_DIR
     if not d.is_dir():
         return []
-    return [probe_dataset(p) for p in sorted(d.glob("*.csv")) if p.is_file()]
+    found = [probe_dataset(p) for p in sorted(d.glob("*.csv")) if p.is_file()]
+    if carrier_size is None:
+        return found
+    size = int(carrier_size)
+    kept = []
+    for info in found:
+        info["n_max"] = _dataset_n_max(info["path"])
+        if info["n_max"] == size:
+            kept.append(info)
+    return kept
+
+
+def _dataset_n_max(path):
+    """Highest `n` a dataset file carries, or None if it cannot be read."""
+    try:
+        n = pd.read_csv(path, usecols=["n"])["n"]
+        return int(n.max()) if len(n) else None
+    except Exception:
+        return None
 
 
 def probe_dataset(path):

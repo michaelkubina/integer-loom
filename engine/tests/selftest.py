@@ -199,8 +199,12 @@ def run(engine, data):
                     and np.array_equal(
                         np.asarray(engine.coordinates())[:, 2], big_f))
     engine.set_preset(0)
-    n_modes_ok = (engine.preset_count() == 2
-                  and len(engine.preset_labels_list()) == 2
+    # The two built-in presets lead, in order; user-saved presets may follow,
+    # so the count and the label list are length-tolerant, but the built-in
+    # pair is fixed.
+    n_modes_ok = (engine.preset_count() >= 2
+                  and len(engine.preset_labels_list()) == engine.preset_count()
+                  and engine.preset_names()[:2] == ["Moment-Fibre", "Separation"]
                   and engine.preset_idx == 0
                   and engine.preset_columns() == ("M1", "K", "M2"))
     ck("view presets build finite coordinates",
@@ -297,8 +301,7 @@ def run(engine, data):
         hasattr(engine, attr) for attr in
         ("set_n_scale", "n_scale_values", "n_log_divisor",
          "n_divisor_from_x", "preset_n_derived_axes")
-    ) and len(engine.preset_labels_list()) == len(engine.preset_count() * [0]) \
-        or len(engine.preset_labels_list()) == 2
+    ) and len(engine.preset_labels_list()) == engine.preset_count()
     from app.core.filter_engine import PRESETS
     two_modes = len(PRESETS) == 2
     no_scale_keys = not any(
@@ -311,16 +314,19 @@ def run(engine, data):
        "scale-api-removed=%s presets=%d retired-keys-gone=%s"
        % (scale_gone, len(PRESETS), no_scale_keys))
 
-    # Mode buttons carry the full triple in a tooltip and nothing is
-    # substituted, so the two modes must differ in z and say so.
+    # The preset picker items carry the full triple in a tooltip and nothing is
+    # substituted, so the two built-in modes must differ in z and say so; any
+    # user-saved presets follow afterwards, so counts are tolerant of them.
     button_labs = engine.preset_labels_list()
-    button_ok = (len(button_labs) == 2
+    button_ok = (len(button_labs) == engine.preset_count()
+                 and engine.preset_count() >= 2
                  and button_labs[0] == ("M1", "K(n)", "M2")
                  and button_labs[1] == ("ln n", "K(n)", "Omega")
                  and all("{" not in t for labs in button_labs for t in labs))
-    ck("mode buttons carry literal axis labels",
+    ck("preset pickers carry literal axis labels",
        button_ok,
-       "mode1=%s mode2=%s" % (list(button_labs[0]), list(button_labs[1])))
+       "mode1=%s mode2=%s count=%d"
+       % (list(button_labs[0]), list(button_labs[1]), engine.preset_count()))
 
     # The constant-Omega ribbons are the sheet guides for the separation
     # mode, so they must be built from that mode's own z, which is Omega
@@ -552,6 +558,71 @@ def run(engine, data):
        "override=(%s) back=%s wiped=%s"
        % (ov_keys, back_keys, wiped))
 
+    # The neutral axis is a first-class axis choice, not a field: it may be
+    # set via set_axis_override even though it is not in numeric_axis_fields,
+    # plots as a constant zero column, and is labelled as the flat axis.
+    from app.core.filter_engine import NEUTRAL_AXIS_KEY
+    engine.set_axis_override(0, NEUTRAL_AXIS_KEY)
+    n_xyz = np.asarray(engine.coordinates(), dtype=np.float64)
+    neutral_ok = (engine.axis_keys()[0] == NEUTRAL_AXIS_KEY
+                  and engine.preset_labels()[0] == NEUTRAL_AXIS_KEY
+                  and (n_xyz[:, 0] == 0.0).all()
+                  and len(engine.axis_column(NEUTRAL_AXIS_KEY)) == len(engine.n)
+                  and NEUTRAL_AXIS_KEY not in engine.numeric_axis_fields())
+    engine.set_axis_override(0, None)
+    ck("the neutral axis plots a flat zero column and labels itself",
+       neutral_ok and engine.axis_keys()[0] == "M1",
+       "keys=%s labels=%s zero=%s"
+       % (engine.axis_keys(), engine.preset_labels(),
+          bool((n_xyz[:, 0] == 0.0).all())))
+
+    # Saving the current axes as a custom preset stores them concretely --
+    # including the neutral axis -- and applying it reproduces the save-time
+    # coordinates; forgetting it restores the preset list. persist=False keeps
+    # the user's settings file untouched.
+    base_count = engine.preset_count()
+    engine.set_axis_override(1, NEUTRAL_AXIS_KEY)
+    engine.save_custom_preset("Probe View", persist=False)
+    saved_key = engine.axis_keys()
+    saved_label = engine.preset_labels()
+    p_idx = engine.preset_count() - 1
+    save_xyz = np.asarray(engine.coordinates(), dtype=np.float64)
+    saved_ok = (engine.preset_count() == base_count + 1
+                and engine.preset_name(p_idx) == "Probe View"
+                and engine.preset_axes(p_idx) == saved_key
+                and engine.preset_resolvable(p_idx))
+    engine.set_preset(0)
+    engine.set_preset(p_idx)
+    cp_xyz = np.asarray(engine.coordinates(), dtype=np.float64)
+    applied_ok = (engine.preset_idx == p_idx
+                  and np.array_equal(cp_xyz, save_xyz))
+    engine.remove_custom_preset(p_idx, persist=False)
+    ck("a custom preset saves, applies and forgets the current axes",
+       saved_ok and applied_ok
+       and engine.preset_count() == base_count
+       and "Probe View" not in engine.preset_names(),
+       "saved=%s applied=%s labels=%s"
+       % (saved_ok, applied_ok, saved_label))
+
+    # A custom preset may name a column that is not present -- a dataset field
+    # not yet loaded -- and must then refuse selection instead of KeyErroring
+    # on the first draw; it becomes pickable again once the column exists.
+    # A custom preset may name a column that is not present -- a dataset field
+    # not yet loaded -- and must then refuse selection instead of KeyErroring
+    # on the first draw; it becomes pickable again once the column exists.
+    engine._presets.append(((NEUTRAL_AXIS_KEY, "not_a_column", "M2"),
+                            ("· 0", "phantom", "M2"),
+                            {"name": "Phantom View", "custom": True}))
+    ph = engine.preset_count() - 1
+    gone = not engine.preset_resolvable(ph)
+    engine.set_preset(ph)
+    stayed = engine.preset_idx != ph
+    engine._presets.pop(ph)
+    ck("an unresolvable preset stays unparseable-until-pickable",
+       gone and stayed and engine.preset_idx == 0,
+       "unresolvable=%s preset_idx=%d/%d"
+       % (gone, engine.preset_idx, ph))
+
     # A collision-free view is what M1 forces (see the note below), so the
     # meaningful assertion is the transform: affine, one shared denominator,
     # so equal inputs stay equal and nothing can be nudged apart. _norm
@@ -739,16 +810,13 @@ def run(engine, data):
     # ---- the theme store is data that validates itself --------------------
     # The loader refuses a theme that is broken or fails its contrast floors,
     # so loading every shipped theme is the test that none of them regressed.
-    # Each must also name a ramp that exists, and every shipped ramp must
-    # build the Omega table the view draws.
+    # Every shipped ramp must build the Omega table the view draws.
     from app.ui import theme as _theme
     themes_ok = all(
         _theme.get(n) and not _theme.contrast_failures(_theme.get(n))
         for n in _theme.names())
-    named_ramp_ok = all(
-        t.colorramp in _theme.RAMPS for t in _theme.THEMES.values())
     ramps_ok = True
-    hold_ramp = _theme.active_ramp().name
+    hold_ramp = _theme.active_ramp()
     for name in _theme.ramps():
         _theme.set_ramp(name)
         tab = _OCT(z_max, _theme.active_ramp())
@@ -756,11 +824,10 @@ def run(engine, data):
                     and (tab >= 0).all() and (tab <= 1).all()
                     and (tab[:, 3] > 0).all())
     _theme.set_ramp(hold_ramp)
-    ck("every shipped theme passes its contrast floors and names a real ramp",
-       themes_ok and named_ramp_ok and ramps_ok,
-       "themes=%d ramps=%d contrast-ok=%s named-ramp-ok=%s ramp-build-ok=%s"
-       % (len(_theme.names()), len(_theme.ramps()), themes_ok,
-          named_ramp_ok, ramps_ok))
+    ck("every shipped theme passes its contrast floors and ramps build tables",
+       themes_ok and ramps_ok,
+       "themes=%d ramps=%d contrast-ok=%s ramp-build-ok=%s"
+       % (len(_theme.names()), len(_theme.ramps()), themes_ok, ramps_ok))
 
     ck("markers pin the border to zero, and point size is a 5-step ramp",
        none_ok and steps_ok and rim_ok,
@@ -884,14 +951,14 @@ def run(engine, data):
        and engine.color_count_key() == "Omega",
 "refused=%r accepted=%r padded-omega=%s"
         % (refused, accepted, padded_differs))
-    # The ramp is indexed by value-1, so the choice is wider than the two
-    # counts: any integer-valued field (encodes the same "level" idea) may be
+    # The ramp is indexed by the field's integer part, so the choice is wider
+    # than the two counts: any numeric field the axis picker offers may be
     # coloured, and its ramp's extent is its own maximum.
     fields = engine.color_fields()
     tau = engine.set_color_count("tau")
     tau_max = engine.color_count_max()
     back = engine.set_color_count("Omega")
-    ck("the ramp may colour by any integer-valued field, not only the two counts",
+    ck("the ramp may colour by any numeric field, not only the two counts",
        "Omega" in fields and "omega" in fields and "tau" in fields
        and tau and tau_max == int(engine.data["tau"].max())
        and back and engine.color_count_key() == "Omega",

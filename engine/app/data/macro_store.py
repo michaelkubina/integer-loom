@@ -1,4 +1,4 @@
-"""The macro store: engine/macros/macros.json.
+"""The macro store: engine/data/macros/macros.json.
 
 One file, two kinds of named filter, and the kind is the whole of the
 immutability rule:
@@ -31,7 +31,7 @@ import json
 import keyword
 from pathlib import Path
 
-MACROS_DIR = Path(__file__).resolve().parents[2] / "macros"
+MACROS_DIR = Path(__file__).resolve().parents[2] / "data" / "macros"
 MACROS_PATH = MACROS_DIR / "macros.json"
 
 DEFAULT = "default"

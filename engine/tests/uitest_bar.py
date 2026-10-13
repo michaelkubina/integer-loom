@@ -113,56 +113,138 @@ def run(ctx):
         and row[-1] == "barArea",
         "row=%s" % row)
 
-    # Switching mode from the bar must still reach the engine, and the bar
-    # radios are the same objects _sync_preset_controls drives.
-    win.mode_buttons[1].setChecked(True)
+    # Switching mode from the bar must still reach the engine, and the bar's
+    # dropdown is the same object _sync_preset_controls drives.
+    win.preset_combo.setCurrentIndex(1)
     app.processEvents()
-    chk("a bar mode radio still switches the engine preset",
+    chk("the preset dropdown still switches the engine preset",
         win.engine.preset_idx == 1,
         "preset_idx=%d" % win.engine.preset_idx)
     win._apply_preset(0)
     app.processEvents()
-    chk("the mode radio reflects a preset change made elsewhere",
-        win.mode_buttons[0].isChecked() and win.engine.preset_idx == 0,
-        "preset_idx=%d checked=%s"
-        % (win.engine.preset_idx, win.mode_buttons[0].isChecked()))
+    chk("the preset dropdown reflects a preset change made elsewhere",
+        win.preset_combo.currentIndex() == 0 and win.engine.preset_idx == 0,
+        "preset_idx=%d combo=%d"
+        % (win.engine.preset_idx, win.preset_combo.currentIndex()))
 
-    # The bar offers exactly the two surviving modes, Moment-Fibre first, and
-    # there is no size-scale cluster beside it any more.
-    chk("the bar offers two modes, Moment-Fibre first",
-        len(win.mode_buttons) == 2
-        and win.engine.preset_count() == 2
-        and win.engine.preset_names() == ["Moment-Fibre", "Separation"]
+    # The dropdown offers the two built-in modes first, Moment-Fibre first,
+    # then any user-saved presets, and there is no size-scale cluster beside
+    # it any more.
+    chk("the preset dropdown lists every preset, Moment-Fibre first",
+        win.preset_combo.count() == win.engine.preset_count()
+        and win.engine.preset_count() >= 2
+        and win.engine.preset_names()[:2] == ["Moment-Fibre", "Separation"]
         and win.engine.preset_labels_list()[0] == ("M1", "K(n)", "M2")
-        and win.engine.preset_labels_list()[1] == ("ln n", "K(n)", "Omega"),
-        "buttons=%d presets=%d names=%s first=%s second=%s"
-        % (len(win.mode_buttons), win.engine.preset_count(),
-           win.engine.preset_names(),
-           list(win.engine.preset_labels_list()[0]),
-           list(win.engine.preset_labels_list()[1])))
+        and win.engine.preset_labels_list()[1] == ("ln n", "K(n)", "Omega")
+        and [win.preset_combo.itemText(i) for i in range(win.preset_combo.count())]
+        == win.engine.preset_names(),
+        "count=%d presets=%d names=%s"
+        % (win.preset_combo.count(), win.engine.preset_count(),
+           win.engine.preset_names()))
 
-    # The buttons must show the coordinate system's name, not an index, and the
-    # name must come from the engine so the bar and the prose cannot drift. An
-    # index on the button makes the reader count to learn what they are looking
-    # at. Asserted on the widget text, since that is the thing the user reads.
-    chk("the mode buttons are labelled with the coordinate system's name",
-        [b.text() for b in win.mode_buttons] == ["Moment-Fibre", "Separation"]
-        and not any(b.text().strip().isdigit() for b in win.mode_buttons)
-        and all(win.engine.preset_names()[i] in win.mode_buttons[i].text()
-                for i in range(len(win.mode_buttons)))
-        and all("axes:" in win.mode_buttons[i].toolTip()
+    # The dropdown must show the coordinate system's name, not an index, and
+    # the name must come from the engine so the dropdown and the prose cannot
+    # drift. An index on the item makes the reader count to learn what they
+    # are looking at. The axis triple lives on the per-item tooltip, and a
+    # preset whose columns are missing is greyed out rather than listed.
+    from PySide6.QtCore import Qt
+    chk("the preset dropdown items are named, indexed by their tooltips",
+        not any(win.preset_combo.itemText(i).strip().isdigit()
+                for i in range(win.preset_combo.count()))
+        and all(win.preset_combo.itemText(i) == win.engine.preset_names()[i]
+                for i in range(win.engine.preset_count()))
+        and all("axes:" in (win.preset_combo.itemData(i, Qt.ItemDataRole.ToolTipRole) or "")
                 and win.engine.preset_labels_list()[i][0]
-                in win.mode_buttons[i].toolTip()
-                for i in range(len(win.mode_buttons))),
-        "texts=%s tooltips=%s"
-        % ([b.text() for b in win.mode_buttons],
-           [b.toolTip().replace("\n", " ") for b in win.mode_buttons]))
+                in (win.preset_combo.itemData(i, Qt.ItemDataRole.ToolTipRole) or "")
+                for i in range(win.engine.preset_count())),
+        "items=%s"
+        % [win.preset_combo.itemText(i)
+           for i in range(win.preset_combo.count())])
     chk("the size-scale cluster and its radios are gone",
         not hasattr(win, "scale_cluster")
         and not hasattr(win, "x_lin")
         and not hasattr(win, "x_log")
         and not hasattr(win, "x_log10"),
         "scale_cluster=%s" % hasattr(win, "scale_cluster"))
+
+    # The axis pickers offer the neutral "· 0" axis between "preset" and the
+    # fields, and picking it replaces that axis with a flat zero column that
+    # the labels and the combinators still read.
+    from app.core.filter_engine import NEUTRAL_AXIS_KEY
+    zr = [r for r in range(win.axis_pickers[0].count())
+          if win.axis_pickers[0].itemData(r) == NEUTRAL_AXIS_KEY]
+    chk("each axis picker lists the neutral axis after 'preset'",
+        len(win.axis_pickers) == 3
+        and len(zr) == 1
+        and zr[0] == 1,
+        "neutral at index %s" % zr)
+    win.axis_pickers[0].setCurrentIndex(zr[0])
+    app.processEvents()
+    chk("picking the neutral axis overrides it with zeros",
+        win.engine.axis_keys()[0] == NEUTRAL_AXIS_KEY
+        and win.engine.axis_column(NEUTRAL_AXIS_KEY).size == len(win.engine.n)
+        and not win.engine.axis_column(NEUTRAL_AXIS_KEY).any(),
+        "x_key=%r" % (win.engine.axis_keys()[0],))
+    win.axis_pickers[0].setCurrentIndex(0)
+    app.processEvents()
+    chk("'preset' in an axis picker restores the preset's own column",
+        win.engine.axis_keys() == win.engine.preset_axes(),
+        "keys=%s" % (win.engine.axis_keys(),))
+
+    # Saving the current axes as a named preset appends it to the dropdown,
+    # Forget removes it, and a built-in preset never offers Forget. The save
+    # is in-memory only (persist=False), so the user's settings stay untouched.
+    base = win.engine.preset_count()
+    win.engine.save_custom_preset("Probe View", persist=False)
+    win._sync_preset_controls()
+    s_last = win.engine.preset_count() - 1
+    chk("saving a preset appends it to the dropdown, named and pickable",
+        win.engine.preset_count() == base + 1
+        and win.engine.preset_name(s_last) == "Probe View"
+        and win.preset_combo.count() == win.engine.preset_count()
+        and win.preset_combo.itemText(s_last) == "Probe View"
+        and win.engine.preset_resolvable(s_last),
+        "count=%d name=%s" % (win.engine.preset_count(),
+                              win.engine.preset_name(s_last)))
+    win.preset_combo.setCurrentIndex(s_last)
+    app.processEvents()
+    chk("a saved preset is applied by the dropdown",
+        win.engine.preset_idx == s_last
+        and win.preset_forget.isEnabled(),
+        "preset_idx=%d forget_enabled=%s"
+        % (win.engine.preset_idx, win.preset_forget.isEnabled()))
+    win._apply_preset(0)
+    chk("Forget is disabled for a built-in preset",
+        not win.preset_forget.isEnabled(),
+        "forget_enabled=%s" % win.preset_forget.isEnabled())
+    win.engine.remove_custom_preset(s_last, persist=False)
+    win._sync_preset_controls()
+    chk("Forget removes the saved preset from the dropdown",
+        win.engine.preset_count() == base
+        and win.preset_combo.count() == base,
+        "count=%d combo=%d" % (win.engine.preset_count(),
+                               win.preset_combo.count()))
+
+    # A preset that names a column which is not present is greyed out in the
+    # dropdown and selection is resisted, then forgotten in place. This is the
+    # "saved preset whose dataset column is not loaded yet" case.
+    win.engine._presets.append(((NEUTRAL_AXIS_KEY, "not_a_column", "M2"),
+                                ("· 0", "phantom", "M2"),
+                                {"name": "Phantom View", "custom": True}))
+    win._sync_preset_controls()
+    ph = win.engine.preset_count() - 1
+    greyed = not win.preset_combo.model().item(ph).isEnabled()
+    win.preset_combo.setCurrentIndex(ph)
+    app.processEvents()
+    resisted = win.engine.preset_idx != ph
+    win.engine.remove_custom_preset(ph, persist=False)
+    win._sync_preset_controls()
+    chk("an unresolvable preset is greyed and resisted by the dropdown",
+        greyed and resisted and win.preset_combo.currentIndex()
+        == win.engine.preset_idx,
+        "greyed=%s resisted=%s combo=%d engine=%d"
+        % (greyed, resisted, win.preset_combo.currentIndex(),
+           win.engine.preset_idx))
 
     # Pan and Reset are gone, and the Fly toggle became the Regular/Free-Fly
     # mode toggle. Both removals are asserted as *absent* rather than merely

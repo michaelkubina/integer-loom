@@ -1,7 +1,7 @@
 """Persistence for series (named integer sets + colors).
 
 Each series is stored as a plain integer-per-line .txt file under
-engine/series/, indexed by manifest.json. save() writes series_raw, the full
+engine/data/series/, indexed by manifest.json. save() writes series_raw, the full
 member list; load() passes it through FilterEngine.add_series, which clips to
 the current carrier and keeps the list, so members outside today's carrier
 survive a round trip and reclip when the carrier grows.
@@ -14,7 +14,7 @@ from pathlib import Path
 
 from app.data.dataset_loader import sanitize_name
 
-SERIES_DIR = Path(__file__).resolve().parents[2] / "series"
+SERIES_DIR = Path(__file__).resolve().parents[2] / "data" / "series"
 MANIFEST = "manifest.json"
 # The manifest path is resolved from SERIES_DIR at use, not at import, so a test
 # (or a future "open a different store" control) can point the store elsewhere

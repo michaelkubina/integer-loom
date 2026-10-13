@@ -18,12 +18,17 @@ cd engine
 ../.venv/bin/python main.py                    # launch the GUI
 ../.venv/bin/python main.py --selftest         # headless: loader + filter engine checks
 ../.venv/bin/python main.py --uitest           # real window, offscreen Qt; walks the controls
-../.venv/bin/python main.py --generate         # regenerate the default dataset
-../.venv/bin/python main.py --csv path.csv     # load a different carrier
+../.venv/bin/python main.py --size 100000     # carrier size n<=N (settings default: 100k)
+../.venv/bin/python main.py --generate         # regenerate the carrier of the set size
+../.venv/bin/python main.py --csv path.csv     # load a specific carrier
 ```
 
+The size in `data/settings.json` (default 100k, light enough for the 3-D
+view) is the carrier in use; a missing carrier is generated on demand rather
+than precomputed for every size.
+
 The GUI needs a display. Both test modes run headless and are what to run
-after a change.
+after a change (on a small 100k carrier, for speed).
 
 ## What it does
 
@@ -59,7 +64,7 @@ $M_1 = \ln n$ so that $\exp(M_1) = n$ reconstructs the carrier.
 | `app/data/macro_store.py`, `macros/` | named filters: the engine's eight, fixed, and yours |
 | `app/data/session_store.py` | session persistence |
 | `tests/selftest.py`, `tests/uitest.py`, `tests/uitest_*.py` | the headless suite, the UI test entry point, and its 14 per-area modules |
-| `config/themes/`, `config/colorramps/` | the shipped themes and colour ramps, as JSON data |
+| `data/themes/` | the shipped themes, as JSON data |
 | `carriers/` | the canonical carriers, reachable from the root as `datasets/` |
 | `datasets/` | your own fields, keyed by `n`; tick a file to use its columns |
 | `IDEAS.md` | considered, not scheduled |

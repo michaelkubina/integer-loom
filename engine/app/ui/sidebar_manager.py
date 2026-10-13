@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QVBoxLayout,
@@ -26,11 +27,6 @@ from PySide6.QtWidgets import (
 def _ui_font():
     from app.ui.window import UI_FONT
     return UI_FONT
-
-
-def _ui_text_dim():
-    from app.ui.window import UI_TEXT_DIM
-    return UI_TEXT_DIM
 
 
 class SidebarManager:
@@ -73,7 +69,7 @@ class SidebarManager:
     # ---- catalog (series files on disk) ------------------------------------
 
     def read_catalog(self):
-        """Rescan engine/series/ and rebuild the catalog list."""
+        """Rescan engine/data/series/ and rebuild the catalog list."""
         from app.data.series_store import catalog, SERIES_DIR
         for row in self.catalog_rows.values():
             self.window._destroy_row(self.catalog_dyn, row["row"])
@@ -91,7 +87,7 @@ class SidebarManager:
         try:
             shown = SERIES_DIR
         except Exception:
-            shown = "engine/series"
+            shown = "engine/data/series"
         if rows:
             self.catalog_status.setText(
                 "%d set(s) in the folder, %d loaded." % (len(rows), loaded))
@@ -119,8 +115,8 @@ class SidebarManager:
         else:
             badge, tip = "on disk", "found in the folder; not in the manifest"
         info = QLabel("%d  %s" % (r["count"], badge))
+        info.setObjectName("dimInfo")
         info.setToolTip(tip)
-        info.setStyleSheet("color:%s; %s" % (_ui_text_dim(), _ui_font()))
         info.setFixedWidth(96)
         pick = QPushButton("Load")
         pick.setFixedWidth(48)
@@ -193,7 +189,7 @@ class SidebarManager:
         row = QHBoxLayout()
         read = QPushButton("Read folder")
         read.setToolTip(
-            "Rescan engine/datasets/ for .csv files. A file needs `n` and at "
+            "Rescan engine/data/datasets/ for .csv files. A file needs `n` and at "
             "least one field of your own; it is matched to the carrier by n, "
             "and an n the carrier does not carry is left out rather than "
             "computed. Nothing is loaded by this.")
@@ -205,11 +201,71 @@ class SidebarManager:
         host.layout().addLayout(self._dat_layout)
         self.dat_rows = {}
         self.dat_status = QLabel("")
+        self.dat_status.setObjectName("datStatus")
         self.dat_status.setWordWrap(True)
-        self.dat_status.setStyleSheet("color:%s; %s" % (_ui_text_dim(), _ui_font()))
         host.layout().addWidget(self.dat_status)
         self.dat_dir = DATASETS_DIR
+        self._new_field_row(host)
         self.read_datasets()
+
+    def _new_field_row(self, host):
+        """A name + expression row and the two ways to persist a field.
+
+        The engine already speaks the rule language over the carrier's columns,
+        so a formula can become a column: `Add field` keeps it as a computed
+        field (re-derived on the next carrier), `Materialize` writes it to
+        engine/data/datasets/ so it is a file like any other.
+        """
+        name_row = QHBoxLayout()
+        self.field_name = QLineEdit()
+        self.field_name.setPlaceholderText("field name")
+        self.field_expr = QLineEdit()
+        self.field_expr.setPlaceholderText("expression, e.g. K / Omega")
+        name_row.addWidget(self.field_name, 1)
+        name_row.addWidget(self.field_expr, 2)
+        host.layout().addLayout(name_row)
+        btn_row = QHBoxLayout()
+        add = QPushButton("Add field")
+        add.setToolTip(
+            "Register the expression as a computed column the rule and the "
+            "axis/colour pickers may use. Saved in settings.json and re-derived "
+            "whenever a carrier is loaded.")
+        add.clicked.connect(self._add_computed_field)
+        mat = QPushButton("Materialize")
+        mat.setToolTip(
+            "Write the expression to engine/data/datasets/<name>.csv, so it is "
+            "a dataset file like any other.")
+        mat.clicked.connect(self._materialize_field)
+        btn_row.addWidget(add)
+        btn_row.addWidget(mat)
+        btn_row.addStretch(1)
+        host.layout().addLayout(btn_row)
+
+    def _add_computed_field(self):
+        name = self.field_name.text().strip()
+        expr = self.field_expr.text().strip()
+        try:
+            self.engine.register_computed(name, expr)
+        except Exception as exc:
+            self.dat_status.setText(str(exc))
+            return
+        self.dat_status.setText("field %r added (computed, persisted)." % name)
+        self.window._sync_field_combos()
+        self.window._sync_preset_controls()
+        self.window._refresh_focus()
+
+    def _materialize_field(self):
+        from app.data.dataset_materializer import materialize
+        name = self.field_name.text().strip()
+        expr = self.field_expr.text().strip()
+        try:
+            path = materialize(self.engine, name, expr,
+                               directory=self.dat_dir, overwrite=True)
+        except Exception as exc:
+            self.dat_status.setText(str(exc))
+            return
+        self.read_datasets()
+        self.dat_status.setText("wrote %s; tick it to apply." % path.name)
 
     def read_datasets(self):
         """Rescan the datasets folder and rebuild the checkbox rows."""
@@ -218,7 +274,7 @@ class SidebarManager:
             self.window._destroy_row(self._dat_layout, row["row"])
         self.dat_rows = {}
         try:
-            found = list_datasets(self.dat_dir)
+            found = list_datasets(self.dat_dir, carrier_size=self.engine.n_max)
         except Exception as exc:
             self.dat_status.setText("Could not read the folder: %s" % exc)
             return 0
@@ -227,8 +283,9 @@ class SidebarManager:
             self._add_dataset_row(info, info["name"] in applied)
         if not found:
             self.dat_status.setText(
-                "No .csv in engine/datasets/. A file is `n` plus one or more "
-                "fields of your own; each row is matched to the carrier by n.")
+                "No .csv in engine/data/datasets/ for this carrier size (%d). "
+                "A file is `n` plus one or more fields of your own; each row is "
+                "matched to the carrier by n." % self.engine.n_max)
         else:
             self.dat_status.setText(
                 "%d file(s), %d applied." % (len(found), len(applied)))
@@ -278,7 +335,8 @@ class SidebarManager:
             self.dat_rows[name]["cbox"].blockSignals(False)
             self.dat_status.setText(str(exc))
             return
-        self.window._sync_axis_fields()
+        self.window._sync_field_combos()
+        self.window._sync_preset_controls()
         self.window._refresh_focus()
 
     # ---- carriers section --------------------------------------------------
@@ -379,20 +437,47 @@ class SidebarManager:
             self._set_busy(False)
         self.read_carriers()
         self.set_carrier_label(path)
+        self.read_datasets()
+        from app.data.dataset_loader import carrier_size_from_name
+        size = carrier_size_from_name(path)
+        if size and hasattr(self.window, "carrier_size_spin"):
+            self.window.carrier_size_spin.setValue(size)
         self.car_status.setText("Loaded %s." % Path(path).name)
         return True
 
+    def use_carrier_size(self, size):
+        """Persist `size`, generate the carrier if missing, then load it.
+
+        A carrier is one size (n = 2..N); the settings name the size in use so
+        only that one is ever on disk. Generating it is the slow path and says
+        so rather than freezing with no report.
+        """
+        from app.data import settings_store
+        from app.data.dataset_loader import ensure_carrier, carrier_path_for_size
+        size = int(size)
+        s = settings_store.load_settings()
+        s["carrier_size"] = size
+        settings_store.save_settings(s)
+        target = carrier_path_for_size(size)
+        if not target.exists():
+            self.car_status.setText("Generating carrier n<=%d ..." % size)
+            self._set_busy(True)
+            QApplication.processEvents()
+            try:
+                ensure_carrier(size)
+            except Exception as exc:
+                self.car_status.setText("Could not generate carrier: %s" % exc)
+                return False
+            finally:
+                self._set_busy(False)
+        return self._load_carrier(str(target))
+
     def _set_busy(self, on):
         """A visible, non-blocking busy state for a load that takes seconds."""
-        from app.ui.window import UI_FIELD_BG, UI_TEXT, UI_BORDER_INPUT
         if on:
             if self._busy_label is None:
                 lab = QLabel("Loading carrier…", self.window)
                 lab.setObjectName("busyOverlay")
-                lab.setStyleSheet(
-                    "QLabel{ background:%s; color:%s; border:1px solid %s;"
-                    " padding:10px 16px; %s}"
-                    % (UI_FIELD_BG, UI_TEXT, UI_BORDER_INPUT, _ui_font()))
                 lab.setAlignment(Qt.AlignCenter)
                 self._busy_label = lab
             self._busy_label.resize(220, 40)
@@ -423,8 +508,8 @@ class SidebarManager:
         cbox.setChecked(self.engine.series_visible.get(name, True))
         cbox.toggled.connect(lambda on, n=name: self._toggle_series(n, on))
         count = QLabel("%d" % int(self.engine.series[name].size))
+        count.setObjectName("dimInfo")
         count.setFixedWidth(48)
-        count.setStyleSheet("color:%s; %s" % (_ui_text_dim(), _ui_font()))
         rm = QPushButton("\u2715")
         rm.setFixedSize(22, 22)
         rm.clicked.connect(lambda _=False, n=name: self._remove_series(n))
@@ -537,7 +622,7 @@ class SidebarManager:
             n = save(self.engine)
             if not silent:
                 self.series_status.setText(
-                    "Saved %d series to engine/series/." % n)
+                    "Saved %d series to engine/data/series/." % n)
         except Exception as exc:
             if not silent:
                 self.series_status.setText("Save failed: %s" % exc)

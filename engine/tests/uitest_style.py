@@ -21,7 +21,7 @@ def run(ctx):
     resolved = QFontInfo(app.font()).family()
     samples = [
         ("bar button", win.size_minus),
-        ("mode radio", win.mode_buttons[0]),
+        ("preset combo", win.preset_combo),
         ("display radio", win.mode_showhide),
         ("mode toggle", win.mode_toggle),
         ("rule field", win.rule_edit),
@@ -41,6 +41,24 @@ def run(ctx):
         "token=%r app-requested=%r app-resolved=%r inspector=%r offenders=%s"
         % (UI_FONT_FAMILY, requested, resolved,
            QFontInfo(win.insp_label.font()).family(), offenders))
+
+    # The scene is not Qt: the axis and grid labels are vispy Text visuals,
+    # which default to a bundled proportional OpenSans, so "the one font" did
+    # not reach them. vispy cannot take the generic name either (fontconfig
+    # resolves "monospace" to a symbol face), so the canvas resolves the same
+    # alias Qt does and hands vispy the concrete face. Sampled from the font the
+    # glyph rasterizer holds, not from the argument that was passed.
+    scene_offenders = []
+    scene_labels = list(getattr(win.canvas, "axis_texts", [])) \
+        + list(getattr(win.canvas, "grid_texts", []))
+    for t in scene_labels:
+        face = t._font._font["face"] if getattr(t, "_font", None) else None
+        if face != resolved:
+            scene_offenders.append(str(face))
+    chk("every scene label uses the one engine font",
+        win.canvas.axis_texts and not scene_offenders,
+        "scene-labels=%d engine=%r offenders=%s"
+        % (len(scene_labels), resolved, scene_offenders[:4]))
 
     # And inside every popover, which hosts a different widget set than the bar
     # (carrier checkboxes, a text area and a name field in Series, a scroll
@@ -147,7 +165,7 @@ def run(ctx):
     # sampled. One at a time, because they are mutually exclusive: clicking every
     # trigger in a row nets out with one popover open, and on a different one
     # from the last -- which is how a check inspects nothing and still passes.
-    from PySide6.QtGui import QPalette
+    from PySide6.QtGui import QFontMetrics, QPalette
     from PySide6.QtWidgets import QComboBox
 
     def _probe_popup(cb):
@@ -157,6 +175,8 @@ def run(ctx):
             app.processEvents()
         img = view.window().grab().toImage()
         base = view.palette().color(QPalette.Base)
+        row = view.sizeHintForRow(0)
+        text_h = QFontMetrics(view.font()).height()
         cb.hidePopup()
         app.processEvents()
         br, bg, bb = base.red(), base.green(), base.blue()
@@ -168,9 +188,11 @@ def run(ctx):
                            and max(rgb) - min(rgb) < 30)(
                                (int(col[1:3], 16), int(col[3:5], 16),
                                 int(col[5:7], 16))))
-        return base, (br + bg + bb) / 3.0, light_px
+        return base, (br + bg + bb) / 3.0, light_px, row, text_h
 
     combo_offenders, combo_sampled = [], 0
+    combo_font_off = []
+    combo_row_off = []
     for pop in win._popovers:
         pop._trigger.click()
         app.processEvents()
@@ -178,12 +200,20 @@ def run(ctx):
             if not cb.isVisible():
                 continue
             try:
-                base, mean, light_px = _probe_popup(cb)
+                base, mean, light_px, row, text_h = _probe_popup(cb)
                 combo_sampled += 1
                 if mean > 90 or light_px > 20:
                     combo_offenders.append(
                         (cb.objectName() or "unnamed", base.name(),
                          round(mean, 1), light_px))
+                fam = QFontInfo(cb.view().font()).family()
+                pt = QFontInfo(cb.view().font()).pointSize()
+                if fam != resolved or pt != UI_FONT_PT:
+                    combo_font_off.append(
+                        (cb.objectName() or "unnamed", fam, pt))
+                if row >= 0 and row - text_h > 11:
+                    combo_row_off.append(
+                        (cb.objectName() or "unnamed", row, text_h))
             except Exception as exc:
                 combo_offenders.append(("<%s>" % type(exc).__name__, str(exc), 0, 0))
         pop._trigger.click()
@@ -192,6 +222,26 @@ def run(ctx):
         combo_sampled and not combo_offenders,
         "sampled=%d field=%s offenders=%s"
         % (combo_sampled, UI_FIELD_BG, combo_offenders[:4]))
+    # A popup is a separate top-level window, so it can resolve to a
+    # proportional default that every other widget inherits away from. The view
+    # font is the one the items are painted with, so it has to name the engine
+    # font too -- family and the one size, exactly like the bar it opens from.
+    chk("every combo popup is the one engine font and size",
+        combo_sampled and not combo_font_off,
+        "sampled=%d engine=%r pt=%d offenders=%s"
+        % (combo_sampled, resolved, UI_FONT_PT, combo_font_off[:4]))
+    # The view font above is the engine's even when the rows are painted with
+    # the platform's: a sheet on the application makes QStyleSheetStyle resolve
+    # the default combo delegate's font from the platform theme (Cantarell 11
+    # on Wayland), which shadows the app font. The row height follows whichever
+    # font the delegate actually sizes with, so it is the tell: engine rows sit
+    # about 8px over the glyph box, platform rows about 13. Only a platform
+    # whose theme font differs from the engine's diverges (Wayland/GNOME;
+    # offscreen and xcb agree), which is where this bug lives.
+    chk("every combo popup row is sized for the engine font, not the platform's",
+        combo_sampled and not combo_row_off,
+        "sampled=%d offenders=%s"
+        % (combo_sampled, [(n, r, t, r - t) for n, r, t in combo_row_off[:4]]))
 
     # ---- an input field is distinguishable from the panel it sits on -----
     # A field whose fill matches the panel is not a field, however correct its

@@ -44,7 +44,7 @@ import re
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QEvent, QPoint, QTimer, Qt
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QColor, QFontMetrics
 from PySide6.QtWidgets import (
     QApplication,
@@ -57,20 +57,20 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
-    QLayout,
     QLineEdit,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QRadioButton,
-    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
+from app.core.filter_engine import NEUTRAL_AXIS_KEY, PRESETS
 from app.ui.canvas import (
     PICK_RADIUS_PX,
     POINT_SIZE_DEFAULT_INDEX,
@@ -81,6 +81,7 @@ from app.ui import theme
 from app.ui.mouse_schema import MouseSchema
 from app.ui.sidebar_manager import SidebarManager
 from app.ui.macro_manager import MacroManager
+from app.ui.popover_manager import Popover, PopoverManager
 
 # One button per coordinate plane, plus the oblique default. This used to be
 # six compass faces (Top/Bottom/Left/Right/Fwd/Back), which is two views of
@@ -279,20 +280,201 @@ UI_ERR = "#e08b7d"
 UI_TEXT_DISABLED = "#7d8798"
 UI_FONT = "font-family:%s; font-size:%dpt;" % (UI_FONT_FAMILY, UI_FONT_PT)
 
-# The fibre-set mode, said three ways: the tag in a list row, the explanation on
-# that tag, and what the count beside it is counting. They live here rather than
 # A control is anything you can click, type into or scroll. Kept as a helper
 # because the border is the whole point: the fill of a checkbox or a spin box
 # is small, so the boundary is what makes it look interactive.
 UI_HOVER_BG = "#2b3a55"  # Legacy global for tests; updated by _sync_theme
+UI_POPOVER_BORDER = "#4a5a75"  # Legacy global for tests; updated by _sync_theme
+
 
 def _control(extra=""):
     return ("{ background:%s; border:1px solid %s; border-radius:3px; %s%s}"
             % (UI_FIELD_BG, UI_BORDER_INPUT, UI_FONT, extra))
 
 
+# Every builder below reads the UI_* globals at call time, so a theme switch
+# only has to refresh the globals and rebuild the strings. All rules are then
+# combined into one application-level sheet (APP_QSS). The sheets used to be
+# set separately on each overlay frame and baked their colours in at build
+# time, so a switch left the action bar, the rule bar and the inspector in the
+# old theme -- that is the bug where the light theme did not touch them. One
+# sheet set on the application reaches every window, overlay, popover and
+# dialog, and a switch repaints all of them with a single setStyleSheet call.
+def _ui_qss():
+    # Covers the window and every dialog and widget the bar and popovers place:
+    # the widget types that used to ship no stylesheet at all resolved to the
+    # platform's light theme (black on #efefef), i.e. bright white blocks
+    # punched into the UI. QSpinBox, QCheckBox, QPlainTextEdit and the scroll
+    # area were all doing that.
+    return (
+        "QWidget{ %s color:%s; }" % (UI_FONT, UI_TEXT)
+        + " QLabel{ color:%s; %s}" % (UI_TEXT, UI_FONT)
+        + " QGroupBox{ color:%s; %s border:1px solid %s; border-radius:5px;"
+          " margin-top:7px; padding-top:5px; }"
+          % (UI_TEXT, UI_FONT, UI_BORDER)
+        + " QGroupBox::title{ subcontrol-origin:margin; left:6px; color:%s; %s}"
+          % (UI_TEXT_DIM, UI_FONT)
+        # Dialogs are their own top-level windows; a backdrop keeps a message
+        # box or a name prompt on the theme rather than on the platform's.
+        + " QDialog{ background:%s; }" % UI_PANEL_BG
+        # Text entry. Border is what distinguishes a field from a label.
+        + " QLineEdit%s QPlainTextEdit%s" % (_control(), _control())
+        + " QLineEdit:focus, QPlainTextEdit:focus{ border:2px solid %s; }"
+          % UI_BORDER_FOCUS
+        + " QLineEdit:disabled, QPlainTextEdit:disabled{ background:%s;"
+          " border-color:%s; color:%s; }"
+          % (UI_DISABLED_FIELD_BG, UI_DISABLED_BORDER, UI_TEXT_DISABLED)
+        # Spin boxes and any combo: the field plus their steppers, which are the
+        # part that otherwise stays light.
+        + " QSpinBox%s QComboBox%s" % (_control(), _control())
+        + " QSpinBox:focus, QComboBox:focus{ border:2px solid %s; }"
+          % UI_BORDER_FOCUS
+        + " QSpinBox::up-button, QSpinBox::down-button{ background:%s;"
+          " border-left:1px solid %s; border-radius:0; }"
+          % (UI_FIELD_BG, UI_BORDER_INPUT)
+        + " QSpinBox::up-arrow, QComboBox::down-arrow{ width:5px; height:5px; }"
+        # A combo's popup is not a child of the combo. It is its own top-level
+        # window, so the QComboBox rule above never reaches it and the list
+        # resolves to the platform theme: a white block opening off a dark
+        # field. Same class of bug as the scrollbars further down, and it needs
+        # its own selector because nothing else can reach it. Filled like a
+        # tooltip, which is the other transient surface that floats over the
+        # canvas.
+        + " QComboBox QAbstractItemView{ background:%s; color:%s;"
+          " border:1px solid %s; outline:0; %s}"
+          % (UI_FIELD_BG, UI_TEXT, UI_BORDER_INPUT, UI_FONT)
+        + " QComboBox QAbstractItemView::item{ padding:3px 6px; }"
+        + " QComboBox QAbstractItemView::item:selected, "
+          "QComboBox QAbstractItemView::item:hover{ background:%s; color:%s; }"
+          % (UI_HOVER_BG, UI_TEXT)
+        + " QComboBox QAbstractItemView::item:disabled{ color:%s; }"
+          % UI_TEXT_DISABLED
+        + " QCheckBox, QRadioButton{ color:%s; %s spacing:5px;"
+          " background:transparent; }" % (UI_TEXT, UI_FONT)
+        + " QCheckBox::indicator, QRadioButton::indicator{ width:12px; height:12px;"
+          " background:%s; border:1px solid %s; }" % (UI_FIELD_BG, UI_BORDER_INPUT)
+        + " QCheckBox::indicator{ border-radius:2px; }"
+        + " QRadioButton::indicator{ border-radius:7px; }"
+        + " QCheckBox::indicator:hover, QRadioButton::indicator:hover{"
+          " border-color:%s; }" % UI_BORDER_FOCUS
+        + " QCheckBox::indicator:checked{ background:%s; border-color:%s; }"
+          % (UI_ACCENT, UI_ACCENT)
+        + " QRadioButton::indicator:checked{ background:%s; border-color:%s; }"
+          % (UI_ACCENT, UI_BORDER_FOCUS)
+        + " QCheckBox:disabled, QRadioButton:disabled{ color:%s; }"
+          % UI_TEXT_DISABLED
+        # Scrolling: a default light scrollbar is the other thing that punched a
+        # bright block into a popover.
+        + " QScrollArea{ background:transparent; border:none; }"
+        + " QScrollBar:vertical{ background:transparent; width:9px; margin:0; }"
+        + " QScrollBar::handle:vertical{ background:%s; border-radius:4px;"
+          " min-height:22px; }" % UI_BORDER_INPUT
+        + " QScrollBar::handle:vertical:hover{ background:%s; }" % UI_BORDER_FOCUS
+        + " QScrollBar::add-line, QScrollBar::sub-line{ height:0; width:0; }"
+        + " QScrollBar::add-page, QScrollBar::sub-page{ background:transparent; }"
+        + " QScrollBar:horizontal{ background:transparent; height:9px; margin:0; }"
+        + " QScrollBar::handle:horizontal{ background:%s; border-radius:4px;"
+          " min-width:22px; }" % UI_BORDER_INPUT
+        # Tooltips are a floating panel like any other.
+        + " QToolTip{ background:%s; color:%s; border:1px solid %s; %s}"
+          % (UI_FIELD_BG, UI_TEXT, UI_BORDER_INPUT, UI_FONT)
+    )
+
+
+# The action bar, the view cube and the inspector are all QFrames floating on
+# the same grid cell as the canvas, so they share one chrome treatment.
+# Panel fills are scoped by object name, never by the bare QFrame type
+# selector. A blanket `QFrame{ background: ...}` also matches the controls a
+# panel contains -- QPlainTextEdit and QScrollArea are QFrame subclasses -- so
+# the panel fill was painted over the text fields and made them
+# indistinguishable from the background they sit on. Scoping to #name keeps a
+# panel's fill on that panel.
+def _overlay_frame_qss():
+    return (
+        "#actionBar, #inspector, #viewSnaps{ background:%s;"
+        " border:1px solid %s; border-radius:6px; }" % (UI_PANEL_BG, UI_BORDER)
+        # A popover is a floating panel rather than a bar strip, so it gets a
+        # slightly lighter border to read as raised over the scene.
+        + " #popover{ background:%s; border:1px solid %s; border-radius:7px; }"
+          % (UI_PANEL_BG, UI_POPOVER_BORDER)
+        # Frames that only group other widgets stay invisible, as does the thin
+        # rule that separates the action bar's areas.
+        + " #barTools, #barCluster{ background:transparent; border:none; }"
+        + " #barDivider{ background:%s; }" % UI_BORDER
+    )
+
+
+def _overlay_button_qss():
+    return (
+        " QPushButton{ background:%s; color:%s; border:1px solid %s;"
+        " border-radius:3px; %s}" % (UI_FIELD_BG, UI_TEXT, UI_BORDER_INPUT, UI_FONT)
+        + " QPushButton:hover{ background:%s; border-color:%s; }"
+          % (UI_HOVER_BG, UI_BORDER_FOCUS)
+        + " QPushButton:checked{ background:%s; border-color:%s; }"
+          % (UI_HOVER_BG, UI_ACCENT)
+        + " QPushButton:disabled{ background:%s; color:%s;"
+          " border-color:%s; }" % (UI_DISABLED_BG, UI_TEXT_DISABLED, UI_DISABLED_BORDER)
+    )
+
+
+# Radios sitting directly in the bar rather than in a group box need their own
+# rule: there is no surrounding frame to inherit a look from. The indicator
+# styling is inherited from _ui_qss; only the bar's own look is added here.
+def _overlay_toggle_qss():
+    return (
+        " QRadioButton{ color:%s; %s spacing:3px; background:transparent; }"
+        % (UI_TEXT, UI_FONT)
+        + " QRadioButton:disabled{ color:%s; }" % UI_TEXT_DISABLED
+    )
+
+
+def _rule_bar_qss():
+    return (
+        "#ruleBar{ background:%s; border:1px solid %s; border-radius:14px; }"
+        % (UI_PANEL_BG, UI_BORDER)
+        + " #ruleBar QLineEdit{ background:%s; border:1px solid %s;"
+          " border-radius:3px; color:%s; %s}"
+          % (UI_FIELD_BG, UI_BORDER_INPUT, UI_TEXT, UI_FONT)
+        + " #ruleBar QLineEdit:focus{ border:2px solid %s; }" % UI_BORDER_FOCUS
+    )
+
+
+def _chrome_qss():
+    """The one-off surfaces that used to style themselves at build time.
+
+    A label that set its own inline stylesheet froze the colour it resolved
+    then, so a theme switch could never repaint it. Naming each surface here
+    keeps its colour a token that the whole sheet repaints on a switch.
+    """
+    return (
+        " QLabel#inspLabel{ color:%s; %s}" % (UI_TEXT_STRONG, UI_FONT)
+        + " QLabel#inspStats, QLabel#ruleStatus, QLabel#flyHintLabel,"
+          " QLabel#focusCountLabel, QLabel#catTitle, QLabel#catalogStatus,"
+          " QLabel#carStatus, QLabel#datStatus, QLabel#uiHint,"
+          " QLabel#macroHint, QLabel#dimInfo{ color:%s; %s}"
+          % (UI_TEXT_DIM, UI_FONT)
+        # Two of those labels flip colour by state -- the rule status line
+        # between ok and err, the macro rows by whether the engine owns them --
+        # so the state is a property the sheet (and a switch) reads.
+        + " QLabel#ruleStatus[status=ok]{ color:%s; }" % UI_OK
+        + " QLabel#ruleStatus[status=err]{ color:%s; }" % UI_ERR
+        + " QLabel#macroRowLbl[macMuted=false]{ color:%s; %s}"
+          % (UI_TEXT_STRONG, UI_FONT)
+        + " QLabel#macroRowLbl[macMuted=true]{ color:%s; %s}"
+          % (UI_TEXT_DIM, UI_FONT)
+        + " QLabel#busyOverlay{ background:%s; color:%s; border:1px solid %s;"
+          " padding:10px 16px; %s}" % (UI_FIELD_BG, UI_TEXT, UI_BORDER_INPUT, UI_FONT)
+    )
+
+
+def _app_qss():
+    """The one stylesheet, set on the application so it reaches everything."""
+    return (_ui_qss() + _overlay_frame_qss() + _overlay_button_qss()
+            + _overlay_toggle_qss() + _rule_bar_qss() + _chrome_qss())
+
+
 def _sync_theme(t):
-    """Update legacy global token variables from theme `t` for backwards compatibility.
+    """Update the chrome globals from theme `t` and rebuild the sheets.
 
     Tests and rule_help read these module globals directly; this keeps them
     in sync after a theme change without requiring those modules to import
@@ -302,8 +484,9 @@ def _sync_theme(t):
     global UI_BORDER_INPUT, UI_BORDER_FOCUS, UI_TEXT, UI_TEXT_STRONG
     global UI_TEXT_DIM, UI_ACCENT, UI_OK, UI_ERR, UI_TEXT_DISABLED
     global UI_DISABLED_FIELD_BG, UI_DISABLED_BG, UI_DISABLED_BORDER
+    global UI_POPOVER_BORDER
     global UI_QSS, OVERLAY_FRAME_QSS, OVERLAY_BUTTON_QSS, OVERLAY_TOGGLE_QSS
-    global POPOVER_QSS
+    global APP_QSS
     UI_PANEL_BG = t.panel_bg
     UI_FIELD_BG = t.field_bg
     UI_HOVER_BG = t.hover_bg
@@ -320,123 +503,18 @@ def _sync_theme(t):
     UI_DISABLED_FIELD_BG = t.disabled_field_bg
     UI_DISABLED_BG = t.disabled_bg
     UI_DISABLED_BORDER = t.disabled_border
+    UI_POPOVER_BORDER = t.popover_border
+    UI_QSS = _ui_qss()
+    OVERLAY_FRAME_QSS = _overlay_frame_qss()
+    OVERLAY_BUTTON_QSS = _overlay_button_qss()
+    OVERLAY_TOGGLE_QSS = _overlay_toggle_qss()
+    APP_QSS = _app_qss()
 
 
 # Initial sync at import time
 _sync_theme(theme.active())
 
 
-# Applies to the window, so it cascades to every child including the widgets
-# that used to ship no stylesheet at all. Those mattered: QSpinBox, QCheckBox,
-# QPlainTextEdit and the scroll area were resolving to the platform's light
-# theme (black on #efefef), i.e. bright white blocks punched into a dark UI.
-UI_QSS = (
-    "QWidget{ %s color:%s; }" % (UI_FONT, UI_TEXT)
-    + " QLabel{ color:%s; %s}" % (UI_TEXT, UI_FONT)
-    + " QGroupBox{ color:%s; %s border:1px solid %s; border-radius:5px;"
-      " margin-top:7px; padding-top:5px; }"
-      % (UI_TEXT, UI_FONT, UI_BORDER)
-    + " QGroupBox::title{ subcontrol-origin:margin; left:6px; color:%s; %s}"
-      % (UI_TEXT_DIM, UI_FONT)
-    # Text entry. Border is what distinguishes a field from a label.
-    + " QLineEdit%s QPlainTextEdit%s" % (_control(), _control())
-    + " QLineEdit:focus, QPlainTextEdit:focus{ border:2px solid %s; }"
-      % UI_BORDER_FOCUS
-    + " QLineEdit:disabled, QPlainTextEdit:disabled{ background:#191f2b;"
-      " border-color:#2b3340; color:%s; }" % UI_TEXT_DISABLED
-    # Spin boxes and any combo: the field plus their steppers, which are the
-    # part that otherwise stays light.
-    + " QSpinBox%s QComboBox%s" % (_control(), _control())
-    + " QSpinBox:focus, QComboBox:focus{ border:2px solid %s; }"
-      % UI_BORDER_FOCUS
-    + " QSpinBox::up-button, QSpinBox::down-button{ background:%s;"
-      " border-left:1px solid %s; border-radius:0; }" % (UI_FIELD_BG, UI_BORDER_INPUT)
-    + " QSpinBox::up-arrow, QComboBox::down-arrow{ width:5px; height:5px; }"
-    # A combo's popup is not a child of the combo. It is its own top-level
-    # window, so the QComboBox rule above never reaches it and the list
-    # resolves to the platform theme: a white block opening off a dark field.
-    # Same class of bug as the scrollbars further down, and it needs its own
-    # selector because nothing else can reach it. Filled like a tooltip, which
-    # is the other transient surface that floats over the canvas.
-    + " QComboBox QAbstractItemView{ background:%s; color:%s;"
-      " border:1px solid %s; outline:0; %s}"
-      % (UI_FIELD_BG, UI_TEXT, UI_BORDER_INPUT, UI_FONT)
-    + " QComboBox QAbstractItemView::item{ padding:3px 6px; }"
-    + " QComboBox QAbstractItemView::item:selected, "
-      "QComboBox QAbstractItemView::item:hover{ background:#2b3a55; color:%s; }"
-      % UI_TEXT
-    + " QComboBox QAbstractItemView::item:disabled{ color:%s; }"
-      % UI_TEXT_DISABLED
-    # Checkbox and radio: the indicator is the control, so it gets the lighter
-    # border and a filled dark well, with the tick in the accent colour.
-    + " QCheckBox, QRadioButton{ color:%s; %s spacing:5px; background:transparent; }"
-      % (UI_TEXT, UI_FONT)
-    + " QCheckBox::indicator, QRadioButton::indicator{ width:12px; height:12px;"
-      " background:%s; border:1px solid %s; }" % (UI_FIELD_BG, UI_BORDER_INPUT)
-    + " QCheckBox::indicator{ border-radius:2px; }"
-    + " QRadioButton::indicator{ border-radius:7px; }"
-    + " QCheckBox::indicator:hover, QRadioButton::indicator:hover{"
-      " border-color:%s; }" % UI_BORDER_FOCUS
-    + " QCheckBox::indicator:checked{ background:%s; border-color:%s; }"
-      % (UI_ACCENT, UI_ACCENT)
-    + " QRadioButton::indicator:checked{ background:%s; border-color:%s; }"
-      % (UI_ACCENT, UI_BORDER_FOCUS)
-    + " QCheckBox:disabled, QRadioButton:disabled{ color:%s; }" % UI_TEXT_DISABLED
-    # Scrolling: a default light scrollbar is the other thing that punched a
-    # bright block into a popover.
-    + " QScrollArea{ background:transparent; border:none; }"
-    + " QScrollBar:vertical{ background:transparent; width:9px; margin:0; }"
-    + " QScrollBar::handle:vertical{ background:%s; border-radius:4px;"
-      " min-height:22px; }" % UI_BORDER_INPUT
-    + " QScrollBar::handle:vertical:hover{ background:%s; }" % UI_BORDER_FOCUS
-    + " QScrollBar::add-line, QScrollBar::sub-line{ height:0; width:0; }"
-    + " QScrollBar::add-page, QScrollBar::sub-page{ background:transparent; }"
-    + " QScrollBar:horizontal{ background:transparent; height:9px; margin:0; }"
-    + " QScrollBar::handle:horizontal{ background:%s; border-radius:4px;"
-      " min-width:22px; }" % UI_BORDER_INPUT
-    # Tooltips are a floating panel like any other.
-    + " QToolTip{ background:%s; color:%s; border:1px solid %s; %s}"
-      % (UI_FIELD_BG, UI_TEXT, UI_BORDER_INPUT, UI_FONT)
-)
-
-# The action bar, the view cube and the inspector are all QFrames floating on
-# the same grid cell as the canvas, so they share one chrome treatment. Keeping
-# the frame rule and the button rule separate lets each overlay append only the
-# part it needs.
-# Panel fills are scoped by object name, never by the bare QFrame type
-# selector. A blanket `QFrame{ background: ... }` also matches the controls a
-# panel contains -- QPlainTextEdit and QScrollArea are QFrame subclasses -- so
-# the panel fill was painted over the text fields and made them
-# indistinguishable from the background they sit on. Scoping to #name keeps a
-# panel's fill on that panel.
-OVERLAY_FRAME_QSS = (
-    "#actionBar, #popover, #inspector, #viewSnaps{ background: %s;"
-    " border: 1px solid %s; border-radius:6px; }" % (UI_PANEL_BG, UI_BORDER)
-    # Frames that only group other widgets stay invisible.
-    + " #barTools, #barCluster{ background:transparent; border:none; }"
-)
-OVERLAY_BUTTON_QSS = (
-    " QPushButton{ background: %s; color:%s; border:1px solid %s;"
-    " border-radius:3px; %s}" % (UI_FIELD_BG, UI_TEXT, UI_BORDER_INPUT, UI_FONT)
-    + " QPushButton:hover{ background:#2b3a55; border-color:%s; }" % UI_BORDER_FOCUS
-    + " QPushButton:checked{ background:#2b3a55; border-color:%s; }" % UI_ACCENT
-    + " QPushButton:disabled{ background:#161b23; color:%s;"
-      " border-color:#2b3340; }" % UI_TEXT_DISABLED
-)
-# Radios sitting directly in the bar rather than in a group box need their own
-# rule: there is no surrounding frame to inherit a look from. The indicator
-# styling is inherited from UI_QSS; only the bar's own look is added here.
-OVERLAY_TOGGLE_QSS = (
-    " QRadioButton{ color:%s; %s spacing:3px; background:transparent; }"
-    % (UI_TEXT, UI_FONT)
-    + " QRadioButton:disabled{ color:%s; }" % UI_TEXT_DISABLED
-)
-# A popover is a floating panel rather than a bar strip, so it gets a little
-# more padding and a slightly lighter border to read as raised over the scene.
-POPOVER_QSS = (
-    "#popover{ background: %s; border: 1px solid #4a5a75;"
-    " border-radius: 7px; }" % UI_PANEL_BG
-)
 # Tallest a popover may grow before it starts scrolling. Sized so the tallest
 # migration target (Series) stays usable on a 900px window.
 POPOVER_MAX_H = 420
@@ -467,88 +545,11 @@ def apply_ui_font(app, family=UI_FONT_FAMILY, size_pt=UI_FONT_PT):
     return font
 
 
-class Popover(QFrame):
-    """A panel that opens beside a bar trigger and dismisses on click-away.
-
-    Parented to the canvas cell rather than to its trigger button, because a
-    popover is routinely wider than the button that opens it and has to be
-    allowed to overlap the scene. Sizing follows the hosted widget, clamped to
-    the cell so a wide panel never hangs off the right edge.
-
-    `above` places the panel over its trigger instead of under it. The rule bar
-    sits on the bottom edge, so a panel dropping below it would fall off the
-    window; the data pickers and the menus therefore open upward.
-    """
-
-    def __init__(self, host, parent, above=False):
-        super().__init__(parent)
-        self.setObjectName("popover")
-        self._above = bool(above)
-        # UI_QSS is repeated deliberately: this widget carries a
-        # stylesheet, and the widgets it hosts must not depend on the
-        # window's cascade reaching through it.
-        self.setStyleSheet(UI_QSS + POPOVER_QSS + OVERLAY_BUTTON_QSS)
-        self._trigger = None
-        self.setAutoFillBackground(False)
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(7, 7, 7, 7)
-        outer.setSpacing(0)
-        # A tall host (Series carries a text area plus a dynamic row
-        # per saved series) would otherwise grow a panel taller than the window
-        # and push its own controls off the bottom. Cap it and scroll instead.
-        if host.sizeHint().height() > POPOVER_MAX_H:
-            scroll = QScrollArea()
-            scroll.setWidgetResizable(True)
-            scroll.setFrameShape(QFrame.NoFrame)
-            scroll.setWidget(host)
-            outer.addWidget(scroll)
-        else:
-            outer.addWidget(host)
-        self.setVisible(False)
-
-    def reposition(self):
-        """Anchor on the trigger, above it or below, clamped in the parent cell."""
-        if self._trigger is None:
-            return
-        parent = self.parentWidget()
-        want_w = self.sizeHint().width()
-        want_h = self.sizeHint().height()
-        if self._above:
-            # Anchored at the trigger's TOP, with the gap in between: clamping
-            # that anchor to the cell is what pulls a tall panel up inside a
-            # short window rather than letting it hang off the bottom.
-            anchor = self._trigger.mapTo(parent, QPoint(0, -POPOVER_GAP))
-            y = anchor.y() - want_h
-        else:
-            anchor = self._trigger.mapTo(
-                parent, QPoint(0, self._trigger.height()))
-            y = anchor.y()
-        x = min(max(0, anchor.x()), max(0, parent.width() - want_w))
-        y = min(max(0, y), max(0, parent.height() - want_h))
-        self.setGeometry(x, y, min(want_w, parent.width()),
-                         min(want_h, parent.height()))
-
-    def contains_global(self, point):
-        """Is this global point inside the visible popover?
-
-        `rect()` and not `geometry()`: mapFromGlobal answers in this widget's
-        own coordinates, where the top left is (0, 0), while geometry() is
-        expressed in the parent's. Comparing the two silently mixes coordinate
-        spaces, and since the popover sits hundreds of pixels right of the
-        parent origin, every point inside it tested as outside -- so the first
-        click on any hosted control dismissed the panel. `rect()` is exactly
-        the widget's extent in the space mapFromGlobal returns.
-        """
-        return self.isVisible() and self.rect().contains(
-            self.mapFromGlobal(point))
-
-
 def _bar_divider():
     """A thin vertical rule between two of the action bar's areas."""
     line = QWidget()
     line.setObjectName("barDivider")
     line.setFixedSize(2, 14)
-    line.setStyleSheet("background:%s;" % UI_BORDER)
     return line
 
 
@@ -570,12 +571,20 @@ class VolumeWindow(QMainWindow):
 
         self.setWindowTitle("Integer Loom")
         self.resize(1560, 900)
-        # The authoritative stylesheet, set on the window so it cascades to
-        # every child. Widgets that predate it and shipped no stylesheet of
+        # The one stylesheet, set on the application so it cascades to the
+        # window, every overlay, every popover and any dialog that floats on
+        # top. The widget types that predate it and shipped no stylesheet of
         # their own (spin boxes, checkboxes, the plain-text field, the scroll
-        # area) were inheriting the platform's light theme, which put black
-        # text on near-white blocks in the middle of a dark UI.
-        self.setStyleSheet(UI_QSS)
+        # area) would otherwise inherit the platform's light theme, which puts
+        # black text on near-white blocks in the middle of a dark UI. A theme
+        # switch repaints all of it with one setStyleSheet call (set_theme).
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(APP_QSS)
+            # A sheet on the application installs QStyleSheetStyle, which
+            # resolves a combo popup's font from the platform theme. Re-assert
+            # the app font so the popup keeps the one engine font and size.
+            apply_ui_font(app)
         # Authoritative point-size step; the bar's +/- buttons and the -/+ keys
         # all go through _set_size_index, so nothing else tracks this.
         self.size_index = POINT_SIZE_DEFAULT_INDEX
@@ -585,8 +594,7 @@ class VolumeWindow(QMainWindow):
         self.mouse_schema = MouseSchema(self)
         self.sidebar = SidebarManager(self)
         self.macro_manager = MacroManager(self)
-        self._popovers = []
-        self._open_popover = None
+        self.popover_manager = PopoverManager(self)
         # The live mouse gesture, or None. One at a time, because the schema
         # gives each button its own action and a drag has to know which one it
         # is: see _on_schema_press.
@@ -648,16 +656,20 @@ class VolumeWindow(QMainWindow):
         """Switch the theme at once: chrome, scene, series palette and session.
 
         Runtime, not launch-time: a reader who cannot read the screen should not
-        have to restart to fix it. `ramp` overrides the theme's own colour ramp
-        when the bar's ramp box offers one. The scene repaints right here, so a
-        theme that takes effect is also a theme that is seen: without the
-        repaint the old Omega colours would stay until some unrelated control
-        called refresh.
+        have to restart to fix it. `ramp` is the bar's ramp box choice, an
+        override independent of the theme; None leaves the current ramp alone.
+        The scene repaints right here, so a theme that takes effect is also a
+        theme that is seen: without the repaint the old Omega colours would stay
+        until some unrelated control called refresh.
         """
         t = theme.set_active(name)
-        theme.set_ramp(ramp if ramp in theme.RAMPS else None)
+        if ramp is not None:
+            theme.set_ramp(ramp)
         _sync_theme(t)
-        self.setStyleSheet(UI_QSS)
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(APP_QSS)
+            apply_ui_font(app)
         self.canvas.apply_theme(t)
         self.canvas.set_ramp(theme.active_ramp())
         self.engine.set_series_palette(t.series_palette, t.series_fallback)
@@ -707,11 +719,11 @@ class VolumeWindow(QMainWindow):
         # The count box takes the lower-right corner with a small margin; the
         # inspector rides above it.
         clearance = self.rule_bar.sizeHint().height() + 8
-        self.hint_holder = self._lift_above_bar(self.fly_hint, clearance)
+        self.hint_holder = self.popover_manager.lift_above_bar(self.fly_hint, clearance)
         count_margin = 10
-        self.count_holder = self._lift_above_bar(
+        self.count_holder = self.popover_manager.lift_above_bar(
             self.focus_count, count_margin, right=count_margin)
-        self.insp_holder = self._lift_above_bar(
+        self.insp_holder = self.popover_manager.lift_above_bar(
             self.insp, count_margin + self.focus_count.sizeHint().height() + 8)
         va.addWidget(self.rule_bar, 0, 0,
                      alignment=Qt.AlignBottom | Qt.AlignHCenter)
@@ -731,36 +743,38 @@ class VolumeWindow(QMainWindow):
         # one line of rule away, and the rule field expresses all of them. The
         # Omega ramp is the colour scheme and does not depend on them.
 
-        # View Mode goes straight into the bar as a segmented control, and each
-        # button carries the coordinate system's own name rather than an index:
-        # "Moment-Fibre" and "Separation" are what the geometry is called
-        # everywhere else -- in this file, in filter_engine's PRESETS, in the
-        # tooltips and in the tests. A button reading "1" makes the reader count
-        # to find out which projection they are looking at. The name comes from
-        # the engine, not from here, so the two cannot drift. The axis triple
-        # still moves to the tooltip; the name is short enough to sit on the
-        # button, which is the whole point of shortening it.
-        self.mode_buttons = []
-        names = self.engine.preset_names()
-        labels = self.engine.preset_labels_list()
-        for i, name in enumerate(names):
-            btn = QRadioButton(name)
-            btn.setToolTip("%d  %s\naxes: %s"
-                           % (i + 1, name, " | ".join(labels[i])))
-            btn.setChecked(i == self.engine.preset_idx)
-            self.mode_buttons.append(btn)
-        view_group = QButtonGroup(self)
-        for btn in self.mode_buttons:
-            view_group.addButton(btn)
-            btn.toggled.connect(self._on_mode_choice)
+        # The preset picker is a dropdown, not one control per preset: custom
+        # presets are appended by the user, so a fixed row of radios would
+        # stretch the bar as they accumulate. Each item names the coordinate
+        # system itself -- "Moment-Fibre" and "Separation" are what the
+        # geometry is called everywhere else -- and carries its axis triple in
+        # the tooltip. The names come from the engine, not from here, so the
+        # two cannot drift. A preset whose axes are not all present (a saved
+        # one may name a dataset column that is not loaded yet) is greyed out
+        # and cannot be picked until its columns return.
+        self.preset_combo = QComboBox()
+        self._fill_preset_combo()
+        self.preset_combo.setToolTip(
+            "View mode: the coordinate system and its three axes. Switch live "
+            "with the number keys 1-%d." % self.engine.preset_count())
+        self.preset_combo.currentIndexChanged.connect(self._on_preset_chosen)
+        self.preset_save = QPushButton("Save")
+        self.preset_save.setToolTip(
+            "Store the current axes as a named preset, listed above.")
+        self.preset_save.clicked.connect(self._on_save_preset)
+        self.preset_forget = QPushButton("Forget")
+        self.preset_forget.setToolTip(
+            "Remove the selected preset; only user-saved presets can be "
+            "forgotten.")
+        self.preset_forget.clicked.connect(self._on_forget_preset)
         # ---- the bar's three areas ----------------------------------------
         # Left the coordinate system, middle the point cloud, right the camera:
         # a control is found by what it acts on, not by where it happens to sit.
         area = self._begin_bar_area()
         self.mode_cluster = self._add_bar_cluster(
-            list(self.mode_buttons),
+            [self.preset_combo, self.preset_save, self.preset_forget],
             "View mode: the three coordinates each mode plots. Also switch live "
-            "with the number keys 1-%d." % len(names), into=area)
+            "with the number keys 1-%d." % self.engine.preset_count(), into=area)
 
         # The three axis pickers override one axis of the active preset with
         # any numeric carrier field. A preset still selects all three axes at
@@ -775,6 +789,7 @@ class VolumeWindow(QMainWindow):
         for idx, name in enumerate("XYZ"):
             combo = QComboBox()
             combo.addItem("preset", None)
+            combo.addItem(NEUTRAL_AXIS_KEY, NEUTRAL_AXIS_KEY)
             for key in fields:
                 combo.addItem(key, key)
             want = self.engine.axis_keys()[idx]
@@ -789,8 +804,9 @@ class VolumeWindow(QMainWindow):
             combo.setToolTip(
                 "Axis %s of the active view mode. Choosing a field overrides "
                 "that axis on the preset; 'preset' restores the preset's own "
-                "column. All currently numeric fields: %s."
-                % (name, ", ".join(fields)))
+                "column; '%s' plots a flat zero plane. All currently numeric "
+                "fields: %s."
+                % (name, NEUTRAL_AXIS_KEY, ", ".join(fields)))
             combo.currentIndexChanged.connect(
                 lambda _i, ax=idx, cb=combo: self._on_axis_pick(ax, cb))
             self.axis_pickers.append(combo)
@@ -798,10 +814,11 @@ class VolumeWindow(QMainWindow):
         self.axis_cluster = self._add_bar_cluster(
             axis_widgets,
             "The X, Y and Z axes of the active view mode. Each box lists every "
-            "numeric carrier field; choosing one overrides that axis on the "
-            "active preset, and 'preset' puts the preset's own column back. "
-            "Switching the view mode resets all three to the new preset's axes.",
-            into=area)
+            "numeric carrier field, plus a '%s' flat axis; choosing one "
+            "overrides that axis on the active preset, and 'preset' puts the "
+            "preset's own column back. Switching the view mode resets all "
+            "three to the new preset's axes."
+            % NEUTRAL_AXIS_KEY, into=area)
 
         # The middle area: how the point cloud looks. The theme and the ramp it
         # is painted with lead, then the point size, then the two painting
@@ -821,9 +838,9 @@ class VolumeWindow(QMainWindow):
         themeq.setToolTip(self.theme_combo.toolTip())
         self.ramp_combo = self._make_field_combo(
             theme.ramps(),
-            current=theme.active_ramp().name,
+            current=theme.active_ramp(),
             width=84,
-            tooltip="The colour ramp the point cloud is painted with, overriding the theme's own for this session. %s." % ", ".join(theme.ramps()),
+            tooltip="The colour ramp the point cloud is painted with, independent of the theme. %s." % ", ".join(theme.ramps()),
             on_change=self._on_ramp_pick)
         rampq = QLabel("Ramp")
         rampq.setToolTip(self.ramp_combo.toolTip())
@@ -934,7 +951,7 @@ class VolumeWindow(QMainWindow):
         # and that is only settled now; stacked under the bar so the bar keeps
         # the strip the button is lifted from.
         self.help_btn = self._build_help_btn()
-        self.help_holder = self._drop_below_top_bar(self.help_btn)
+        self.help_holder = self.popover_manager.drop_below_top_bar(self.help_btn)
         va.addWidget(self.help_holder, 0, 0,
                      alignment=Qt.AlignTop | Qt.AlignRight)
         self.help_holder.stackUnder(self.bar)
@@ -953,7 +970,7 @@ class VolumeWindow(QMainWindow):
         series_box = QGroupBox("Series")
         series_box.setToolTip(
             "Integer sets, from three sources: pasted here, saved by this tool, "
-            "or simply a .txt file dropped into engine/series/.\n\n"
+            "or simply a .txt file dropped into engine/data/series/.\n\n"
             "A dropped file is listed too, and loading it leaves the file "
             "alone -- it belongs to you, not to the store. The catalog below "
             "is the union of the folder and the manifest, so a set is never "
@@ -963,13 +980,13 @@ class VolumeWindow(QMainWindow):
         self.sidebar.base_label = QLabel()
         self.sidebar.base_label.setWordWrap(True)
         series_layout.addWidget(self.sidebar.base_label)
-        cat_title = QLabel("In engine/series/  —  pick one to load")
-        cat_title.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
+        cat_title = QLabel("In engine/data/series/  —  pick one to load")
+        cat_title.setObjectName("catTitle")
         series_layout.addWidget(cat_title)
         cat_row = QHBoxLayout()
         cat_read = QPushButton("Read folder")
         cat_read.setToolTip(
-            "Rescan engine/series/ for .txt files. Files that appeared since "
+            "Rescan engine/data/series/ for .txt files. Files that appeared since "
             "the last scan are added to the list; nothing is loaded or deleted.")
         cat_read.clicked.connect(self._read_catalog)
         series_layout.addLayout(cat_row)
@@ -978,8 +995,8 @@ class VolumeWindow(QMainWindow):
         series_layout.addLayout(self.sidebar.catalog_dyn)
         self.sidebar.catalog_rows = {}
         self.sidebar.catalog_status = QLabel("")
+        self.sidebar.catalog_status.setObjectName("catalogStatus")
         self.sidebar.catalog_status.setWordWrap(True)
-        self.sidebar.catalog_status.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
         series_layout.addWidget(self.sidebar.catalog_status)
         load_row = QHBoxLayout()
         load_btn = QPushButton("Add series file…")
@@ -1035,6 +1052,27 @@ class VolumeWindow(QMainWindow):
         self.sidebar.car_current = QLabel()
         self.sidebar.car_current.setWordWrap(True)
         car_layout.addWidget(self.sidebar.car_current)
+        # The one carrier size in use. A carrier is n = 2..N and is generated on
+        # demand, so every size is not computed up front -- only the one named
+        # here (default 1M from settings).
+        from app.data.dataset_loader import configured_carrier_size
+        size_row = QHBoxLayout()
+        size_row.addWidget(QLabel("Size"))
+        self.carrier_size_spin = QSpinBox()
+        self.carrier_size_spin.setRange(1_000, 100_000_000)
+        self.carrier_size_spin.setSingleStep(1_000)
+        self.carrier_size_spin.setGroupSeparatorShown(True)
+        self.carrier_size_spin.setValue(configured_carrier_size())
+        self.carrier_size_spin.setToolTip(
+            "The carrier size in use (n up to N). Saved to settings.json; the "
+            "carrier is generated on demand if it is not on disk.")
+        size_row.addWidget(self.carrier_size_spin, 1)
+        size_btn = QPushButton("Use size")
+        size_btn.setToolTip("Save this size and load its carrier, generating it "
+                            "if it is not on disk yet.")
+        size_btn.clicked.connect(self._apply_carrier_size)
+        size_row.addWidget(size_btn)
+        car_layout.addLayout(size_row)
         pick_row = QHBoxLayout()
         car_read = QPushButton("Read folder")
         car_read.setToolTip(
@@ -1048,8 +1086,8 @@ class VolumeWindow(QMainWindow):
         car_layout.addLayout(self.sidebar.car_dyn)
         self.sidebar.car_rows = {}
         self.sidebar.car_status = QLabel("")
+        self.sidebar.car_status.setObjectName("carStatus")
         self.sidebar.car_status.setWordWrap(True)
-        self.sidebar.car_status.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
         car_layout.addWidget(self.sidebar.car_status)
         self._read_carriers()
         self._set_carrier_label()
@@ -1057,7 +1095,7 @@ class VolumeWindow(QMainWindow):
         # ---- my own columns --------------------------------------------
         dat_box = QGroupBox("Datasets")
         dat_box.setToolTip(
-            "n plus your own fields: a .csv in engine/datasets/ matched to the "
+            "n plus your own fields: a .csv in engine/data/datasets/ matched to the "
             "carrier by n, so a rule can ask about columns that are not "
             "arithmetic.")
         QVBoxLayout(dat_box)
@@ -1100,7 +1138,6 @@ class VolumeWindow(QMainWindow):
         """
         bar = QFrame()
         bar.setObjectName("actionBar")
-        bar.setStyleSheet(OVERLAY_FRAME_QSS + OVERLAY_BUTTON_QSS)
         lay = QHBoxLayout(bar)
         lay.setContentsMargins(6, 3, 6, 3)
         lay.setSpacing(5)
@@ -1111,7 +1148,6 @@ class VolumeWindow(QMainWindow):
 
         self.bar_tools = QFrame()
         self.bar_tools.setObjectName("barTools")
-        self.bar_tools.setStyleSheet(OVERLAY_BUTTON_QSS)
         self._bar_tools_layout = QHBoxLayout(self.bar_tools)
         self._bar_tools_layout.setContentsMargins(0, 0, 0, 0)
         self._bar_tools_layout.setSpacing(4)
@@ -1128,7 +1164,6 @@ class VolumeWindow(QMainWindow):
         """
         cluster = QFrame()
         cluster.setObjectName("barCluster")
-        cluster.setStyleSheet(OVERLAY_BUTTON_QSS)
         row = QHBoxLayout(cluster)
         row.setContentsMargins(2, 0, 2, 0)
         row.setSpacing(1)
@@ -1164,7 +1199,6 @@ class VolumeWindow(QMainWindow):
         """
         cluster = QFrame()
         cluster.setObjectName("barCluster")
-        cluster.setStyleSheet(OVERLAY_BUTTON_QSS + OVERLAY_TOGGLE_QSS)
         row = QHBoxLayout(cluster)
         row.setContentsMargins(2, 0, 2, 0)
         row.setSpacing(1)
@@ -1218,34 +1252,22 @@ class VolumeWindow(QMainWindow):
             tools.addStretch(1)
         area = QFrame(self.bar_tools)
         area.setObjectName("barArea")
-        area.setStyleSheet(OVERLAY_BUTTON_QSS)
         row = QHBoxLayout(area)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(4)
         tools.addWidget(area)
         return row
 
+    @property
+    def _popovers(self):
+        return self.popover_manager._popovers
+
+    @property
+    def _open_popover(self):
+        return self.popover_manager._open_popover
+
     def _add_rule_popover(self, label, host, tooltip=""):
-        """Give `host` a trigger in the rule bar, floating above the bar.
-
-        `host` is an ordinary group box built by the sidebar code; this only
-        decides where it lives, so migrating a group means moving it here, not
-        rewriting it. The trigger goes immediately before the export button
-        (`_rule_export_index`), which keeps the menus and pickers in the middle
-        of the bar and the export at its right end whatever is added.
-        """
-        btn = QPushButton(label)
-        btn.setCheckable(True)
-        btn.setToolTip(tooltip or label)
-        btn.setFixedHeight(22)
-        self.rule_bar.layout().insertWidget(self._rule_export_index, btn)
-        self._rule_export_index += 1
-
-        pop = Popover(host, self.canvas.native.parentWidget(), above=True)
-        pop._trigger = btn
-        btn.clicked.connect(lambda _=False, p=pop: self._toggle_popover(p))
-        self._popovers.append(pop)
-        return pop
+        return self.popover_manager.add_rule_popover(label, host, tooltip)
 
     def _build_help_btn(self):
         """The "?" that explains the bar, for the top-right corner.
@@ -1256,7 +1278,6 @@ class VolumeWindow(QMainWindow):
         """
         btn = QPushButton("?")
         btn.setFixedSize(22, 22)
-        btn.setStyleSheet(OVERLAY_BUTTON_QSS)
         btn.setToolTip(
             "What the search bar does and what it can be asked (%s). Every "
             "example in it is run by the test suite, so it cannot be out of "
@@ -1265,69 +1286,19 @@ class VolumeWindow(QMainWindow):
         return btn
 
     def _drop_below_top_bar(self, widget, right=10):
-        """Host `widget` at the cell's top-right, just under the action bar.
-
-        A top margin sized from the bar lifts the child clear of it, and the
-        host is sized to its layout (`SetFixedSize`) so it covers only its own
-        little patch rather than the whole cell. Not mouse-transparent: the bar
-        is added to the cell after this host, so it paints over the strip and
-        answers the mouse there, and the button owns only the space below.
-
-        `sizeHint()`, not `height()`: the bar has not been laid out when this
-        runs, and a widget's height before that is the default 480, which put
-        the button in the middle of the canvas instead of under the bar.
-        """
-        clearance = self.bar.sizeHint().height() + 8
-        host = QWidget()
-        lay = QVBoxLayout(host)
-        lay.setContentsMargins(0, clearance, right, 0)
-        lay.addWidget(widget, alignment=Qt.AlignRight)
-        lay.setSizeConstraint(QLayout.SetFixedSize)
-        return host
+        return self.popover_manager.drop_below_top_bar(widget, right)
 
     def _toggle_popover(self, pop):
-        if self._open_popover is pop:
-            self._close_popover()
-        else:
-            self._show_popover(pop)
+        self.popover_manager.toggle(pop)
 
     def _show_popover(self, pop):
-        if self._open_popover is not None and self._open_popover is not pop:
-            self._close_popover()
-        if pop is getattr(self, "_macros_pop", None):
-            # Rebuilt per open: the menu is a picture of the store, and a store
-            # that can be written from this bar (and edited from the help) would
-            # otherwise leave a stale list on screen.
-            self._populate_macros()
-        pop._trigger.setChecked(True)
-        pop.reposition()
-        pop.show()
-        pop.raise_()
-        self._open_popover = pop
+        self.popover_manager.show(pop)
 
     def _close_popover(self):
-        if self._open_popover is None:
-            return
-        self._open_popover.hide()
-        if self._open_popover._trigger is not None:
-            self._open_popover._trigger.setChecked(False)
-        self._open_popover = None
+        self.popover_manager.close()
 
     def eventFilter(self, obj, ev):
-        """Dismiss an open popover on a click anywhere else."""
-        if (self._open_popover is not None
-                and ev.type() in (QEvent.MouseButtonPress,
-                                  QEvent.MouseButtonRelease)):
-            at = ev.globalPosition().toPoint()
-            inside = self._open_popover.contains_global(at)
-            if not inside and self._open_popover._trigger is not None:
-                # rect(), not geometry(): same coordinate-space rule as
-                # contains_global. mapFromGlobal is in the trigger's own
-                # coordinates, so the test has to be against its rect.
-                inside = self._open_popover._trigger.rect().contains(
-                    self._open_popover._trigger.mapFromGlobal(at))
-            if not inside:
-                self._close_popover()
+        self.popover_manager.dismiss_on_click(obj, ev)
         return super().eventFilter(obj, ev)
 
     def _build_rule_bar(self):
@@ -1346,16 +1317,7 @@ class VolumeWindow(QMainWindow):
         bar.setObjectName("ruleBar")
         # The radius has to stay under half the bar's height: at or above it Qt
         # draws the border square, which is how this bar lost its rounded
-        # corners while the action bar kept its own.
-        bar.setStyleSheet(
-            "#ruleBar{ background: %s; border:1px solid %s;"
-            " border-radius:14px; }" % (UI_PANEL_BG, UI_BORDER)
-            + OVERLAY_BUTTON_QSS
-            + " QLineEdit{ background:%s; border:1px solid %s;"
-              " border-radius:3px; color:%s; %s}"
-              % (UI_FIELD_BG, UI_BORDER_INPUT, UI_TEXT, UI_FONT)
-            + " QLineEdit:focus{ border:2px solid %s; }" % UI_BORDER_FOCUS
-        )
+        # corners while the action bar kept its own. Styled by _rule_bar_qss.
         row = QHBoxLayout(bar)
         # The same 3px of air above and below the buttons as the action bar
         # has: at 2px the controls filled the strip and read as a different
@@ -1414,7 +1376,7 @@ class VolumeWindow(QMainWindow):
         # stays at the bar's right end however many are added. The help button
         # is deliberately NOT one of them -- it lives at the top-right of the
         # canvas, just below the action bar (see _build_help_btn).
-        self._rule_export_index = row.count()
+        self.popover_manager._rule_export_index = row.count()
         # Getting the selection out. A scatter tool that cannot produce a file
         # makes you read the screen: you can select 8,798 rows and get out one
         # hover at a time. The file carries the filter expression in its header,
@@ -1435,8 +1397,7 @@ class VolumeWindow(QMainWindow):
         # _set_focus_status elides to the width it was actually given. Blank
         # when there is nothing but the typed rule, which is not repeated here.
         self.rule_status = QLabel("")
-        self.rule_status.setStyleSheet(
-            "color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
+        self.rule_status.setObjectName("ruleStatus")
         self.rule_status.setMinimumWidth(180)
         self.rule_status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         row.addWidget(self.rule_status, 1)
@@ -1456,13 +1417,11 @@ class VolumeWindow(QMainWindow):
         """
         frame = QFrame()
         frame.setObjectName("focusCount")
-        frame.setStyleSheet(
-            OVERLAY_FRAME_QSS
-            + " #focusCount QLabel{ color:%s; %s}" % (UI_TEXT_DIM, UI_FONT))
         lay = QVBoxLayout(frame)
         lay.setContentsMargins(8, 5, 8, 5)
         lay.setSpacing(0)
         label = QLabel(frame)
+        label.setObjectName("focusCountLabel")
         label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         # Three lines always: reserve their height now so the box measures the
         # same before it is first filled, which the inspector's lift depends on.
@@ -1472,22 +1431,6 @@ class VolumeWindow(QMainWindow):
         frame.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.focus_count_label = label
         return frame
-
-    def _lift_above_bar(self, widget, clearance, right=0):
-        """Float `widget` clear of the rule bar.
-
-        A bottom-anchored overlay would sit underneath the bar. A transparent
-        host whose layout carries a bottom margin lifts the child clear by the
-        bar's height; the child keeps its own attributes and only gains a
-        parent. `right` adds a right margin for the corner boxes.
-        """
-        host = QWidget()
-        host.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        lay = QVBoxLayout(host)
-        lay.setContentsMargins(0, 0, right, clearance)
-        lay.addWidget(widget)
-        lay.setSizeConstraint(QLayout.SetFixedSize)
-        return host
 
     def _on_store_macro(self):
         self.macro_manager.on_store_macro()
@@ -1519,8 +1462,8 @@ class VolumeWindow(QMainWindow):
         hint = QLabel(
             "Current view is the picture on screen; the composed file puts "
             "Top X/Y, Side Y/Z and Front X/Z around it in one image.")
+        hint.setObjectName("uiHint")
         hint.setWordWrap(True)
-        hint.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
         lay.addWidget(hint)
         for label, mode in (("Current view", "current"),
                             ("All 3 sides + current", "quad")):
@@ -1722,8 +1665,14 @@ class VolumeWindow(QMainWindow):
 
     def _set_rule_status(self, text, ok):
         self.rule_status.setText(text)
-        self.rule_status.setStyleSheet(
-            "color:%s; %s" % (UI_OK if ok else UI_ERR, UI_FONT))
+        # The colour is a property the app sheet resolves (ruleStatus[status]),
+        # so a theme switch keeps painting it; the unpolish/polish is what forces
+        # Qt to re-resolve the selector when the property changes.
+        self.rule_status.setProperty("status", "ok" if ok else "err")
+        st = self.rule_status.style()
+        st.unpolish(self.rule_status)
+        st.polish(self.rule_status)
+        self.rule_status.update()
 
     def _refresh_focus(self):
         """Redraw for the current filter and republish the composed query.
@@ -1801,9 +1750,6 @@ class VolumeWindow(QMainWindow):
         """
         frame = QFrame()
         frame.setObjectName("viewSnaps")
-        # Transparent: the action bar already draws the chrome, so a second
-        # bordered frame nested inside it would double the outline.
-        frame.setStyleSheet(OVERLAY_BUTTON_QSS)
         row = QHBoxLayout(frame)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(3)
@@ -1833,13 +1779,10 @@ class VolumeWindow(QMainWindow):
         """
         frame = QFrame()
         frame.setObjectName("flyHint")
-        frame.setStyleSheet(
-            OVERLAY_FRAME_QSS
-            + " #flyHint QLabel{ color:%s; %s}" % (UI_TEXT_DIM, UI_FONT)
-        )
         lay = QHBoxLayout(frame)
         lay.setContentsMargins(8, 2, 8, 2)
         self.fly_hint_label = QLabel(frame)
+        self.fly_hint_label.setObjectName("flyHintLabel")
         self.fly_hint_label.setText(FLY_HINT_TEXT)
         self.fly_hint_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         lay.addWidget(self.fly_hint_label)
@@ -1850,14 +1793,11 @@ class VolumeWindow(QMainWindow):
     def _build_inspector(self):
         frame = QFrame()
         frame.setObjectName("inspector")
-        frame.setStyleSheet(
-            OVERLAY_FRAME_QSS
-            + " #inspector QLabel{ color:%s; %s}" % (UI_TEXT_STRONG, UI_FONT)
-        )
         lay = QVBoxLayout(frame)
         lay.setContentsMargins(8, 5, 8, 5)
         lay.setSpacing(2)
         self.insp_label = QLabel(frame)
+        self.insp_label.setObjectName("inspLabel")
         self.insp_label.setText("Move cursor over a point.")
         self.insp_label.setWordWrap(True)
         self.insp_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
@@ -1868,9 +1808,9 @@ class VolumeWindow(QMainWindow):
         # nothing on screen said before -- the status line gives a count and the
         # bar is already at its width budget.
         self.insp_stats = QLabel(frame)
+        self.insp_stats.setObjectName("inspStats")
         self.insp_stats.setWordWrap(True)
         self.insp_stats.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        self.insp_stats.setStyleSheet("color:%s; %s" % (UI_TEXT_DIM, UI_FONT))
         lay.addWidget(self.insp_stats)
         frame.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         frame.setMaximumWidth(320)
@@ -2146,7 +2086,7 @@ class VolumeWindow(QMainWindow):
 
     # ---- the series catalog ----------------------------------------------
     #
-    # The list of everything discoverable in engine/series/: the manifest's
+    # The list of everything discoverable in engine/data/series/: the manifest's
     # entries, the .txt files on disk that it never recorded, and any manifest
     # entry whose file has gone. It is a union rather than the manifest alone,
     # because the folder is where a user drops a set of integers to try it and
@@ -2170,6 +2110,9 @@ class VolumeWindow(QMainWindow):
 
     def _load_carrier(self, path):
         return self.sidebar._load_carrier(path)
+
+    def _apply_carrier_size(self):
+        return self.sidebar.use_carrier_size(self.carrier_size_spin.value())
 
     def _add_series_row(self, name):
         self.sidebar.add_series_row(name)
@@ -2265,8 +2208,6 @@ class VolumeWindow(QMainWindow):
         self.mode_showhide.setChecked(not self.engine.highlight_mode)
         self.mode_highlight.setChecked(self.engine.highlight_mode)
         self._sync_theme_controls()
-        for i, btn in enumerate(self.mode_buttons):
-            btn.setChecked(i == self.engine.preset_idx)
         self._refresh_focus()
         self._sync_preset_controls()
 
@@ -2299,7 +2240,7 @@ class VolumeWindow(QMainWindow):
     def _sync_theme_controls(self):
         """Point the bar's theme, ramp and colour-by boxes at what is in use."""
         for combo, want in ((self.theme_combo, theme.active().name),
-                            (self.ramp_combo, theme.active_ramp().name),
+                            (self.ramp_combo, theme.active_ramp()),
                             (self.colour_combo,
                              self.engine.color_count_key())):
             idx = combo.findData(want)
@@ -2310,7 +2251,13 @@ class VolumeWindow(QMainWindow):
             combo.blockSignals(False)
 
     def _apply_preset(self, idx):
-        """Switch to a view preset, ignoring out-of-range indices."""
+        """Switch to a view preset, ignoring out-of-range or unpickable ones.
+
+        A preset is unpickable when one of its axes is not a field that exists
+        now (a saved preset may name a dataset column that is not loaded); the
+        dropdown greys such entries out, and engine.set_preset refuses them, so
+        nothing here is silently plotted.
+        """
         n_modes = self.engine.preset_count()
         if not 0 <= idx < n_modes:
             return
@@ -2318,14 +2265,68 @@ class VolumeWindow(QMainWindow):
             return
         self.engine.set_preset(idx)
         self._sync_preset_controls()
+        if self.engine.preset_idx != idx:
+            # set_preset refused: an axis of the target is not present right
+            # now. The sync above put the dropdown back on the live preset;
+            # nothing was re-projected, so there is no focus to refresh.
+            return
         self._refresh_focus()
         self.canvas.reset_view()
 
-    def _on_mode_choice(self, *_):
-        for i, btn in enumerate(self.mode_buttons):
-            if btn.isChecked():
-                self._apply_preset(i)
-                return
+    def _on_preset_chosen(self, idx):
+        self._apply_preset(idx)
+
+    def _on_save_preset(self):
+        name, ok = QInputDialog.getText(
+            self, "Save view preset",
+            "Name for the current axes:", text="")
+        name = (name or "").strip()
+        if not ok or not name:
+            return
+        try:
+            self.engine.save_custom_preset(name)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Save view preset", str(exc))
+            return
+        # Make the saved preset the active one so Forget targets it.
+        for i in range(self.engine.preset_count()):
+            if self.engine.preset_name(i) == name:
+                self.engine.set_preset(i)
+                break
+        self._sync_preset_controls()
+
+    def _on_forget_preset(self):
+        idx = self.engine.preset_idx
+        if idx < len(PRESETS_LIST_BASE):
+            return
+        self.engine.remove_custom_preset(idx)
+        self._sync_preset_controls()
+        self._refresh_focus()
+        self.canvas.reset_view()
+
+    def _fill_preset_combo(self):
+        """Rebuild the preset dropdown from the engine's current preset list.
+
+        Called once at build and then on every preset sync, so a preset whose
+        columns have appeared or vanished is re-greyed or re-enabled in place.
+        The enumeration is blocked while filling; the selected item is the
+        engine's preset_idx, restored as the index.
+        """
+        combo = self.preset_combo
+        combo.blockSignals(True)
+        combo.clear()
+        names = self.engine.preset_names()
+        labels = self.engine.preset_labels_list()
+        for i, name in enumerate(names):
+            combo.addItem(name)
+            tip = "%d  %s\naxes: %s" % (i + 1, name, " | ".join(labels[i]))
+            if not self.engine.preset_resolvable(i):
+                tip += "\n(pickable once every axis column is present)"
+                combo.setItemData(i, False, Qt.ItemDataRole.UserRole - 1)
+            combo.setItemData(i, tip, Qt.ItemDataRole.ToolTipRole)
+        i = min(self.engine.preset_idx, combo.count() - 1)
+        combo.setCurrentIndex(i)
+        combo.blockSignals(False)
 
     def _on_axis_pick(self, idx, combo):
         """Override one axis of the active preset from its combo box.
@@ -2345,33 +2346,35 @@ class VolumeWindow(QMainWindow):
     def _sync_preset_controls(self):
         """Sync controls that depend on the active view preset.
 
-        There is no size scale to keep in step: both modes are logarithmic in
-        x by construction, so a mode switch is the only thing that can move
-        the axes and this is it. The axis pickers follow the preset's axis
-        keys -- overrides are wiped by set_preset, so after a mode switch they
-        always read the preset's own columns.
+        The dropdown refills under the engine's preset list (re-enabling or
+        greying each entry as its columns appear or vanish) and the axis
+        pickers follow the preset's axis keys -- overrides are wiped by
+        set_preset, so after a mode switch they always read the preset's own
+        columns.
         """
-        i = self.engine.preset_idx
-        if 0 <= i < len(self.mode_buttons):
-            btn = self.mode_buttons[i]
-            if not btn.isChecked():
-                btn.setChecked(True)
-        keys = self.engine.axis_keys()
-        for idx, combo in enumerate(self.axis_pickers):
-            want = keys[idx]
+        self._fill_preset_combo()
+        self.preset_forget.setEnabled(self.engine.preset_idx >= len(PRESETS))
+        for idx2, combo in enumerate(self.axis_pickers):
+            keys = self.engine.axis_keys()
+            want = keys[idx2]
             combo.blockSignals(True)
+            found = False
             for r in range(combo.count()):
                 if combo.itemData(r) == want:
                     combo.setCurrentIndex(r)
+                    found = True
                     break
+            if not found:
+                combo.setCurrentIndex(0)
             combo.blockSignals(False)
 
-    def _sync_axis_fields(self):
-        """Refresh the axis picker combo boxes with current numeric axis fields.
+    def _sync_field_combos(self):
+        """Refresh the axis and colour-by pickers from the engine's fields.
 
         Dataset fields may have been added or removed since the pickers were
-        built, so we rebuild each combo's item list from the engine's current
-        numeric_axis_fields.
+        built, so each combo's item list is rebuilt from the engine. A colour
+        field that is gone falls back to Omega: the ramp cannot encode a column
+        that is no longer there.
         """
         fields = self.engine.numeric_axis_fields()
         for combo in self.axis_pickers:
@@ -2379,14 +2382,32 @@ class VolumeWindow(QMainWindow):
             combo.blockSignals(True)
             combo.clear()
             combo.addItem("preset", None)
+            combo.addItem(NEUTRAL_AXIS_KEY, NEUTRAL_AXIS_KEY)
             for key in fields:
                 combo.addItem(key, key)
             # Restore selection if still valid
-            for r in range(combo.count()):
-                if combo.itemData(r) == current:
-                    combo.setCurrentIndex(r)
-                    break
+            if current is not None:
+                for r in range(combo.count()):
+                    if combo.itemData(r) == current:
+                        combo.setCurrentIndex(r)
+                        break
+            else:
+                combo.setCurrentIndex(0)
             combo.blockSignals(False)
+
+        colours = self.engine.color_fields()
+        key = self.engine.color_count_key()
+        if key not in colours:
+            key = "Omega" if "Omega" in colours else colours[0]
+            self.engine.set_color_count(key)
+        self.colour_combo.blockSignals(True)
+        self.colour_combo.clear()
+        for name in colours:
+            self.colour_combo.addItem(name, name)
+        idx = self.colour_combo.findData(key)
+        if idx >= 0:
+            self.colour_combo.setCurrentIndex(idx)
+        self.colour_combo.blockSignals(False)
 
     def _sync_size_widgets(self):
         """Push self.size_index into the bar's label and end-of-scale buttons."""

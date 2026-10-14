@@ -78,11 +78,10 @@ def run(engine):
     import atexit
 
     from app.data import session_store
-    from app.ui.window import VolumeWindow, apply_ui_font
+    from app.ui.window import VolumeWindow
     from app.ui.canvas import VolumeCanvas
 
     app = QApplication.instance() or QApplication([])
-    apply_ui_font(app)
 
     # The suite gets its own session file, and the path is bound *at
     # registration* -- not looked up when the handler runs. A window that saves

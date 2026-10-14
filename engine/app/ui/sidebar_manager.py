@@ -24,9 +24,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from app.ui.theme import UI_BUTTON_H
+
+
 def _ui_font():
-    from app.ui.window import UI_FONT
-    return UI_FONT
+    from app.ui import theme
+    c = theme.chrome_colors(theme.active_theme())
+    return c.get("font", "8pt monospace")
 
 
 class SidebarManager:
@@ -123,7 +127,7 @@ class SidebarManager:
         pick.setEnabled(not is_loaded and not r["missing_file"])
         pick.clicked.connect(lambda _=False, n=name: self._load_catalog_entry(n))
         rm = QPushButton("\u2715")
-        rm.setFixedSize(22, 22)
+        rm.setFixedSize(UI_BUTTON_H, UI_BUTTON_H)
         rm.setToolTip("Delete %s from the folder" % r["file"])
         rm.clicked.connect(
             lambda _=False, n=name, f=r["file"]: self._delete_catalog_entry(n, f))
@@ -511,7 +515,7 @@ class SidebarManager:
         count.setObjectName("dimInfo")
         count.setFixedWidth(48)
         rm = QPushButton("\u2715")
-        rm.setFixedSize(22, 22)
+        rm.setFixedSize(UI_BUTTON_H, UI_BUTTON_H)
         rm.clicked.connect(lambda _=False, n=name: self._remove_series(n))
         row.addWidget(btn)
         row.addWidget(cbox, 1)

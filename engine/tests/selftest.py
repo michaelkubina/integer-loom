@@ -807,13 +807,10 @@ def run(engine, data):
        % (len(table), len(np.unique(np.round(table[:, :3], 6), axis=0)),
           (table[:, 3] > 0).all(), spread_ok))
 
-    # ---- the theme store is data that validates itself --------------------
-    # The loader refuses a theme that is broken or fails its contrast floors,
-    # so loading every shipped theme is the test that none of them regressed.
-    # Every shipped ramp must build the Omega table the view draws.
+    # ---- every shipped theme loads and every shipped ramp builds a table ----
     from app.ui import theme as _theme
     themes_ok = all(
-        _theme.get(n) and not _theme.contrast_failures(_theme.get(n))
+        _theme.load_qss(n) and _theme.scene_colors(n)
         for n in _theme.names())
     ramps_ok = True
     hold_ramp = _theme.active_ramp()
@@ -824,9 +821,9 @@ def run(engine, data):
                     and (tab >= 0).all() and (tab <= 1).all()
                     and (tab[:, 3] > 0).all())
     _theme.set_ramp(hold_ramp)
-    ck("every shipped theme passes its contrast floors and ramps build tables",
+    ck("every shipped theme loads and ramps build tables",
        themes_ok and ramps_ok,
-       "themes=%d ramps=%d contrast-ok=%s ramp-build-ok=%s"
+       "themes=%d ramps=%d theme-load-ok=%s ramp-build-ok=%s"
        % (len(_theme.names()), len(_theme.ramps()), themes_ok, ramps_ok))
 
     ck("markers pin the border to zero, and point size is a 5-step ramp",

@@ -169,7 +169,7 @@ class VolumeCanvas(SceneCanvas):
         self.fly_camera = None
         self.is_fly = False
         self._fly_entry = None
-        self.apply_theme(theme.active())
+        self.apply_theme(theme.scene_colors(theme.active_theme()))
 
         self._color_key = None
         self._color_max = 1
@@ -221,21 +221,21 @@ class VolumeCanvas(SceneCanvas):
         self.reset_view()
         self.freeze()
 
-    def apply_theme(self, t):
-        """Copy the scene colours of theme `t` onto this canvas.
+    def apply_theme(self, colors):
+        """Copy the scene colours dict onto this canvas.
 
         The values are read fresh so switching theme at runtime repaints purely
         by calling this again; the textures always draw the current theme, and
         a theme switch does not need this canvas rebuilt.
         """
-        self.axis_label_color = tuple(t.axis_label)
-        self.grid_label_color = tuple(t.grid_label)
-        self.grid_slab = tuple(t.grid_slab)
-        self.highlight_color = np.asarray(t.highlight)
-        self.marker_color = np.asarray(t.marker)
-        self.marked = tuple(np.append(np.asarray(t.marked), t.marked_alpha))
-        self.backdrop = tuple(np.append(np.asarray(t.backdrop), t.backdrop_alpha))
-        self.view.bgcolor = t.view_bg
+        self.axis_label_color = tuple(colors["axis_label"])
+        self.grid_label_color = tuple(colors["grid_label"])
+        self.grid_slab = tuple(colors["grid_slab"])
+        self.highlight_color = np.asarray(colors["highlight"])
+        self.marker_color = np.asarray(colors["marker"])
+        self.marked = tuple(np.append(np.asarray(colors["marked"]), colors["marked_alpha"]))
+        self.backdrop = tuple(np.append(np.asarray(colors["backdrop"]), colors["backdrop_alpha"]))
+        self.view.bgcolor = colors["view_bg"]
         for s in getattr(self, "axis_texts", []):
             s.color = self.axis_label_color
         for s in getattr(self, "grid_texts", []):
@@ -362,7 +362,7 @@ class VolumeCanvas(SceneCanvas):
             name = key.split(":", 1)[1]
             colour = self.engine.series_colors.get(name)
             if colour is None:
-                colour = np.asarray(theme.active().series_fallback, dtype=float)
+                colour = np.asarray(theme.scene_colors(theme.active_theme())["series_fallback"], dtype=float)
             return np.asarray(colour, dtype=float), 0.6
         return self.marker_color, 0.0
 

@@ -21,7 +21,7 @@ def run(ctx):
     from PySide6.QtWidgets import QWidget
     import app.ui.window as w
 
-    old_theme = theme.active().name
+    old_theme = theme.active_theme()
     old_ramp = theme.active_ramp()
     old_colour = win.engine.color_count_key()
     try:
@@ -47,27 +47,25 @@ def run(ctx):
                     win.colour_combo.currentData())
 
         chk("the boxes mirror the active theme, ramp and colour field",
-            boxes() == (theme.active().name, theme.active_ramp(),
+            boxes() == (theme.active_theme(), theme.active_ramp(),
                          win.engine.color_count_key()),
             "boxes=%s" % (boxes(),))
 
         # ---- choosing a theme re-skins the window and saves the session ----
-        old_tint = w.UI_PANEL_BG
         candidate = "light"          # a theme whose panel differs from dark
         override = "viridis"         # a ramp, whatever the theme's own is
+        old_sheet = app.styleSheet()
         win.theme_combo.setCurrentIndex(win.theme_combo.findData(candidate))
         app.processEvents()
         chk("choosing a theme switches the active theme",
-            theme.active().name == candidate,
-            "active=%s want=%s" % (theme.active().name, candidate))
-        chk("choosing a theme re-skins the chrome globals",
-            w.UI_PANEL_BG == theme.active().panel_bg
-            and w.UI_PANEL_BG != old_tint,
-            "panel=%s old=%s" % (w.UI_PANEL_BG, old_tint))
-        # The action bar used to carry its own per-frame stylesheet with the
-        # colours baked in, so it went stale on a switch. Now the fill resolves
-        # from the app sheet, so the rendered palette must follow the theme.
-        rgb = [round(v * 255) for v in theme.parse_color(theme.active().panel_bg)[:3]]
+            theme.active_theme() == candidate,
+            "active=%s want=%s" % (theme.active_theme(), candidate))
+        chk("choosing a theme loads a different QSS stylesheet",
+            app.styleSheet() != old_sheet
+            and "246,248,252" in app.styleSheet(),
+            "old_len=%d new_len=%d" % (len(old_sheet), len(app.styleSheet())))
+        rgb = [round(v * 255) for v in theme.parse_color(
+            theme.chrome_colors(candidate)["background"])[:3]]
         bar_c = win.bar.palette().window().color()
         bar_rgb = (bar_c.red(), bar_c.green(), bar_c.blue())
         chk("switching theme repaints the action bar chrome",
@@ -75,7 +73,6 @@ def run(ctx):
             "bar=%s want=%s" % (bar_rgb, rgb))
         # A theme names its own ramp, so a fresh pick keeps that one, not a
         # leftover override.
-        want = (candidate, theme.active_ramp())
         want_saved = (candidate, theme.active_ramp())
         chk("choosing a theme saves the session",
             _saved() == want_saved, "saved=%s want=%s" % (_saved(), want_saved))

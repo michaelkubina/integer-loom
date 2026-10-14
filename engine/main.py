@@ -80,7 +80,7 @@ def main(argv=None):
 
     from PySide6.QtWidgets import QApplication
     from app.ui.canvas import VolumeCanvas
-    from app.ui.window import VolumeWindow, apply_ui_font
+    from app.ui.window import VolumeWindow
     from app.data.series_store import load as load_series
 
     try:
@@ -92,7 +92,6 @@ def main(argv=None):
         # that is how 24 saved series became unreachable with no trace.
         print("saved series not loaded: %s" % exc)
     app = QApplication.instance() or QApplication(sys.argv)
-    apply_ui_font(app)
     win = VolumeWindow(engine, VolumeCanvas(engine),
                      carrier_path=str(csv_path))
     win.show()

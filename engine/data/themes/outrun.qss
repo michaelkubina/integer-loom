@@ -1,0 +1,169 @@
+/* outrun.qss — complete theme for the Integer Loom, no placeholders, no variables */
+QWidget {
+    color: #f5e6ff;
+    background: rgba(26,17,48,242);
+    font: 8pt monospace;
+    border-radius: 3px;
+}
+QLabel { color: #f5e6ff; }
+QGroupBox {
+    color: #f5e6ff;
+    font: 8pt monospace;
+    border: 1px solid #4a367a;
+    border-radius: 5px;
+    margin-top: 5px;
+    padding-top: 5px;
+}
+QLabel#inspLabel { color: #ffffff; font: 8pt monospace; }
+QLabel#inspStats, QLabel#ruleStatus, QLabel#flyHintLabel,
+QLabel#focusCountLabel, QLabel#catTitle, QLabel#catalogStatus,
+QLabel#carStatus, QLabel#datStatus, QLabel#uiHint, QLabel#macroHint, QLabel#dimInfo {
+    color: #cdb3ff;
+    font: 8pt monospace;
+}
+QLabel#ruleStatus[status=ok] { color: #4bf2c0; }
+QLabel#ruleStatus[status=err] { color: #ff6b8a; }
+QLabel#macroRowLbl[macMuted=false] { color: #ffffff; font: 8pt monospace; }
+QLabel#macroRowLbl[macMuted=true] { color: #cdb3ff; font: 8pt monospace; }
+QLabel#busyOverlay {
+    background: rgba(40,25,72,242);
+    color: #f5e6ff;
+    border: 1px solid #aa7fe8;
+    font: 8pt monospace;
+    padding: 10px 16px;
+}
+QDialog { background: rgba(26,17,48,242); }
+QLineEdit, QPlainTextEdit {
+    background: #33205c;
+    border: 1px solid #aa7fe8;
+    color: #f5e6ff;
+    font: 8pt monospace;
+}
+QLineEdit:focus, QPlainTextEdit:focus {
+    border: 2px solid #ff71ce;
+}
+QLineEdit:disabled, QPlainTextEdit:disabled {
+    background: #281948;
+    border-color: #3b2a64;
+    color: #705c9c;
+}
+QComboBox {
+    background: #33205c;
+    border: 1px solid #aa7fe8;
+    font: 8pt monospace;
+}
+QComboBox QAbstractItemView {
+    background: #33205c;
+    color: #f5e6ff;
+    border: 1px solid #aa7fe8;
+    font: 8pt monospace;
+}
+QComboBox QAbstractItemView::item { padding: 3px 6px; }
+QComboBox QAbstractItemView::item:selected,
+QComboBox QAbstractItemView::item:hover {
+    background: #452a75;
+    color: #f5e6ff;
+}
+QComboBox QAbstractItemView::item:disabled { color: #705c9c; }
+QSpinBox {
+    background: #33205c;
+    border: 1px solid #aa7fe8;
+    font: 8pt monospace;
+}
+QSpinBox:focus { border: 2px solid #ff71ce; }
+QSpinBox::up-button, QSpinBox::down-button {
+    background: #33205c;
+    border-left: 1px solid #aa7fe8;
+    border-radius: 0;
+}
+QSpinBox::up-arrow, QSpinBox::down-arrow { width: 5px; height: 5px; }
+QPushButton {
+    background: #33205c;
+    color: #f5e6ff;
+    border: 1px solid #4a367a;
+    border-radius: 3px;
+    font: 8pt monospace;
+}
+QPushButton:hover { background: #452a75; border-color: #ff71ce; }
+QPushButton:checked { background: #452a75; border-color: #ff71ce; }
+QPushButton:disabled { background: #281948; color: #705c9c; border-color: #3b2a64; }
+QCheckBox, QRadioButton { color: #f5e6ff; font: 8pt monospace; background: transparent; spacing: 5px; }
+QCheckBox::indicator, QRadioButton::indicator {
+    width: 12px;
+    height: 12px;
+    background: #33205c;
+    border: 1px solid #aa7fe8;
+}
+QCheckBox::indicator { border-radius: 2px; }
+QRadioButton::indicator { border-radius: 7px; }
+QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: #ff71ce; }
+QCheckBox::indicator:checked, QRadioButton::indicator:checked {
+    background: #ff71ce;
+    border-color: #ff71ce;
+}
+QRadioButton::indicator:checked { border-color: #ff6b8a; }
+QScrollArea { background: transparent; border: none; }
+QScrollBar:vertical {
+    background: transparent;
+    width: 9px;
+    margin: 0;
+}
+QScrollBar::handle:vertical {
+    background: #aa7fe8;
+    border-radius: 4px;
+    min-height: 22px;
+}
+QScrollBar::handle:vertical:hover { background: #ff71ce; }
+QScrollBar::handle:horizontal {
+    background: #aa7fe8;
+    border-radius: 4px;
+    min-width: 22px;
+}
+QScrollBar::handle:horizontal:hover { background: #ff71ce; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+QScrollBar:horizontal {
+    background: transparent;
+    height: 9px;
+    margin: 0;
+}
+QToolTip {
+    background: #33205c;
+    color: #f5e6ff;
+    border: 1px solid #aa7fe8;
+    font: 8pt monospace;
+}
+QFrame#actionBar, QFrame#inspector, QFrame#viewSnaps {
+    background: rgba(26,17,48,242);
+    border: 1px solid #4a367a;
+    border-radius: 6px;
+}
+QFrame#popover {
+    background: rgba(26,17,48,242);
+    border: 1px solid #553a8c;
+    border-radius: 7px;
+    padding: 5px;
+}
+QFrame#barTools, QFrame#barCluster { background: transparent; border: none; }
+QFrame#barDivider { background: #4a367a; }
+QFrame#ruleBar {
+    background: rgba(26,17,48,242);
+    border: 1px solid #4a367a;
+    border-radius: 14px;
+}
+QFrame#ruleBar QLineEdit {
+    background: #33205c;
+    border: 1px solid #aa7fe8;
+    border-radius: 3px;
+    color: #f5e6ff;
+    font: 8pt monospace;
+}
+QFrame#ruleBar QLineEdit:focus {
+    border: 2px solid #ff71ce;
+}
+QFrame#ruleBar QLabel#ruleStatus {
+    color: #f5e6ff;
+    font: 8pt monospace;
+    min-width: 180px;
+    alignment: right;
+}

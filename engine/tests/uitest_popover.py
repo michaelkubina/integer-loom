@@ -19,7 +19,7 @@ def run(ctx):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtWidgets import (QGroupBox, QHBoxLayout, QLabel,
                                    QPushButton, QScrollArea, QWidget)
-    from app.ui.window import POPOVER_GAP, POPOVER_MAX_H, Popover
+    from app.ui.popover_manager import POPOVER_GAP, POPOVER_MAX_H, Popover
 
     # --- what is in the bar, and in what order ---------------------------
     want = ["Macros", "Carrier", "Datasets", "Series", "Screenshot"]

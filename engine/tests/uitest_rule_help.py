@@ -59,7 +59,7 @@ def _open_help(win, app):
 def run(ctx):
     from PySide6.QtWidgets import QAbstractButton, QDialog, QTextBrowser
     from uitest import _press_key
-    from app.ui.window import RULE_HELP_KEY, UI_PANEL_BG, VERSION
+    from app.ui.window import RULE_HELP_KEY, VERSION
 
     win, app, chk = ctx.win, ctx.app, ctx.chk
 
@@ -150,13 +150,14 @@ def run(ctx):
     # ---- it is dark --------------------------------------------------------
     # The check that has to exist: a dialog inherits no stylesheet from the main
     # window, so without its own this is a white page with dark text.
-    from app.ui.window import UI_BORDER
+    from app.ui import theme as _theme
+    _border = _theme.chrome_colors(_theme.active_theme()).get("border", "#333e52")
     panel_px = _light_pixels(dlg.grab().toImage())
     view_px = _light_pixels(view.grab().toImage())
     chk("the help window is dark, in a dark UI",
         panel_px == 0 and view_px == 0,
         "light px: dialog=%d view=%d (panel=%s border=%s)"
-        % (panel_px, view_px, UI_PANEL_BG, UI_BORDER))
+        % (panel_px, view_px, _theme.chrome_colors(_theme.active_theme()).get("background", "rgba(21,27,37,242)"), _border))
 
     # ---- the headings are the one engine font ------------------------------
     # HTML headings only *inherit* the body's font-family, so a separate top-

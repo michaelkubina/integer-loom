@@ -4,6 +4,23 @@ Rules for working in this repository.
 
 A direct instruction from the owner overrides this file.
 
+# Agent Operating Guidelines
+
+## 1. Test Economy & Relevance
+* **No Intermediary Test Loops:** Do not write or run unit tests at every intermediary step of development. Exploratory research and refactoring take precedence over premature test coverage.
+* **Current-State Only:** Never test for backward compatibility or legacy states. Tests must validate **only** the active, current paradigm of the project.
+* **Test Justification:** Before writing or updating any test, explicitly evaluate:
+  1. Is this test actually useful or required right now?
+  2. Does its implementation reflect the *current* mathematical model, or is it anchoring to an outdated structure? If it does not serve the immediate development phase, delete it.
+
+## 2. Code Hygiene & Token Conservation
+* **Aggressive Debloating:** When touching any file, actively clean up dead code, redundant abstractions, and over-verbose comments. Code should be self-documenting where possible.
+* **Token Awareness:** Write compact, efficient solutions. Avoid generating massive boilerplate blocks or scattering logic across multiple unnecessary files.
+
+## 3. Controlled Codebase Growth
+* **Sub-Linear Code Expansion:** Even when implementing massive conceptual or mathematical changes, the codebase footprint must grow **moderately**. 
+* **Unification over Multiplication:** Do not create new scripts or modules when an existing concept can be refactored, generalized, or unified using smart programming paradigms. Reuse core functions and maintain a tight, monolithic or lightly modular structure suitable for a lean data science repository.
+
 # UI
 
 For any changes under `engine/`, read `UI_RULES.md` first.

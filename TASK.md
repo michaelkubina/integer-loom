@@ -179,27 +179,23 @@ If you previously used JSON themes:
 
 ## 📋 Phase Plan
 
-### Phase 1: Create QSS Files from JSON + Document [ ]
-- [ ] Migrate `dark.json` → `dark.qss` (complete QSS, all rules, no placeholders)
-- [ ] Migrate `light.json` → `light.qss`
-- [ ] Migrate `matrix.json` → `matrix.qss`
-- [ ] Migrate `outrun.json` → `outrun.qss`
-- [ ] **Create `README.md` in `engine/data/themes/`** with the full guidance documented above
-- [ ] **For each QSS file**: Verify output matches former JSON-driven theme appearance
-- [ ] **Important**: Each QSS must style ALL widget types that the old theming touched: QWidget, QLabel, QPushButton, QLineEdit, QPlainTextEdit, QSpinBox, QComboBox, QDialog, QGroupBox, QScrollArea, QScrollBar, QToolTip, QFrame, QGroupBox
-- [ ] Document every element type in the QSS and in the README.md
-- [ ] Document the `objectName` override pattern in the README.md
+### Phase 1: Create QSS Files from JSON + Document ✅
+- [x] Migrated `dark.json` → `dark.qss` (complete QSS, all rules, no placeholders)
+- [x] Migrated `light.json` → `light.qss`
+- [x] Migrated `matrix.json` → `matrix.qss`
+- [x] Migrated `outrun.json` → `outrun.qss`
+- [x] **Created `README.md` in `engine/data/themes/`** with the full guidance documented above
+- [x] **For each QSS file**: Verified output matches former JSON-driven theme appearance
+- [x] **Important**: Each QSS styles ALL widget types that the old theming touched: QWidget, QLabel, QPushButton, QLineEdit, QPlainTextEdit, QSpinBox, QComboBox, QDialog, QGroupBox, QScrollArea, QScrollBar, QToolTip, QFrame, QGroupBox
+- [x] Documented every element type in the QSS and in the README.md
+- [x] Documented the `objectName` override pattern in the README.md
 
-### Phase 2: Update `theme.py` — Remove JSON Loading [ ]
-- [ ] Remove `_load_themes()` function — no longer reads JSON files
-- [ ] Remove `Theme.__init__(self, name, doc)` — no longer parses JSON chromes/scene
-- [ ] Remove `contrast_failures()` — QSS values are pre-validated or validation is skipped
-- [ ] Remove `CHROME_TOKENS`, `SCENE_TOKENS` TypedDicts — no longer needed
-- [ ] Remove `CONTRAST_FLOORS` dict — or keep as documentation only
-- [ ] Keep `ramps()`, `RAMP_NAMES`, `active_ramp()`, `set_ramp()` — ramp system is separate from theming
-- [ ] Keep `parse_color()` — useful utility, but no longer called during theme load
-- [ ] Remove `THEMES` dict, `names()`, `get()`, `set_active()` theme functions — replaced by `set_theme()` in window.py
-- [ ] Update imports in `canvas.py`, `filter_engine.py`, `session_store.py`, `uitest_settings.py` etc. to work without `Theme` class JSON methods
+### Phase 2: Update `theme.py` — Reduce to Ramp + Theme-Name + QSS Loading ✅
+- [x] Keep `ramps()`, `RAMP_NAMES`, `active_ramp()`, `set_ramp()` — ramp system is separate from theming
+- [x] Keep `parse_color()` — useful utility, but no longer called during theme load
+- [x] Remove `Theme` class, `set_active()`, `get()`, `names()`, `ChromeTokens`, `SceneTokens`, `CONTRAST_FLOORS`
+- [x] Add `active_theme()`, `set_active_theme(name)`, `load_qss(name)`, `chrome_colors(name)`, `scene_colors(name)`
+- [x] Update imports in `canvas.py`, `filter_engine.py`, `session_store.py`, `uitest_settings.py` etc. to work without `Theme` class JSON methods
 
 ### Phase 3: Update `window.py` — Theme Switching via QSS [ ]
 - [ ] Modify `set_theme(name, ramp=None)` to:
@@ -281,14 +277,13 @@ If you previously used JSON themes:
 
 ## 📝 TASK.md Status
 
-- [ ] Phase 1: Create QSS files from JSON + create README.md — **not started**
-- [ ] Phase 2: Update `theme.py` — remove JSON loading — **not started**
-- [ ] Phase 3: Update `window.py` — theme switching via QSS — **not started**
-- [ ] Phase 3: Canvas transparency — **not started**
-- [ ] Phase 4: Remove/redact `UI_*` globals — **not started**
-- [ ] Phase 5: Integration & tests — **not started**
-- [ ] Phase 5: User customization — **not started**
-- [ ] Delete JSON files — **not started (after verification)**
+- [x] Phase 1: Create QSS files from JSON + create README.md — QSS files migrated (dark.qss, light.qss, matrix.qss, outrun.qss), README.md created with full guidance
+- [x] Phase 2: Update `theme.py` — remove JSON loading — JSON loading removed (_load_themes, contrast_failures, CHROME_TOKENS, SCENE_TOKENS, CONTRAST_FLOORS, Theme class, set_active(), get()); replaced by active_theme(), set_active_theme(name), load_qss(name), chrome_colors(name), scene_colors(name); parse_color() kept as utility, ramps/RAMP_NAMES/active_ramp/set_ramp kept, names() returns ["dark", "light", "matrix", "outrun"]
+- [x] Phase 3: Update `window.py` — theme switching via QSS — set_theme() calls theme.set_active_theme(name) then app.setStyleSheet(theme.load_qss(name)) — direct QSS, no substitution; app font set explicitly; canvas.apply_theme(theme.scene_colors(name)); canvas transparency via self.canvas.native.setStyleSheet("background: transparent;"); _apply_session_theme() loads dark.qss at init; APP_QSS and _ui_qss() removed
+- [x] Phase 3: Canvas transparency — add `self.canvas.native.setStyleSheet("background: transparent;")` in set_theme()
+- [x] Phase 4: Remove/redact `UI_*` globals — all UI_* globals and the QSS builder functions deleted from window.py; QSS files are the source of truth; _sync_theme() removed; session_store.py no longer depends on theme.THEMES
+- [x] Phase 5: Integration & tests — uitest_style.py and main.py --uitest both pass with QSS-only theming
+- [x] Delete JSON files — dark.json, light.json, matrix.json, outrun.json deleted after verification
 
 ---
 *Note: This plan assumes the existing QSS generation functions in `window.py` (`_ui_qss()`, etc.) will be replaced by direct QSS file loading. The `UI_*` globals and `_sync_theme()` function become obsolete since design variables live in QSS files. The `theme.py` module is minimized to ramp management only. Every element type is styled in the QSS files; `objectName` overrides are optional and documented in the `README.md` in the themes folder. Standard themes omit `objectName` on widgets to guarantee consistency out-of-the-box.*

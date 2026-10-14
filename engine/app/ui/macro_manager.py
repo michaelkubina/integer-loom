@@ -11,6 +11,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QGroupBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
+from app.ui.theme import UI_BUTTON_H
+
 
 class MacroManager:
     """Manage the macro store UI and operations.
@@ -131,11 +133,11 @@ class MacroManager:
             row.addWidget(label, 1)
             if not default:
                 edit = QPushButton("edit")
-                edit.setFixedHeight(22)
+                edit.setFixedHeight(UI_BUTTON_H)
                 edit.setToolTip("load %s() into the rule field" % name)
                 edit.clicked.connect(lambda _=False, n=name: self._edit_macro(n))
                 rm = QPushButton("✕")
-                rm.setFixedSize(22, 22)
+                rm.setFixedSize(UI_BUTTON_H, UI_BUTTON_H)
                 rm.setToolTip("remove %s() from the store" % name)
                 rm.clicked.connect(lambda _=False, n=name: self._remove_macro(n))
                 row.addWidget(edit)

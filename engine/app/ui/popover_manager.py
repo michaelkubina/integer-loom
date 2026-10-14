@@ -16,6 +16,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.ui.theme import UI_BUTTON_H, UI_GAP
+
+
+POPOVER_MAX_H = 420
+POPOVER_GAP = UI_GAP
+
 
 class Popover(QFrame):
     """A panel that opens beside a bar trigger and dismisses on click-away.
@@ -30,21 +36,17 @@ class Popover(QFrame):
     window; the data pickers and the menus therefore open upward.
     """
 
-    def __init__(self, host, parent, above=False, max_h=420, popover_gap=6):
+    def __init__(self, host, parent, above=False):
         super().__init__(parent)
         self.setObjectName("popover")
         self._above = bool(above)
-        self._max_h = max_h
-        self._popover_gap = popover_gap
         self._trigger = None
-        self.setAutoFillBackground(False)
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(7, 7, 7, 7)
-        outer.setSpacing(0)
-        if host.sizeHint().height() > self._max_h:
+        # No contents margins: QFrame#popover carries `padding` in the .qss,
+        # and the two stack, so setting both would double the inset.
+        if host.sizeHint().height() > POPOVER_MAX_H:
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
-            scroll.setFrameShape(QFrame.NoFrame)
             scroll.setWidget(host)
             outer.addWidget(scroll)
         else:
@@ -59,7 +61,7 @@ class Popover(QFrame):
         want_w = self.sizeHint().width()
         want_h = self.sizeHint().height()
         if self._above:
-            anchor = self._trigger.mapTo(parent, QPoint(0, -self._popover_gap))
+            anchor = self._trigger.mapTo(parent, QPoint(0, -POPOVER_GAP))
             y = anchor.y() - want_h
         else:
             anchor = self._trigger.mapTo(
@@ -93,15 +95,14 @@ class PopoverManager:
     (help, inspector, fly hint, focus count).
     """
 
-    def __init__(self, window, popover_gap=6):
+    def __init__(self, window):
         self.window = window
-        self._popover_gap = popover_gap
         self._popovers = []
         self._open_popover = None
         self._rule_export_index = 0
 
     def make_popover(self, host, parent, above=False):
-        pop = Popover(host, parent, above=above, popover_gap=self._popover_gap)
+        pop = Popover(host, parent, above=above)
         self._popovers.append(pop)
         return pop
 
@@ -117,7 +118,7 @@ class PopoverManager:
         btn = QPushButton(label)
         btn.setCheckable(True)
         btn.setToolTip(tooltip or label)
-        btn.setFixedHeight(22)
+        btn.setFixedHeight(UI_BUTTON_H)
         self.window.rule_bar.layout().insertWidget(self._rule_export_index, btn)
         self._rule_export_index += 1
         pop = self.make_popover(
@@ -165,14 +166,14 @@ class PopoverManager:
                 self.close()
         return False
 
-    def drop_below_top_bar(self, widget, right=10):
+    def drop_below_top_bar(self, widget, right=UI_GAP):
         """Host `widget` at the cell's top-right, just under the action bar.
 
         `sizeHint()`, not `height()`: the bar has not been laid out when this
         runs, and a widget's height before that is the default 480, which put
         the button in the middle of the canvas instead of under the bar.
         """
-        clearance = self.window.bar.sizeHint().height() + 8
+        clearance = self.window.bar.sizeHint().height() + UI_GAP
         host = QWidget()
         lay = QVBoxLayout(host)
         lay.setContentsMargins(0, clearance, right, 0)

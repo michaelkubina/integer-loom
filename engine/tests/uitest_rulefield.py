@@ -25,9 +25,12 @@ def run(ctx):
     # shows the border. The radius also has to stay under half the bar's height
     # -- at or above it Qt draws the border square, which is how this bar lost
     # its corners while the action bar kept its own.
-    from app.ui.window import UI_BORDER
-    want = int(UI_BORDER[1:3], 16) << 16 | int(UI_BORDER[3:5], 16) << 8 \
-        | int(UI_BORDER[5:7], 16)
+    from app.ui import theme
+    c = theme.chrome_colors(theme.active_theme())
+    _gap = theme.UI_GAP
+    border_hex = c.get("border", "#333e52")
+    want = int(border_hex[1:3], 16) << 16 | int(border_hex[3:5], 16) << 8 \
+        | int(border_hex[5:7], 16)
     tl = win.rule_bar.mapTo(win, win.rule_bar.rect().topLeft())
     corner = win.grab().toImage().pixel(tl.x(), tl.y())
     chk("the rule bar's corners are rounded, not square",
@@ -98,8 +101,8 @@ def run(ctx):
         and win.focus_count.objectName() == "focusCount"
         and abs(ch.right() - cell.width()) <= 2
         and abs(ch.bottom() - cell.height()) <= 2
-        and abs(fg.right() - (win.count_holder.width() - 10)) <= 2
-        and abs(fg.bottom() - (win.count_holder.height() - 10)) <= 2,
+        and abs(fg.right() - (win.count_holder.width() - _gap)) <= 2
+        and abs(fg.bottom() - (win.count_holder.height() - _gap)) <= 2,
         "holder=%s box=%s cell=%dx%d in-bar=%s"
         % (ch, fg, cell.width(), cell.height(),
            win.rule_bar.layout().indexOf(win.focus_count)))

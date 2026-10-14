@@ -40,6 +40,7 @@ F11 for fullscreen and ESC for closing the app. See section 6.
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -236,313 +237,7 @@ ZOOM_SCALE_MIN = 1e-3
 ZOOM_SCALE_MAX = 1e3
 
 # ---- UI tokens -------------------------------------------------------------
-# One place for every colour and size in the engine chrome. These are not
-# taste alone: the ratios below are verified in main.py's --uitest, which
-# fails the build if a token stops being legible on a dark panel.
-
-# The single font family for the whole engine. Monospaced, because almost
-# everything printed here is a number, a prime, an exponent or a log, and those
-# only read as a row if they line up. The generic family is used on purpose: it
-# resolves to a fixed-pitch face that is guaranteed to exist, and it keeps the
-# inspector on the same face as everything else. See UI_RULES.md.
-UI_FONT_FAMILY = "monospace"
-# One size for the whole engine, including the bar. Size used to vary by role
-# (7pt in the bar, 8pt in the rule field and inspector) and read as an
-# inconsistency rather than a hierarchy, since the bar holds no long text.
-UI_FONT_PT = 8
-
-# Panels: one background for every frame, popover, bar and overlay. They were
-# three near-identical darks, which is the worst case: too similar to read as
-# a family, different enough to look like an accident. The alpha is high enough
-# that a bright point passing behind a panel cannot wash out its text (worst
-# case measured at 5.9:1 over pure white), while still letting the scene glow
-# faintly through.
-UI_PANEL_BG = "rgba(21,27,37,242)"
-# Fields sit a step lighter than the panel so an input reads as a surface you
-# can put the caret in, rather than as a hole in the panel.
-UI_FIELD_BG = "#202a3b"
-# Panel rules and dividers: present, quiet.
-UI_BORDER = "#333e52"
-# Interactive controls get a clearly lighter border (3.15:1 on the field, above
-# the 3:1 that WCAG asks of a UI boundary) and a much lighter one on focus, so
-# "is this the thing I am typing in" is answerable without reading the label.
-UI_BORDER_INPUT = "#5f7799"
-UI_BORDER_FOCUS = "#8fb4e8"
-# Text is always light: this is a dark UI and the platform default is black on
-# near-white, which is unreadable here. Contrast on UI_PANEL_BG:
-UI_TEXT = "#cfe3ff"          # 13.2:1  ordinary text
-UI_TEXT_STRONG = "#e8eef7"   # 14.8:1  headline, the inspector's own colour
-UI_TEXT_DIM = "#8fa3bf"      #  6.7:1  secondary text, still fully legible
-UI_ACCENT = "#7fb0ff"        #  7.9:1  focus ring, checked tick
-UI_OK = "#8fd48a"
-UI_ERR = "#e08b7d"
-# Disabled is exempt from the text contrast rules, but not from being visible.
-UI_TEXT_DISABLED = "#7d8798"
-UI_FONT = "font-family:%s; font-size:%dpt;" % (UI_FONT_FAMILY, UI_FONT_PT)
-
-# A control is anything you can click, type into or scroll. Kept as a helper
-# because the border is the whole point: the fill of a checkbox or a spin box
-# is small, so the boundary is what makes it look interactive.
-UI_HOVER_BG = "#2b3a55"  # Legacy global for tests; updated by _sync_theme
-UI_POPOVER_BORDER = "#4a5a75"  # Legacy global for tests; updated by _sync_theme
-
-
-def _control(extra=""):
-    return ("{ background:%s; border:1px solid %s; border-radius:3px; %s%s}"
-            % (UI_FIELD_BG, UI_BORDER_INPUT, UI_FONT, extra))
-
-
-# Every builder below reads the UI_* globals at call time, so a theme switch
-# only has to refresh the globals and rebuild the strings. All rules are then
-# combined into one application-level sheet (APP_QSS). The sheets used to be
-# set separately on each overlay frame and baked their colours in at build
-# time, so a switch left the action bar, the rule bar and the inspector in the
-# old theme -- that is the bug where the light theme did not touch them. One
-# sheet set on the application reaches every window, overlay, popover and
-# dialog, and a switch repaints all of them with a single setStyleSheet call.
-def _ui_qss():
-    # Covers the window and every dialog and widget the bar and popovers place:
-    # the widget types that used to ship no stylesheet at all resolved to the
-    # platform's light theme (black on #efefef), i.e. bright white blocks
-    # punched into the UI. QSpinBox, QCheckBox, QPlainTextEdit and the scroll
-    # area were all doing that.
-    return (
-        "QWidget{ %s color:%s; }" % (UI_FONT, UI_TEXT)
-        + " QLabel{ color:%s; %s}" % (UI_TEXT, UI_FONT)
-        + " QGroupBox{ color:%s; %s border:1px solid %s; border-radius:5px;"
-          " margin-top:7px; padding-top:5px; }"
-          % (UI_TEXT, UI_FONT, UI_BORDER)
-        + " QGroupBox::title{ subcontrol-origin:margin; left:6px; color:%s; %s}"
-          % (UI_TEXT_DIM, UI_FONT)
-        # Dialogs are their own top-level windows; a backdrop keeps a message
-        # box or a name prompt on the theme rather than on the platform's.
-        + " QDialog{ background:%s; }" % UI_PANEL_BG
-        # Text entry. Border is what distinguishes a field from a label.
-        + " QLineEdit%s QPlainTextEdit%s" % (_control(), _control())
-        + " QLineEdit:focus, QPlainTextEdit:focus{ border:2px solid %s; }"
-          % UI_BORDER_FOCUS
-        + " QLineEdit:disabled, QPlainTextEdit:disabled{ background:%s;"
-          " border-color:%s; color:%s; }"
-          % (UI_DISABLED_FIELD_BG, UI_DISABLED_BORDER, UI_TEXT_DISABLED)
-        # Spin boxes and any combo: the field plus their steppers, which are the
-        # part that otherwise stays light.
-        + " QSpinBox%s QComboBox%s" % (_control(), _control())
-        + " QSpinBox:focus, QComboBox:focus{ border:2px solid %s; }"
-          % UI_BORDER_FOCUS
-        + " QSpinBox::up-button, QSpinBox::down-button{ background:%s;"
-          " border-left:1px solid %s; border-radius:0; }"
-          % (UI_FIELD_BG, UI_BORDER_INPUT)
-        + " QSpinBox::up-arrow, QComboBox::down-arrow{ width:5px; height:5px; }"
-        # A combo's popup is not a child of the combo. It is its own top-level
-        # window, so the QComboBox rule above never reaches it and the list
-        # resolves to the platform theme: a white block opening off a dark
-        # field. Same class of bug as the scrollbars further down, and it needs
-        # its own selector because nothing else can reach it. Filled like a
-        # tooltip, which is the other transient surface that floats over the
-        # canvas.
-        + " QComboBox QAbstractItemView{ background:%s; color:%s;"
-          " border:1px solid %s; outline:0; %s}"
-          % (UI_FIELD_BG, UI_TEXT, UI_BORDER_INPUT, UI_FONT)
-        + " QComboBox QAbstractItemView::item{ padding:3px 6px; }"
-        + " QComboBox QAbstractItemView::item:selected, "
-          "QComboBox QAbstractItemView::item:hover{ background:%s; color:%s; }"
-          % (UI_HOVER_BG, UI_TEXT)
-        + " QComboBox QAbstractItemView::item:disabled{ color:%s; }"
-          % UI_TEXT_DISABLED
-        + " QCheckBox, QRadioButton{ color:%s; %s spacing:5px;"
-          " background:transparent; }" % (UI_TEXT, UI_FONT)
-        + " QCheckBox::indicator, QRadioButton::indicator{ width:12px; height:12px;"
-          " background:%s; border:1px solid %s; }" % (UI_FIELD_BG, UI_BORDER_INPUT)
-        + " QCheckBox::indicator{ border-radius:2px; }"
-        + " QRadioButton::indicator{ border-radius:7px; }"
-        + " QCheckBox::indicator:hover, QRadioButton::indicator:hover{"
-          " border-color:%s; }" % UI_BORDER_FOCUS
-        + " QCheckBox::indicator:checked{ background:%s; border-color:%s; }"
-          % (UI_ACCENT, UI_ACCENT)
-        + " QRadioButton::indicator:checked{ background:%s; border-color:%s; }"
-          % (UI_ACCENT, UI_BORDER_FOCUS)
-        + " QCheckBox:disabled, QRadioButton:disabled{ color:%s; }"
-          % UI_TEXT_DISABLED
-        # Scrolling: a default light scrollbar is the other thing that punched a
-        # bright block into a popover.
-        + " QScrollArea{ background:transparent; border:none; }"
-        + " QScrollBar:vertical{ background:transparent; width:9px; margin:0; }"
-        + " QScrollBar::handle:vertical{ background:%s; border-radius:4px;"
-          " min-height:22px; }" % UI_BORDER_INPUT
-        + " QScrollBar::handle:vertical:hover{ background:%s; }" % UI_BORDER_FOCUS
-        + " QScrollBar::add-line, QScrollBar::sub-line{ height:0; width:0; }"
-        + " QScrollBar::add-page, QScrollBar::sub-page{ background:transparent; }"
-        + " QScrollBar:horizontal{ background:transparent; height:9px; margin:0; }"
-        + " QScrollBar::handle:horizontal{ background:%s; border-radius:4px;"
-          " min-width:22px; }" % UI_BORDER_INPUT
-        # Tooltips are a floating panel like any other.
-        + " QToolTip{ background:%s; color:%s; border:1px solid %s; %s}"
-          % (UI_FIELD_BG, UI_TEXT, UI_BORDER_INPUT, UI_FONT)
-    )
-
-
-# The action bar, the view cube and the inspector are all QFrames floating on
-# the same grid cell as the canvas, so they share one chrome treatment.
-# Panel fills are scoped by object name, never by the bare QFrame type
-# selector. A blanket `QFrame{ background: ...}` also matches the controls a
-# panel contains -- QPlainTextEdit and QScrollArea are QFrame subclasses -- so
-# the panel fill was painted over the text fields and made them
-# indistinguishable from the background they sit on. Scoping to #name keeps a
-# panel's fill on that panel.
-def _overlay_frame_qss():
-    return (
-        "#actionBar, #inspector, #viewSnaps{ background:%s;"
-        " border:1px solid %s; border-radius:6px; }" % (UI_PANEL_BG, UI_BORDER)
-        # A popover is a floating panel rather than a bar strip, so it gets a
-        # slightly lighter border to read as raised over the scene.
-        + " #popover{ background:%s; border:1px solid %s; border-radius:7px; }"
-          % (UI_PANEL_BG, UI_POPOVER_BORDER)
-        # Frames that only group other widgets stay invisible, as does the thin
-        # rule that separates the action bar's areas.
-        + " #barTools, #barCluster{ background:transparent; border:none; }"
-        + " #barDivider{ background:%s; }" % UI_BORDER
-    )
-
-
-def _overlay_button_qss():
-    return (
-        " QPushButton{ background:%s; color:%s; border:1px solid %s;"
-        " border-radius:3px; %s}" % (UI_FIELD_BG, UI_TEXT, UI_BORDER_INPUT, UI_FONT)
-        + " QPushButton:hover{ background:%s; border-color:%s; }"
-          % (UI_HOVER_BG, UI_BORDER_FOCUS)
-        + " QPushButton:checked{ background:%s; border-color:%s; }"
-          % (UI_HOVER_BG, UI_ACCENT)
-        + " QPushButton:disabled{ background:%s; color:%s;"
-          " border-color:%s; }" % (UI_DISABLED_BG, UI_TEXT_DISABLED, UI_DISABLED_BORDER)
-    )
-
-
-# Radios sitting directly in the bar rather than in a group box need their own
-# rule: there is no surrounding frame to inherit a look from. The indicator
-# styling is inherited from _ui_qss; only the bar's own look is added here.
-def _overlay_toggle_qss():
-    return (
-        " QRadioButton{ color:%s; %s spacing:3px; background:transparent; }"
-        % (UI_TEXT, UI_FONT)
-        + " QRadioButton:disabled{ color:%s; }" % UI_TEXT_DISABLED
-    )
-
-
-def _rule_bar_qss():
-    return (
-        "#ruleBar{ background:%s; border:1px solid %s; border-radius:14px; }"
-        % (UI_PANEL_BG, UI_BORDER)
-        + " #ruleBar QLineEdit{ background:%s; border:1px solid %s;"
-          " border-radius:3px; color:%s; %s}"
-          % (UI_FIELD_BG, UI_BORDER_INPUT, UI_TEXT, UI_FONT)
-        + " #ruleBar QLineEdit:focus{ border:2px solid %s; }" % UI_BORDER_FOCUS
-    )
-
-
-def _chrome_qss():
-    """The one-off surfaces that used to style themselves at build time.
-
-    A label that set its own inline stylesheet froze the colour it resolved
-    then, so a theme switch could never repaint it. Naming each surface here
-    keeps its colour a token that the whole sheet repaints on a switch.
-    """
-    return (
-        " QLabel#inspLabel{ color:%s; %s}" % (UI_TEXT_STRONG, UI_FONT)
-        + " QLabel#inspStats, QLabel#ruleStatus, QLabel#flyHintLabel,"
-          " QLabel#focusCountLabel, QLabel#catTitle, QLabel#catalogStatus,"
-          " QLabel#carStatus, QLabel#datStatus, QLabel#uiHint,"
-          " QLabel#macroHint, QLabel#dimInfo{ color:%s; %s}"
-          % (UI_TEXT_DIM, UI_FONT)
-        # Two of those labels flip colour by state -- the rule status line
-        # between ok and err, the macro rows by whether the engine owns them --
-        # so the state is a property the sheet (and a switch) reads.
-        + " QLabel#ruleStatus[status=ok]{ color:%s; }" % UI_OK
-        + " QLabel#ruleStatus[status=err]{ color:%s; }" % UI_ERR
-        + " QLabel#macroRowLbl[macMuted=false]{ color:%s; %s}"
-          % (UI_TEXT_STRONG, UI_FONT)
-        + " QLabel#macroRowLbl[macMuted=true]{ color:%s; %s}"
-          % (UI_TEXT_DIM, UI_FONT)
-        + " QLabel#busyOverlay{ background:%s; color:%s; border:1px solid %s;"
-          " padding:10px 16px; %s}" % (UI_FIELD_BG, UI_TEXT, UI_BORDER_INPUT, UI_FONT)
-    )
-
-
-def _app_qss():
-    """The one stylesheet, set on the application so it reaches everything."""
-    return (_ui_qss() + _overlay_frame_qss() + _overlay_button_qss()
-            + _overlay_toggle_qss() + _rule_bar_qss() + _chrome_qss())
-
-
-def _sync_theme(t):
-    """Update the chrome globals from theme `t` and rebuild the sheets.
-
-    Tests and rule_help read these module globals directly; this keeps them
-    in sync after a theme change without requiring those modules to import
-    the theme system.
-    """
-    global UI_PANEL_BG, UI_FIELD_BG, UI_HOVER_BG, UI_BORDER
-    global UI_BORDER_INPUT, UI_BORDER_FOCUS, UI_TEXT, UI_TEXT_STRONG
-    global UI_TEXT_DIM, UI_ACCENT, UI_OK, UI_ERR, UI_TEXT_DISABLED
-    global UI_DISABLED_FIELD_BG, UI_DISABLED_BG, UI_DISABLED_BORDER
-    global UI_POPOVER_BORDER
-    global UI_QSS, OVERLAY_FRAME_QSS, OVERLAY_BUTTON_QSS, OVERLAY_TOGGLE_QSS
-    global APP_QSS
-    UI_PANEL_BG = t.panel_bg
-    UI_FIELD_BG = t.field_bg
-    UI_HOVER_BG = t.hover_bg
-    UI_BORDER = t.border
-    UI_BORDER_INPUT = t.border_input
-    UI_BORDER_FOCUS = t.border_focus
-    UI_TEXT = t.text
-    UI_TEXT_STRONG = t.text_strong
-    UI_TEXT_DIM = t.text_dim
-    UI_ACCENT = t.accent
-    UI_OK = t.ok
-    UI_ERR = t.err
-    UI_TEXT_DISABLED = t.text_disabled
-    UI_DISABLED_FIELD_BG = t.disabled_field_bg
-    UI_DISABLED_BG = t.disabled_bg
-    UI_DISABLED_BORDER = t.disabled_border
-    UI_POPOVER_BORDER = t.popover_border
-    UI_QSS = _ui_qss()
-    OVERLAY_FRAME_QSS = _overlay_frame_qss()
-    OVERLAY_BUTTON_QSS = _overlay_button_qss()
-    OVERLAY_TOGGLE_QSS = _overlay_toggle_qss()
-    APP_QSS = _app_qss()
-
-
-# Initial sync at import time
-_sync_theme(theme.active())
-
-
-# Tallest a popover may grow before it starts scrolling. Sized so the tallest
-# migration target (Series) stays usable on a 900px window.
-POPOVER_MAX_H = 420
-# The gap between a popover and the bar trigger that opened it. The rule bar's
-# popovers open ABOVE it, so this is what keeps the panel off the strip rather
-# than welded to it, and it is the one number the geometry check measures.
-POPOVER_GAP = 6
-
-
-def apply_ui_font(app, family=UI_FONT_FAMILY, size_pt=UI_FONT_PT):
-    """Make UI_FONT_FAMILY at UI_FONT_PT the application-wide font.
-
-    Stylesheets that name their own font win over this, which is why
-    UI_QSS repeats the family and the size in every rule. This covers
-    everything else: bare labels, and any future widget that does not ship a
-    stylesheet. Size is set here as well as in the QSS so that the two cannot
-    drift apart -- a widget styled only by the application font would otherwise
-    come out at a different size from one inside a panel.
-    """
-    from PySide6.QtGui import QFont
-
-    font = QFont(app.font())
-    font.setFamily(family)
-    font.setPointSize(size_pt)
-    font.setStyleHint(QFont.StyleHint.Monospace)
-    font.setFixedPitch(True)
-    app.setFont(font)
-    return font
+VERSION = "0.7.0"
 
 
 def _bar_divider():
@@ -580,11 +275,15 @@ class VolumeWindow(QMainWindow):
         # switch repaints all of it with one setStyleSheet call (set_theme).
         app = QApplication.instance()
         if app is not None:
-            app.setStyleSheet(APP_QSS)
-            # A sheet on the application installs QStyleSheetStyle, which
-            # resolves a combo popup's font from the platform theme. Re-assert
-            # the app font so the popup keeps the one engine font and size.
-            apply_ui_font(app)
+            app.setStyleSheet(theme.load_qss(theme.active_theme()))
+            from PySide6.QtGui import QFont
+            f = QFont(app.font())
+            f.setFamily("monospace")
+            f.setPointSize(8)
+            f.setStyleHint(QFont.StyleHint.Monospace)
+            f.setFixedPitch(True)
+            app.setFont(f)
+            self.canvas.native.setStyleSheet("background: transparent;")
         # Authoritative point-size step; the bar's +/- buttons and the -/+ keys
         # all go through _set_size_index, so nothing else tracks this.
         self.size_index = POINT_SIZE_DEFAULT_INDEX
@@ -662,21 +361,27 @@ class VolumeWindow(QMainWindow):
         theme that is seen: without the repaint the old Omega colours would stay
         until some unrelated control called refresh.
         """
-        t = theme.set_active(name)
         if ramp is not None:
             theme.set_ramp(ramp)
-        _sync_theme(t)
+        theme.set_active_theme(name)
         app = QApplication.instance()
         if app is not None:
-            app.setStyleSheet(APP_QSS)
-            apply_ui_font(app)
-        self.canvas.apply_theme(t)
+            app.setStyleSheet(theme.load_qss(name))
+            from PySide6.QtGui import QFont
+            f = QFont(app.font())
+            f.setFamily("monospace")
+            f.setPointSize(8)
+            f.setStyleHint(QFont.StyleHint.Monospace)
+            f.setFixedPitch(True)
+            app.setFont(f)
+        self.canvas.apply_theme(theme.scene_colors(name))
+        self.canvas.native.setStyleSheet("background: transparent;")
         self.canvas.set_ramp(theme.active_ramp())
-        self.engine.set_series_palette(t.series_palette, t.series_fallback)
+        sc = theme.scene_colors(name)
+        self.engine.set_series_palette(sc["series_palette"], sc["series_fallback"])
         self._sync_theme_controls()
         self.canvas.repaint_colors(self.rule_edit.text())
         self._save_session()
-        return t
 
     def _build_ui(self):
         """One pane: the canvas, with every control floating on top of it.
@@ -718,13 +423,13 @@ class VolumeWindow(QMainWindow):
         # in a transparent host lifted clear of the bar (see _lift_above_bar).
         # The count box takes the lower-right corner with a small margin; the
         # inspector rides above it.
-        clearance = self.rule_bar.sizeHint().height() + 8
+        clearance = self.rule_bar.sizeHint().height() + theme.UI_GAP
         self.hint_holder = self.popover_manager.lift_above_bar(self.fly_hint, clearance)
-        count_margin = 10
+        count_margin = theme.UI_GAP
         self.count_holder = self.popover_manager.lift_above_bar(
             self.focus_count, count_margin, right=count_margin)
         self.insp_holder = self.popover_manager.lift_above_bar(
-            self.insp, count_margin + self.focus_count.sizeHint().height() + 8)
+            self.insp, count_margin + self.focus_count.sizeHint().height() + theme.UI_GAP)
         va.addWidget(self.rule_bar, 0, 0,
                      alignment=Qt.AlignBottom | Qt.AlignHCenter)
         va.addWidget(self.count_holder, 0, 0,
@@ -830,7 +535,7 @@ class VolumeWindow(QMainWindow):
         # repaint the open scene at once via set_theme.
         self.theme_combo = self._make_field_combo(
             theme.names(),
-            current=theme.active().name,
+            current=theme.active_theme(),
             width=90,
             tooltip="The colour theme: window chrome and scene in one palette. %s." % ", ".join(theme.names()),
             on_change=self._on_theme_pick)
@@ -1179,7 +884,7 @@ class VolumeWindow(QMainWindow):
         self.size_plus.setToolTip("bigger points  (+)")
         self.size_plus.clicked.connect(lambda: self._on_size_step(+1))
         for w in (self.size_minus, self.size_value, self.size_plus):
-            w.setFixedHeight(22)
+            w.setFixedHeight(theme.UI_BUTTON_H)
             row.addWidget(w)
         self._sync_size_widgets()
         return cluster
@@ -1205,7 +910,7 @@ class VolumeWindow(QMainWindow):
         for w in widgets:
             if w is None:
                 continue
-            w.setFixedHeight(22)
+            w.setFixedHeight(theme.UI_BUTTON_H)
             row.addWidget(w)
         if tooltip:
             cluster.setToolTip(tooltip)
@@ -1277,16 +982,13 @@ class VolumeWindow(QMainWindow):
         can I type here", and it is discoverable without knowing a key exists.
         """
         btn = QPushButton("?")
-        btn.setFixedSize(22, 22)
+        btn.setFixedSize(theme.UI_BUTTON_H, theme.UI_BUTTON_H)
         btn.setToolTip(
             "What the search bar does and what it can be asked (%s). Every "
             "example in it is run by the test suite, so it cannot be out of "
             "date." % RULE_HELP_KEY_HELP)
         btn.clicked.connect(self._on_rule_help)
         return btn
-
-    def _drop_below_top_bar(self, widget, right=10):
-        return self.popover_manager.drop_below_top_bar(widget, right)
 
     def _toggle_popover(self, pop):
         self.popover_manager.toggle(pop)
@@ -1349,7 +1051,7 @@ class VolumeWindow(QMainWindow):
         self.macro_name_edit.setFixedWidth(96)
         self.macro_name_edit.returnPressed.connect(self._on_store_macro)
         self.macro_store_btn = QPushButton("+")
-        self.macro_store_btn.setFixedSize(22, 22)
+        self.macro_store_btn.setFixedSize(theme.UI_BUTTON_H, theme.UI_BUTTON_H)
         self.macro_store_btn.setToolTip(
             "Store the rule in the field as a named filter, under the name "
             "beside it, so you can write it as name() from now on.\n\n"
@@ -1384,7 +1086,7 @@ class VolumeWindow(QMainWindow):
         self.rule_export_btn = QPushButton("export")
         # The same height as the five pickers beside it: it sized itself to its
         # text and came out a button and a half short.
-        self.rule_export_btn.setFixedHeight(22)
+        self.rule_export_btn.setFixedHeight(theme.UI_BUTTON_H)
         self.rule_export_btn.setToolTip(
             "Write the current selection to a CSV. The filter expression, the "
             "carrier and the row count go into the header as comments, and the "
@@ -1499,7 +1201,7 @@ class VolumeWindow(QMainWindow):
                     if name == "Default":
                         continue
                     panels.append(self.canvas.render_view(az, elev))
-                image = compose_quad(panels, gap_color=hex_rgb(theme.active().view_bg))
+                image = compose_quad(panels, gap_color=hex_rgb(theme.scene_colors(theme.active_theme())["view_bg"]))
             else:
                 image = self.canvas.render_frame()
             save_png(path, image)
@@ -2221,7 +1923,7 @@ class VolumeWindow(QMainWindow):
         """Override the active theme's ramp from the bar's box for this session."""
         name = self.ramp_combo.currentData()
         if name:
-            self.set_theme(theme.active().name, ramp=name)
+            self.set_theme(theme.active_theme(), ramp=name)
 
     def _on_colour_pick(self, _idx):
         """Repaint with the field the colour ramp was told to encode.
@@ -2239,7 +1941,7 @@ class VolumeWindow(QMainWindow):
 
     def _sync_theme_controls(self):
         """Point the bar's theme, ramp and colour-by boxes at what is in use."""
-        for combo, want in ((self.theme_combo, theme.active().name),
+        for combo, want in ((self.theme_combo, theme.active_theme()),
                             (self.ramp_combo, theme.active_ramp()),
                             (self.colour_combo,
                              self.engine.color_count_key())):

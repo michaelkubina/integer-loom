@@ -148,7 +148,7 @@ class SessionManager:
                 "highlight": bool(self.engine.highlight_mode),
                 "carrier": self.carrier_path or "",
                 "datasets": list(self.engine.dataset_names()),
-                "theme": theme.active().name,
+                "theme": theme.active_theme(),
                 "ramp": theme.active_ramp(),
             }
             if extra:
@@ -166,13 +166,11 @@ class SessionManager:
         if not doc:
             return
         from app.ui import theme
-        from app.ui.window import _sync_theme
         name = doc.get("theme")
-        if name in theme.THEMES:
-            t = theme.set_active(name)
-        else:
-            t = theme.active()
-        _sync_theme(t)
+        try:
+            theme.set_active_theme(name)
+        except ValueError:
+            pass
         ramp = doc.get("ramp")
         if ramp in theme.ramps() and ramp != theme.active_ramp():
             theme.set_ramp(ramp)

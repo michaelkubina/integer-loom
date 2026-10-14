@@ -16,7 +16,9 @@ def run(ctx):
     # next to each other in the bar and in a popover, and compares the family Qt
     # actually resolved rather than the one that was requested.
     from PySide6.QtGui import QFontInfo
-    from app.ui.window import UI_FONT_FAMILY
+    from app.ui import theme as _theme_mod
+    _chrome = _theme_mod.chrome_colors(_theme_mod.active_theme())
+    _font_family = "monospace"
 
     resolved = QFontInfo(app.font()).family()
     samples = [
@@ -37,9 +39,9 @@ def run(ctx):
     requested = app.font().family()
     chk("every chrome widget resolves to the one engine font",
         not offenders and QFontInfo(win.insp_label.font()).family() == resolved
-        and requested == UI_FONT_FAMILY,
+        and requested == _font_family,
         "token=%r app-requested=%r app-resolved=%r inspector=%r offenders=%s"
-        % (UI_FONT_FAMILY, requested, resolved,
+        % (_font_family, requested, resolved,
            QFontInfo(win.insp_label.font()).family(), offenders))
 
     # The scene is not Qt: the axis and grid labels are vispy Text visuals,
@@ -86,7 +88,7 @@ def run(ctx):
             pop_offenders.append(("<%s>" % type(exc).__name__, str(exc)))
     # ---- one size, and every size is it ----------------------------------
     from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QSpinBox, QCheckBox
-    from app.ui.window import UI_FONT_PT
+    _font_pt = 8
 
     size_samples = [w for w in win.findChildren(QWidget) if w.isVisible()]
     wrong_size = []
@@ -95,12 +97,12 @@ def run(ctx):
             pt = w.font().pointSize()
         except Exception:
             continue
-        if pt != UI_FONT_PT:
+        if pt != _font_pt:
             wrong_size.append((type(w).__name__, pt))
     chk("every visible widget is at the one font size",
         not wrong_size and size_samples,
         "pt=%d sampled=%d offenders=%s"
-        % (UI_FONT_PT, len(size_samples), sorted(set(wrong_size))[:5]))
+        % (_font_pt, len(size_samples), sorted(set(wrong_size))[:5]))
 
     # ---- nothing renders as a light block in a dark UI --------------------
     # The bug this guards: a widget type with no rule of its own inherits the
@@ -109,7 +111,9 @@ def run(ctx):
     # Sampling the actual rendered pixels, not the palette, because the two
     # disagree for transparent widgets.
     from collections import Counter
-    from app.ui.window import UI_PANEL_BG, UI_FIELD_BG, UI_BORDER_INPUT
+    _panel_bg = _chrome.get("background", "rgba(21,27,37,242)")
+    _field_bg = _chrome.get("field_bg", "#202a3b")
+    _input_border = _chrome.get("input_border", "#5f7799")
 
     light = []
     for pop in win._popovers:
@@ -136,18 +140,18 @@ def run(ctx):
         hosts_field = any(pop.findChildren(t)
                           for t in (QLineEdit, QPlainTextEdit, QSpinBox))
         hosts_input = hosts_field or bool(pop.findChildren(QCheckBox))
-        if hosts_field and c.get(UI_FIELD_BG, 0) < 200:
+        if hosts_field and c.get(_field_bg, 0) < 200:
             light.append((pop.objectName(), "missing-field-fill",
-                          c.get(UI_FIELD_BG, 0)))
-        if hosts_input and c.get(UI_BORDER_INPUT, 0) < (150 if hosts_field else 40):
+                          c.get(_field_bg, 0)))
+        if hosts_input and c.get(_input_border, 0) < (150 if hosts_field else 40):
             light.append((pop.objectName(), "missing-input-border",
-                          c.get(UI_BORDER_INPUT, 0)))
+                          c.get(_input_border, 0)))
         pop._trigger.click()
         app.processEvents()
     chk("no panel renders a light block, and every control shows its field fill",
         not light,
         "panel=%s field=%s border=%s offenders=%s"
-        % (UI_PANEL_BG, UI_FIELD_BG, UI_BORDER_INPUT, light[:4]))
+        % (_panel_bg, _field_bg, _input_border, light[:4]))
 
     # ---- a combo's popup is not a child of the combo, so it needs its own --
     # The check above opens every popover but never opens a combo's own popup,
@@ -208,7 +212,7 @@ def run(ctx):
                          round(mean, 1), light_px))
                 fam = QFontInfo(cb.view().font()).family()
                 pt = QFontInfo(cb.view().font()).pointSize()
-                if fam != resolved or pt != UI_FONT_PT:
+                if fam != resolved or pt != _font_pt:
                     combo_font_off.append(
                         (cb.objectName() or "unnamed", fam, pt))
                 if row >= 0 and row - text_h > 11:
@@ -221,7 +225,7 @@ def run(ctx):
     chk("every combo popup is dark, styled by the sheet rather than inherited",
         combo_sampled and not combo_offenders,
         "sampled=%d field=%s offenders=%s"
-        % (combo_sampled, UI_FIELD_BG, combo_offenders[:4]))
+        % (combo_sampled, _field_bg, combo_offenders[:4]))
     # A popup is a separate top-level window, so it can resolve to a
     # proportional default that every other widget inherits away from. The view
     # font is the one the items are painted with, so it has to name the engine
@@ -229,7 +233,7 @@ def run(ctx):
     chk("every combo popup is the one engine font and size",
         combo_sampled and not combo_font_off,
         "sampled=%d engine=%r pt=%d offenders=%s"
-        % (combo_sampled, resolved, UI_FONT_PT, combo_font_off[:4]))
+        % (combo_sampled, resolved, _font_pt, combo_font_off[:4]))
     # The view font above is the engine's even when the rows are painted with
     # the platform's: a sheet on the application makes QStyleSheetStyle resolve
     # the default combo delegate's font from the platform theme (Cantarell 11
@@ -249,7 +253,7 @@ def run(ctx):
     # field widgets live inside closed popovers, and a closed widget grabs as
     # empty, so an earlier version of this check skipped every widget it was
     # meant to inspect and passed on nothing.
-    from app.ui.window import UI_PANEL_BG as _PANEL_BG
+    _PANEL_BG = _chrome.get("background", "rgba(21,27,37,242)")
     # UI_PANEL_BG is an rgba() string; pull the channel values out of it so the
     # comparison is against the token rather than a hardcoded hex.
     _nums = [int(v) for v in _PANEL_BG[_PANEL_BG.index("(") + 1:_PANEL_BG.index(")")].split(",")]
@@ -281,7 +285,7 @@ def run(ctx):
                 continue
             fill = c.most_common(1)[0][0]
             field_sampled.append(type(widget).__name__)
-            if fill == _panel_hex or fill == UI_FIELD_BG:
+            if fill == _panel_hex or fill == _field_bg:
                 continue
             field_delta.append((type(widget).__name__, fill, c.most_common(2)))
         pop._trigger.click()
@@ -289,7 +293,7 @@ def run(ctx):
     chk("an input field's fill is the field fill, not the panel's",
         field_sampled and not field_delta,
         "sampled=%d field=%s offenders=%s"
-        % (len(field_sampled), UI_FIELD_BG, field_delta[:3]))
+        % (len(field_sampled), _field_bg, field_delta[:3]))
 
     # ---- a click on a control inside a popover must not dismiss it --------
     # This is the hit test behind the click-away dismissal, and it had mixed

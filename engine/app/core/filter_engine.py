@@ -127,8 +127,9 @@ class FilterEngine:
         # reachable during an import -- the window drives the engine's __init__,
         # so importing app.ui.theme at module scope would be a cycle.
         from app.ui import theme
-        self.series_palette = list(theme.active().series_palette)
-        self.series_fallback = np.asarray(theme.active().series_fallback, dtype=float)
+        sc = theme.scene_colors(theme.active_theme())
+        self.series_palette = list(sc["series_palette"])
+        self.series_fallback = np.asarray(sc["series_fallback"], dtype=float)
         self.n_min = int(self.n.min())
         self.n_max = int(self.n.max())
         self.omega_range = int(data["Omega"].max())

@@ -209,11 +209,13 @@ def build_dialog(engine, parent=None):
     """The help dialog: markdown rendered dark, built for this session."""
     from PySide6.QtWidgets import QDialog, QTextBrowser, QVBoxLayout
     from PySide6.QtGui import QPalette, QColor
-    from app.ui.window import (UI_BORDER, UI_FONT, UI_HOVER_BG, UI_PANEL_BG,
-                        UI_TEXT, UI_TEXT_STRONG, VERSION)
+    from app.ui import theme
+    from app.ui.window import VERSION
     import markdown as md
+    c = theme.chrome_colors(theme.active_theme())
+    font = c.get("font", "8pt monospace")
     dlg = QDialog(parent)
-    dlg.setWindowTitle("Search Bar Help \u2014 Integer Loom %s" % VERSION)
+    dlg.setWindowTitle("Search Bar Help — Integer Loom %s" % VERSION)
     dlg.resize(880, 680)
     dlg.setModal(True)
     layout = QVBoxLayout(dlg)
@@ -222,44 +224,38 @@ def build_dialog(engine, parent=None):
 
     text = get_help_markdown() + _session_series_md(engine)
     html = md.markdown(text, extensions=['tables', 'fenced_code'])
-    # One stylesheet for both places it is used: the <style> block below, which
-    # the document parses when set, and setDefaultStyleSheet afterwards. UI_FONT
-    # is a ready-made declaration pair ("font-family:...; font-size:...;"), so
-    # it is spliced in as declarations, not as the value of a single property.
     css = f"""
-        body {{ background-color: {UI_PANEL_BG}; color: {UI_TEXT}; {UI_FONT}
+        body {{ background-color: {c['background']}; color: {c['color']}; {font}
                 margin: 0; padding: 0; }}
-        html {{ background-color: {UI_PANEL_BG}; }}
+        html {{ background-color: {c['background']}; }}
         table {{ border-collapse: collapse; width: 100%; }}
-        th, td {{ border: 1px solid {UI_BORDER}; padding: 4px 8px; }}
-        th {{ background-color: {UI_BORDER}; color: {UI_TEXT_STRONG}; }}
-        h1, h2, h3, h4 {{ color: {UI_TEXT_STRONG}; {UI_FONT} }}
-        code {{ background-color: {UI_BORDER}; color: {UI_TEXT_STRONG}; padding: 2px 4px; border-radius: 3px; {UI_FONT} }}
-        pre {{ background-color: {UI_BORDER}; color: {UI_TEXT}; padding: 8px; overflow: auto; {UI_FONT} }}
-        a {{ color: {UI_TEXT_STRONG}; }}
+        th, td {{ border: 1px solid {c['border']}; padding: 4px 8px; }}
+        th {{ background-color: {c['border']}; color: {c['color']}; }}
+        h1, h2, h3, h4 {{ color: {c['color']}; {font} }}
+        code {{ background-color: {c['border']}; color: {c['color']}; padding: 2px 4px; border-radius: 3px; {font} }}
+        pre {{ background-color: {c['border']}; color: {c['color']}; padding: 8px; overflow: auto; {font} }}
+        a {{ color: {c['color']}; }}
     """
     dark_html = f"<html><head><style>{css}</style></head>" \
                 f"<body>{html}</body></html>"
     browser.setHtml(dark_html)
-    # Force dark background on the viewport and document
     browser.setStyleSheet(f"""
         QTextBrowser {{
-            background-color: {UI_PANEL_BG};
-            color: {UI_TEXT};
+            background-color: {c['background']};
+            color: {c['color']};
         }}
     """)
-    browser.viewport().setStyleSheet(f"background-color: {UI_PANEL_BG};")
+    browser.viewport().setStyleSheet(f"background-color: {c['background']};")
     browser.viewport().setAutoFillBackground(True)
     pal = browser.viewport().palette()
-    pal.setColor(QPalette.Base, QColor(UI_PANEL_BG))
-    pal.setColor(QPalette.Text, QColor(UI_TEXT))
+    pal.setColor(QPalette.Base, QColor(c['background']))
+    pal.setColor(QPalette.Text, QColor(c['color']))
     browser.viewport().setPalette(pal)
     browser.document().setDefaultStyleSheet(css)
 
     layout.addWidget(browser)
     dlg.help_view = browser  # for tests
 
-    # Dark stylesheet matching the main window
     stylesheet = (
         "QDialog{{ background:{0}; }}"
         "h2{{ color:{4}; }}"
@@ -270,8 +266,8 @@ def build_dialog(engine, parent=None):
         "QScrollBar::handle:vertical{{ background:{0}; border-radius:5px; min-height:24px; }}"
         "QScrollBar::add-line, QScrollBar::sub-line{{ height:0; width:0; }}"
         "QScrollBar::add-page, QScrollBar::sub-page{{ background:transparent; }}"
-    ).format(UI_PANEL_BG, UI_TEXT, UI_BORDER, UI_FONT, UI_TEXT_STRONG,
-             UI_HOVER_BG)
+    ).format(c['background'], c['color'], c['border'], font, c['color'],
+             c['hover_bg'])
     dlg.setStyleSheet(stylesheet)
     dlg.setObjectName("ruleHelp")
     return dlg

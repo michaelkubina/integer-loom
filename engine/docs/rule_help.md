@@ -1,9 +1,5 @@
 # Search Bar Help
 
-Type a condition and the cloud is filtered as you type. There is no apply button; the field waits 250 ms after you stop before it runs, so a half-typed rule is not evaluated on every keystroke.
-
-Read the status line to the right rather than the field. It shows the **composed** query -- your rule together with every series you have defined -- and how many rows that selects. A rule that does not parse says *invalid rule* and leaves the last good filter on screen, so a typo narrows nothing instead of blanking the view.
-
 ## The search bar
 
 Type a condition and the cloud is filtered as you type. There is no apply button; the field waits 250 ms after you stop before it runs, so a half-typed rule is not evaluated on every keystroke.
@@ -48,6 +44,7 @@ A rule is a Python expression evaluated once over the whole column at a time, so
 | `int` | truncate towards zero, element-wise |
 | `float` | to float, element-wise |
 | `fibre` | the rows whose factorisation matches a fibre pattern, as a mask: `fibre('2^2 3^2', 'starts')`. The four modes are `contains` (the core anywhere in the number), `starts` (no prime below the core's first one), `ends` (no prime above its last one) and `ray` (the whole-number multiples of the core's exponents). `x` wildcards either side: `x^2` is any prime to the second power, `2^x` is the prime 2 to any power |
+| `in_series` | series membership: `in_series('carmichael')` selects the carmichael numbers you pasted |
 
 ### Worth knowing
 
@@ -58,8 +55,6 @@ A rule is a Python expression evaluated once over the whole column at a time, so
 - **`and` does not short-circuit.** It becomes `&` on two full-length masks, so both sides are always evaluated. That is what makes a rule a filter and not a program, and it is why both sides must be valid even when one is false.
 
 - **Text compares exactly, and case matters.** `K_exact == '1/2'` works. `'Prime'` matches nothing.
-
-- **`and` does not short-circuit.** It becomes `&` on two full-length masks, so both sides are always evaluated. That is what makes a rule a filter and not a program, and it is why both sides must be valid even when one is false.
 
 ## Numbers you can query
 
@@ -84,49 +79,6 @@ These are the columns a rule may name. *flag* stands alone as a condition, *numb
 | `smallest_prime_factor` | number | the first prime dividing n, so smallest_prime_factor == 2 is the evens |
 | `largest_prime_factor` | number | the last prime dividing n; the span from it to smallest_prime_factor is how spread out the factorisation is |
 | `divisor_entropy` | number | Shannon entropy of the normalised divisor distribution d/sigma, in [0, 1]: how evenly the divisors share the total. 0 when there is only one of them |
-
-### Functions
-
-| Name | What it does |
-|------|--------------|
-| `isin` | membership as a function: `isin(n, (6, 28, 496))` is the same as `n in (6, 28, 496)` |
-| `len` | length, a scalar, so `len(x) > 0` is true for every row |
-| `abs` | absolute value, element-wise |
-| `min` | minimum of the whole column, so a scalar: `min(K) < max(K)` is true for every row |
-| `max` | maximum of the whole column, and therefore a scalar too |
-| `sum` | sum of the whole column, a scalar |
-| `int` | truncate towards zero, element-wise |
-| `float` | to float, element-wise |
-| `fibre` | the rows whose factorisation matches a fibre pattern, as a mask: `fibre('2^2 3^2', 'starts')`. The four modes are `contains` (the core anywhere in the number), `starts` (no prime below the core's first one), `ends` (no prime above its last one) and `ray` (the whole-number multiples of the core's exponents). `x` wildcards either side: `x^2` is any prime to the second power, `2^x` is the prime 2 to any power |
-| `in_series` | series membership: `in_series('carmichael')` selects the carmichael numbers you pasted |
-
-### Worth knowing
-
-- **A bare number means *not zero*.** `K` on its own selects every row where K is non-zero, which is every composite and nothing else. A rule that reads as a mistake is usually this.
-
-- **Chained comparisons do not work.** `0.2 < K < 0.5` reports *invalid rule*. Python's own `and` between two arrays asks whether an array is true, which raises. Write `K > 0.2 and K < 0.5` instead: the engine turns that into an element-wise `&` on the two masks.
-
-- **`and` does not short-circuit.** It becomes `&` on two full-length masks, so both sides are always evaluated. That is what makes a rule a filter and not a program, and it is why both sides must be valid even when one is false.
-
-- **Text compares exactly, and case matters.** `K_exact == '1/2'` works. `'Prime'` matches nothing.
-
-- **`and` does not short-circuit.** It becomes `&` on two full-length masks, so both sides are always evaluated. That is what makes a rule a filter and not a program, and it is why both sides must be valid even when one is false.
-
-- **Text compares exactly, and case matters.** `K_exact == '1/2'` works. `'Prime'` matches nothing.
-
-### Comparative questions take the set as an argument
-
-| `semiprime()` | `Omega == 2` | semiprimes |
-| `squarefree()` | `omega == Omega` | squarefree numbers |
-| `perfect()` | `sigma == 2 * n` | perfect numbers |
-| `abundant()` | `sigma > 2 * n` | abundant numbers |
-| `deficient()` | `sigma < 2 * n` | deficient numbers |
-| `powerful()` | `(n // rad) % rad == 0` | every prime exponent >= 2 |
-| `general_composite()` | `K != 0` | non-prime numbers |
-
-## Series
-
-Series are named integer sets you paste or load from `engine/data/series/`. They are reachable through `in_series('name')` and appear in the help with their row counts.
 
 ## Worked examples
 

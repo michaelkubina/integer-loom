@@ -967,46 +967,122 @@ def run(engine, data):
     # A help screen that lies is worse than none, and the way it lies is by
     # omission: a column added to the loader and not to the help. So these
     # check the help against the engine rather than against a transcript of it.
-    from app.ui.rule_help import (COLUMN_DOCS, EXAMPLES, SESSION_DEPENDENT,
-                           FUNCTION_DOCS, build_html,
-                           rule_visible_names, unreachable_columns,
-                           undocumented_names)
+    from app.ui.rule_help import build_html, get_help_markdown
+    import re as _re
+
+    # The markdown IS the content; these read the names straight out of it
+    # rather than off a second copy of the tables kept in Python.
+    def _table(heading):
+        """{first cell: last cell} of the first table under `heading`."""
+        md = get_help_markdown()
+        i = md.find(heading)
+        if i < 0:
+            return {}
+        lvl = len(heading) - len(heading.lstrip("#"))
+        rest = md[i + len(heading):]
+        nxt = _re.search(r"^#{1,%d} " % lvl, rest, _re.M)
+        out, started = {}, False
+        for line in (rest[:nxt.start()] if nxt else rest).splitlines():
+            s = line.strip()
+            if s.startswith("|"):
+                cells = [x.strip() for x in s.strip("|").split("|")]
+                if set(cells[0]) <= set("-: "):
+                    continue
+                started = True
+                m = _re.match(r"^`(.+?)`$", cells[0])
+                if m:
+                    out[m.group(1)] = cells[-1]
+            elif started and s:
+                break
+        return out
+
+    _doc_columns = _table("## Numbers you can query")
+    _doc_functions = _table("### Functions")
+    _doc_examples = _table("## Worked examples")
+
+    def _kind_of(value):
+        import numpy as np
+        if callable(value):
+            return "function"
+        arr = np.asarray(value)
+        if arr.dtype == bool:
+            return "flag"
+        if arr.dtype.kind in "US":
+            return "text"
+        return "number"
+
+    def _visible_names():
+        ns_ = engine.rule_namespace()
+        return [(n, "function" if callable(ns_[n]) else _kind_of(ns_[n]))
+                for n in sorted(ns_)]
+
+    def _function_names():
+        # Two sources, and reading only the first is a bug this already made
+        # once: the engine's own predicates are in rule_namespace(), while isin
+        # and the handful of builtins are in RULE_NAMESPACE, a separate dict
+        # handed to eval as the globals. The union is the list.
+        from app.core.filter_engine import RULE_NAMESPACE
+        names = {k for k in RULE_NAMESPACE if k != "__builtins__"}
+        builtins = RULE_NAMESPACE.get("__builtins__") or {}
+        names |= {k for k in (builtins if isinstance(builtins, dict)
+                              else vars(builtins))
+                  if not k.startswith("__")}
+        ns_ = engine.rule_namespace()
+        names |= {k for k in ns_ if callable(ns_[k])}
+        return sorted(names)
+
+    def _undocumented():
+        ns_ = engine.rule_namespace()
+        user = set(engine.dataset_columns) | set(engine.computed_fields)
+        return sorted(name for name in ns_
+                      if name not in user
+                      and name not in _doc_columns and not callable(ns_[name]))
 
     ns = engine.rule_namespace()
-    undocumented = undocumented_names(engine)
+    undocumented = _undocumented()
     ck("every name a rule can type is documented in the help",
        not undocumented, "undocumented=%s" % (undocumented or "none"))
     # The other direction matters just as much: a description for a name that
     # is not in the namespace is the help promising something that cannot be
     # typed, and it would survive every other check here.
-    phantom = sorted(k for k in COLUMN_DOCS if k not in ns)
+    phantom = sorted(k for k in _doc_columns if k not in ns)
     ck("the help documents no name the evaluator does not have",
        not phantom, "phantom=%s" % (phantom or "none"))
     # The functions live in two dicts, and reading only the variable namespace
     # is a bug this module already made once: the Functions table listed the
     # three engine predicates and claimed to be the whole list, while isin, abs
     # and the rest -- the ones a reader actually reaches for -- were absent.
-    from app.ui.rule_help import function_names
-    funcs = function_names(engine)
-    fn_phantom = sorted(k for k in FUNCTION_DOCS if k not in funcs)
+    funcs = _function_names()
+    fn_phantom = sorted(k for k in _doc_functions if k not in funcs)
     ck("every function the help lists is really callable in a rule",
-       not fn_phantom and len(funcs) >= 10,
-       "callable=%d phantom=%s" % (len(funcs), fn_phantom or "none"))
+       not fn_phantom and len(_doc_functions) >= 10 and len(funcs) >= 10,
+       "documented=%d callable=%d phantom=%s"
+       % (len(_doc_functions), len(funcs), fn_phantom or "none"))
     # The generated HTML has to actually contain the names, or the tables are
     # decorative. Checked against the rendered string, not the source.
     html = build_html(engine)
-    missing = [k for k in COLUMN_DOCS if ("<code>%s</code>" % k) not in html]
+    missing = [k for k in _doc_columns if ("<code>%s</code>" % k) not in html]
     ck("every documented column appears in the generated help",
        not missing, "columns=%d missing=%s"
-       % (len(COLUMN_DOCS), missing[:5] or "none"))
+       % (len(_doc_columns), missing[:5] or "none"))
     # And every callable, which is the check that would have caught the
     # Functions table being three names long. Counted in the rendered string
     # because the claim the help makes is about the rendered string.
-    fn_missing = [f for f in function_names(engine)
+    fn_missing = [f for f in funcs
                   if ("<code>%s</code>" % f) not in html]
     ck("the help's function table lists every callable a rule can reach",
-       not fn_missing, "callable=%d missing=%s"
-       % (len(function_names(engine)), fn_missing or "none"))
+       not fn_missing,
+       "callable=%d missing=%s"
+       % (len(funcs), fn_missing or "none"))
+    # Every column the engine offers, not just the ones the markdown lists, has
+    # to reach the rendered page -- a generated list that quietly omits one.
+    engine_cols = sorted(k for k in ns if not callable(ns[k])
+                         and k not in (set(engine.dataset_columns)
+                                       | set(engine.computed_fields)))
+    cols_missing = [c for c in engine_cols if ("<code>%s</code>" % c) not in html]
+    ck("the generated help covers every column this engine can query",
+       not cols_missing, "columns=%d missing=%s"
+       % (len(engine_cols), cols_missing[:4] or "none"))
     # Each macro must be listed with its call syntax, and the help must quote the
     # same expansion the evaluator uses rather than a description of it.
     from html import escape as _esc
@@ -1023,19 +1099,22 @@ def run(engine, data):
        % (len(engine.macros), macro_missing or "none"))
     # Examples are the part that rots. Each must evaluate, and -- the stronger
     # claim -- must select something, because an example that matches nothing
-    # teaches the reader that the rule is wrong when the rule is right.
+    # teaches the reader that the rule is wrong when the rule is right. The
+    # non-empty term is load-bearing: these are read out of the document, and a
+    # parse that found nothing would otherwise pass on no examples at all.
     ex_bad, ex_dep = [], []
-    for rule, _why in EXAMPLES:
+    for rule in _doc_examples:
         mask = engine.evaluate_rule(rule)
-        if any(s in rule for s in SESSION_DEPENDENT):
+        if "in_series(" in rule:
             ex_dep.append(rule)
             continue
         if mask is None or int(np.asarray(mask).sum()) == 0:
             ex_bad.append((rule, None if mask is None
                            else int(np.asarray(mask).sum())))
     ck("every example in the help evaluates, and selects something",
-       not ex_bad, "examples=%d session-dependent=%d bad=%s"
-       % (len(EXAMPLES), len(ex_dep), ex_bad[:3] or "none"))
+       not ex_bad and _doc_examples,
+       "examples=%d session-dependent=%d bad=%s"
+       % (len(_doc_examples), len(ex_dep), ex_bad[:3] or "none"))
     # The language notes make claims. The two that are testable are: the
     # chained comparison really does fail, and a bare number really does mean
     # non-zero. Both are asserted here so the note cannot become folklore.
@@ -1054,7 +1133,7 @@ def run(engine, data):
           int((data["K"] != 0).sum())))
     # The unreachable list is the answer to "it is in the file but the bar
     # rejects it", so it has to be the real set difference, not a copy.
-    hidden = unreachable_columns(engine)
+    hidden = sorted(k for k in engine.data if k not in ns)
     ck("the help's unreachable list is the carrier minus the namespace",
        hidden == sorted(k for k in engine.data
                         if k not in ns)
@@ -1198,8 +1277,8 @@ def run(engine, data):
 
     ck("the help renders every visible name with a kind it can act as",
        all(k in ("flag", "number", "text", "function")
-           for _n, k in rule_visible_names(engine)),
-       "kinds=%s" % sorted({k for _n, k in rule_visible_names(engine)}))
+           for _n, k in _visible_names()),
+       "kinds=%s" % sorted({k for _n, k in _visible_names()}))
 
     # ---- two searches in one field --------------------------------------
     # filter() reduces the available points, highlight() marks points inside

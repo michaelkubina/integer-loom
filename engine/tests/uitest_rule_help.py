@@ -181,25 +181,27 @@ def run(ctx):
         % (engine_font, QFontInfo(app.font()).fixedPitch(), bad_heads[:4]))
 
     # ---- it describes this session, not the one it was written for ---------
-    from app.ui.rule_help import (COLUMN_DOCS, build_html, function_names,
-                           unreachable_columns)
+    # The content itself -- columns, functions, named filters, examples -- is
+    # asserted in the selftest against the markdown; here it is the widget.
+    from app.ui.rule_help import build_html
     html = build_html(win.engine)
     engine_ns = win.engine.rule_namespace()
-    not_in_html = [n for n in COLUMN_DOCS
-                   if n in engine_ns and ("<code>%s</code>" % n) not in html]
+    # A user's own columns -- dataset and computed fields -- are not part of the
+    # language the static help promises to describe, so they are excluded.
+    user = set(win.engine.dataset_columns) | set(win.engine.computed_fields)
+    builtin = [n for n in engine_ns
+               if not callable(engine_ns[n]) and n not in user]
+    not_in_html = [n for n in builtin if ("<code>%s</code>" % n) not in html]
     chk("the generated help covers every column this engine can query",
         not not_in_html,
-        "columns=%d missing=%s" % (len(COLUMN_DOCS), not_in_html[:4] or "none"))
-    fn_missing = [f for f in function_names(win.engine)
-                  if ("<code>%s</code>" % f) not in html]
+        "columns=%d missing=%s" % (len(builtin), not_in_html[:4] or "none"))
     macro_missing = [nm for nm, body in win.engine.macros.items()
-                   if ("<code>%s()</code>" % nm) not in html]
-    chk("the help lists every function and every named filter",
-        not fn_missing and not macro_missing,
-        "functions=%d missing=%s macros=%d missing=%s"
-        % (len(function_names(win.engine)), fn_missing or "none",
-           len(win.engine.macros), macro_missing or "none"))
-    hidden = unreachable_columns(win.engine)
+                     if ("<code>%s()</code>" % nm) not in html]
+    chk("the help lists every named filter",
+        not macro_missing,
+        "macros=%d missing=%s"
+        % (len(win.engine.macros), macro_missing or "none"))
+    hidden = sorted(k for k in win.engine.data if k not in engine_ns)
     chk("the help names the columns a rule cannot reach, and they are real",
         hidden and all(("<code>%s</code>" % h) in html for h in hidden),
         "unreachable=%d %s" % (len(hidden), hidden[:4]))

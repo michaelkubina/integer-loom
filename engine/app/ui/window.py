@@ -83,6 +83,7 @@ from app.ui.mouse_schema import MouseSchema
 from app.ui.sidebar_manager import SidebarManager
 from app.ui.macro_manager import MacroManager
 from app.ui.popover_manager import Popover, PopoverManager
+from app.ui.session_manager import SessionManager
 
 # One button per coordinate plane, plus the oblique default. This used to be
 # six compass faces (Top/Bottom/Left/Right/Fwd/Back), which is two views of
@@ -258,6 +259,8 @@ class VolumeWindow(QMainWindow):
         super().__init__()
         self.engine = engine
         self.canvas = canvas if canvas is not None else VolumeCanvas(engine)
+        # Before _apply_session_theme(), which restores from it.
+        self.session = SessionManager(self)
 
         # The theme is settled before anything is built, so every widget is
         # styled once rather than restyled after the fact. A session names one;
@@ -346,10 +349,7 @@ class VolumeWindow(QMainWindow):
     def _apply_session_theme(self):
         """Adopt the theme and ramp the last session named, before any widget is
         built. Never raises: a session is a convenience, not a dependency."""
-        from app.data.session_store import SessionManager
-        mgr = SessionManager(self)
-        doc = mgr.load()
-        mgr.restore_theme(doc)
+        self.session.restore_theme(self.session.load())
 
     def set_theme(self, name, ramp=None):
         """Switch the theme at once: chrome, scene, series palette and session.
@@ -1259,10 +1259,7 @@ class VolumeWindow(QMainWindow):
         must still leave a window that opens. Nothing here may raise, and nothing
         half-applies.
         """
-        from app.data.session_store import SessionManager
-        mgr = SessionManager(self)
-        doc = mgr.load()
-        return mgr.restore_state(doc)
+        return self.session.restore_state(self.session.load())
 
     def _apply_session_datasets(self, names):
         """Re-apply the datasets the last session had applied.
@@ -1357,8 +1354,7 @@ class VolumeWindow(QMainWindow):
 
     def _save_session(self):
         """Record the query and view state. Never raises; a session is a nicety."""
-        from app.data.session_store import SessionManager
-        SessionManager(self).save()
+        self.session.save()
 
     def _on_rule_help(self):
         """Open the help for the bar, from rule_help's dark dialog."""

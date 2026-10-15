@@ -120,6 +120,29 @@ class VolumeCanvas(SceneCanvas):
             edge_color=None,
         )
 
+    @staticmethod
+    def _new_point_layer(parent):
+        """A point layer, with the one rendering contract the cloud uses.
+
+        Depth testing is ON: occlusion is then decided by the depth buffer and
+        looks the same from every angle. With it off, which point covered which
+        was decided by draw order alone, which is row order -- so the cloud
+        occluded correctly seen from one side and looked straight through from
+        the other.
+
+        Antialiasing is OFF, and that is not cosmetic. The soft edge is drawn as
+        a rim fading to transparent (`gl_FragColor = vec4(rgb, alpha*face.a)` in
+        vispy's marker shader), but the depth buffer ignores alpha: the rim wrote
+        depth for pixels that were nearly invisible, so every point left a dark
+        ring that occluded the points behind it, and a dense cloud summed those
+        rings into black seams. There is no way to keep the fade and drop the
+        depth write -- alpha-to-coverage is not offered here -- so the edge is
+        hard, and the depth buffer matches what is drawn.
+        """
+        layer = visuals.Markers(parent=parent, scaling=False, antialias=0)
+        layer.set_gl_state("translucent", depth_test=True)
+        return layer
+
     def __init__(self, engine, point_size=POINT_SIZE_DEFAULT):
         # keys=None, not keys="interactive": that preset binds Escape to
         # "close the canvas" and F11 to "toggle fullscreen", and the engine
@@ -173,8 +196,7 @@ class VolumeCanvas(SceneCanvas):
         self.axis_texts = []
         self._build_axes_labels()
 
-        self.backdrop_layer = visuals.Markers(parent=self.view.scene, scaling=False)
-        self.backdrop_layer.set_gl_state("translucent", depth_test=False)
+        self.backdrop_layer = self._new_point_layer(self.view.scene)
         self.backdrop_layer.visible = False
 
         # One Markers per *accent channel*, not per class. A point belongs to
@@ -192,8 +214,7 @@ class VolumeCanvas(SceneCanvas):
 
         # The marked population gets its own layer above the channels. See
         # _sync_channel_markers for why it is not simply another channel.
-        self.marked_layer = visuals.Markers(parent=self.view.scene, scaling=False)
-        self.marked_layer.set_gl_state("translucent", depth_test=False)
+        self.marked_layer = self._new_point_layer(self.view.scene)
         self.marked_layer.visible = False
 
         self.grid_quads = []
@@ -382,8 +403,7 @@ class VolumeCanvas(SceneCanvas):
         for i, (key, _label) in enumerate(descs, start=1):
             mk = self.markers.get(key)
             if mk is None:
-                mk = visuals.Markers(parent=self.view.scene, scaling=False)
-                mk.set_gl_state("translucent", depth_test=False)
+                mk = self._new_point_layer(self.view.scene)
                 self.markers[key] = mk
             rows = (np.array([], dtype=int) if faded
                     else np.flatnonzero((ids == i) & ~marked))

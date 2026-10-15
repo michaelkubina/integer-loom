@@ -582,7 +582,7 @@ def run(engine, data):
     cp_xyz = np.asarray(engine.coordinates(), dtype=np.float64)
     applied_ok = (engine.preset_idx == p_idx
                   and np.array_equal(cp_xyz, save_xyz))
-    engine.remove_custom_preset(p_idx, persist=False)
+    engine.remove_custom_preset(engine.preset_name(p_idx), persist=False)
     ck("a custom preset saves, applies and forgets the current axes",
        saved_ok and applied_ok
        and engine.preset_count() == base_count
@@ -1842,20 +1842,55 @@ def run(engine, data):
 
     # Removal must take the columns with it, or a dropped dataset would keep
     # filtering.
-    engine.remove_dataset("probe")
+    gone = engine.remove_dataset("probe")
     ck("dropping a dataset takes its fields out of the namespace",
-       "probe" not in engine.dataset_names()
+       gone
+       and "probe" not in engine.dataset_names()
        and engine.evaluate_rule("mlab == 'w'") is None
        # delta survives as the SERIES of the same name; it is the FIELD that is
        # gone, which is the whole claim: the two never shared storage.
        and "delta" in engine.series
        and engine.evaluate_rule("delta > 0") is None
        and engine.evaluate_rule("in_series('delta')") is not None,
-       "datasets=%s mlab=%s bare-delta=%s in_series=%s"
-       % (engine.dataset_names(),
+       "removed=%s datasets=%s mlab=%s bare-delta=%s in_series=%s"
+       % (gone, engine.dataset_names(),
           "None" if engine.evaluate_rule("mlab == 'w'") is None else "STILL THERE",
           "None" if engine.evaluate_rule("delta > 0") is None else "STILL THERE",
           "None" if engine.evaluate_rule("in_series('delta')") is None else "ok"))
+
+    # One contract for every removal: True if it was there, False if not, and
+    # never a raise for a name that is simply absent. These five answered
+    # three different ways -- one returned None, three returned False, and one
+    # raised -- so a caller could not tell "removed it" from "wasn't there".
+    _absent = {}
+    for _label, _fn in (
+            ("series", lambda: engine.remove_series("absent_probe")),
+            ("dataset", lambda: engine.remove_dataset("absent_probe")),
+            ("computed", lambda: engine.remove_computed("absent_probe",
+                                                       persist=False)),
+            ("macro", lambda: engine.remove_macro("absent_probe")),
+            ("preset", lambda: engine.remove_custom_preset("Absent Probe",
+                                                           persist=False))):
+        try:
+            _absent[_label] = _fn()
+        except Exception as _exc:
+            _absent[_label] = "RAISED %s" % _exc
+    ck("every removal answers True or False, and never raises when absent",
+       _absent == {k: False for k in
+                   ("series", "dataset", "computed", "macro", "preset")},
+       str(_absent))
+
+    _present = {}
+    engine.add_series("present_probe", [6, 28, 496])
+    _present["series"] = engine.remove_series("present_probe")
+    engine.register_computed("present_probe", "n/2", persist=False)
+    _present["computed"] = engine.remove_computed("present_probe", persist=False)
+    engine.save_custom_preset("Present Probe", persist=False)
+    _present["preset"] = engine.remove_custom_preset("Present Probe",
+                                                     persist=False)
+    ck("a removal that took something says so",
+       _present == {"series": True, "computed": True, "preset": True},
+       str(_present))
 
     # A canonical column and a macro may not be shadowed. A SERIES may be: that
     # overlap is the point of the three shapes, and it is already asserted above

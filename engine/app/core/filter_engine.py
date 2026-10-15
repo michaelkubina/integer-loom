@@ -373,11 +373,21 @@ class FilterEngine:
         return int(len(clipped))
 
     def remove_series(self, name):
+        """Drop a series and everything derived from it. True if it was there.
+
+        Every removal here returns True/False and never raises on a name that
+        was not present: "not there" is a state, not a caller error. Only a
+        removal that would break an invariant raises -- refusing to take a
+        built-in macro, or a built-in view.
+        """
+        if name not in self.series and name not in self.series_raw:
+            return False
         self.series.pop(name, None)
         self.series_raw.pop(name, None)
         self.series_colors.pop(name, None)
         self.series_visible.pop(name, None)
         self._bump_rule_epoch()
+        return True
 
     def series_mask(self, name=None):
         if name not in self.series:
@@ -1202,12 +1212,35 @@ class FilterEngine:
             except Exception:
                 pass
 
-    def remove_custom_preset(self, idx, persist=True):
-        """Forget one user-saved preset; built-in presets cannot be removed."""
-        idx = int(idx)
-        base = len(PRESETS)
-        if not base <= idx < len(self._presets):
-            raise ValueError("preset %d is not a custom preset" % idx)
+    def custom_preset_index(self, name):
+        """Index of the custom preset called `name`, or None if there is none.
+
+        The other four registries are addressed by name and this one was
+        addressed by position, which meant a removal acted on whatever had
+        shifted into that slot. The picker shows names, not indices, so the
+        name is what the caller actually holds.
+        """
+        target = str(name).strip().casefold()
+        for i in range(len(PRESETS), len(self._presets)):
+            if (self._presets[i][2].get("name") or "").strip().casefold() == target:
+                return i
+        return None
+
+    def remove_custom_preset(self, name, persist=True):
+        """Forget one user-saved preset, named. True if it was there.
+
+        Built-in presets cannot be removed, and asking for that is a caller
+        error rather than a state: raising is right for it, and wrong for a
+        name that is simply not registered.
+        """
+        idx = self.custom_preset_index(name)
+        if idx is None:
+            if str(name).strip().casefold() in {
+                    self.preset_name(i).strip().casefold()
+                    for i in range(len(PRESETS))}:
+                raise ValueError("%r is a built-in view and cannot be removed"
+                                 % name)
+            return False
         removed = self._presets[idx][2].get("name")
         self._presets.pop(idx)
         if persist:
@@ -1221,6 +1254,7 @@ class FilterEngine:
                 pass
         if self.preset_idx >= len(self._presets):
             self.set_preset(0)
+        return True
 
     # The two prime-factor counts, which differ only in whether repeats count.
     # Omega is the sum of the exponents -- every prime counted once per power,

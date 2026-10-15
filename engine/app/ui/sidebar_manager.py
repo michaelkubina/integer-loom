@@ -81,12 +81,28 @@ class SidebarManager:
 
     # ---- catalog (series files on disk) ------------------------------------
 
+    def _rebuild_rows(self, rows_attr, layout):
+        """Empty a list section's rows, ready to be filled again.
+
+        Four sections did this by hand -- catalog, datasets, carriers, computed
+        fields -- differing only in the names of three things, which is four
+        chances to forget a step. `_destroy_row` is still what actually frees a
+        widget; this only tears the section down as one.
+
+        Returns the fresh, empty map, so a caller can both clear and re-bind in
+        one line.
+        """
+        rows = getattr(self, rows_attr)
+        for entry in rows.values():
+            self.window._destroy_row(layout, entry["row"])
+        rows = {}
+        setattr(self, rows_attr, rows)
+        return rows
+
     def read_catalog(self):
         """Rescan engine/data/series/ and rebuild the catalog list."""
         from app.data.series_store import catalog, SERIES_DIR
-        for row in self.catalog_rows.values():
-            self.window._destroy_row(self.catalog_dyn, row["row"])
-        self.catalog_rows = {}
+        self._rebuild_rows("catalog_rows", self.catalog_dyn)
         try:
             rows = catalog()
         except Exception as exc:
@@ -285,9 +301,7 @@ class SidebarManager:
 
     def refresh_computed_rows(self):
         """Rebuild the list of computed fields from the engine."""
-        for row in self.field_rows.values():
-            self.window._destroy_row(self.field_dyn, row["row"])
-        self.field_rows = {}
+        self._rebuild_rows("field_rows", self.field_dyn)
         for name in self.engine.computed_field_names():
             row = QHBoxLayout()
             label = QLabel(name)
@@ -345,9 +359,7 @@ class SidebarManager:
     def read_datasets(self):
         """Rescan the datasets folder and rebuild the checkbox rows."""
         from app.data.dataset_loader import list_datasets
-        for row in self.dat_rows.values():
-            self.window._destroy_row(self._dat_layout, row["row"])
-        self.dat_rows = {}
+        self._rebuild_rows("dat_rows", self._dat_layout)
         try:
             found = list_datasets(self.dat_dir, carrier_size=self.engine.n_max)
         except Exception as exc:
@@ -419,9 +431,7 @@ class SidebarManager:
     def read_carriers(self):
         """Rescan the carriers folder, validate each file, apply the name rule."""
         from app.data.dataset_loader import list_carriers, sanitize_name, CARRIERS_DIR
-        for row in self.car_rows.values():
-            self.window._destroy_row(self.car_dyn, row["row"])
-        self.car_rows = {}
+        self._rebuild_rows("car_rows", self.car_dyn)
         try:
             found = list_carriers()
         except Exception as exc:

@@ -246,7 +246,7 @@ def run(ctx):
     win.preset_combo.setCurrentIndex(ph)
     app.processEvents()
     resisted = win.engine.preset_idx != ph
-    win.engine.remove_custom_preset(ph, persist=False)
+    win.engine.remove_custom_preset(win.engine.preset_name(ph), persist=False)
     win._sync_preset_controls()
     chk("an unresolvable preset is greyed and resisted by the dropdown",
         greyed and resisted and win.preset_combo.currentIndex()

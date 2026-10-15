@@ -1,9 +1,9 @@
 """Screenshot files: composing the views into one image, and writing a PNG.
 
-Pure functions over uint8 RGBA arrays, deliberately free of GL: the canvas
-renders, this module tiles and writes. That split is what lets the composition
-and the file format be checked without a rendering context, which the offscreen
-test environment has none of.
+The composition is pure numpy and is checked without a rendering context, which
+is the point of the split: the canvas renders, this tiles and writes. Only the
+PNG writer needs Qt, and only because QImage is already a direct dependency --
+adding an image library to replace one line would be the worse trade.
 
 The rendering itself is `VolumeCanvas.render_frame` (the view as it stands) and
 `VolumeCanvas.render_view` (one declared cube angle); both hand back
@@ -14,14 +14,6 @@ from __future__ import annotations
 
 import numpy as np
 from PySide6.QtGui import QImage
-
-
-def hex_rgb(text):
-    """(r, g, b) for a "#rrggbb" colour, the form theme view_bg is written in."""
-    digits = str(text).lstrip("#")
-    if len(digits) != 6:
-        raise ValueError("not a #rrggbb colour: %r" % (text,))
-    return tuple(int(digits[i:i + 2], 16) for i in (0, 2, 4))
 
 
 def compose_quad(panels, gap_color=(0, 0, 0), gap=1):

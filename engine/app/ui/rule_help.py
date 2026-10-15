@@ -45,7 +45,7 @@ def build_dialog(engine, parent=None):
     from app.ui import theme
     from app.ui.window import VERSION
     c = theme.chrome_colors(theme.active_theme())
-    font = c.get("font", "8pt monospace")
+    font = theme.active_font()
     dlg = QDialog(parent)
     dlg.setWindowTitle("Search Bar Help — Integer Loom %s" % VERSION)
     dlg.resize(880, 680)
@@ -70,12 +70,9 @@ def build_dialog(engine, parent=None):
     dark_html = f"<html><head><style>{css}</style></head>" \
                 f"<body>{html}</body></html>"
     browser.setHtml(dark_html)
-    browser.setStyleSheet(f"""
-        QTextBrowser {{
-            background-color: {c['background']};
-            color: {c['color']};
-        }}
-    """)
+    # The widget around the document is styled by QTextBrowser in the .qss; the
+    # viewport inside it is not reachable by that selector, so it is painted
+    # directly. The HTML itself is not Qt and is styled by the block above.
     browser.viewport().setStyleSheet(f"background-color: {c['background']};")
     browser.viewport().setAutoFillBackground(True)
     pal = browser.viewport().palette()
@@ -86,19 +83,4 @@ def build_dialog(engine, parent=None):
 
     layout.addWidget(browser)
     dlg.help_view = browser  # for tests
-
-    stylesheet = (
-        "QDialog{{ background:{0}; }}"
-        "h2{{ color:{4}; }}"
-        "code{{ color:{4}; }}"
-        "QPushButton{{ background:{0}; color:{1}; border:1px solid {2}; border-radius:3px; {3} }}"
-        "QPushButton:hover{{ background:{5}; }}"
-        "QScrollBar:vertical{{ background:transparent; width:11px; margin:0; }}"
-        "QScrollBar::handle:vertical{{ background:{0}; border-radius:5px; min-height:24px; }}"
-        "QScrollBar::add-line, QScrollBar::sub-line{{ height:0; width:0; }}"
-        "QScrollBar::add-page, QScrollBar::sub-page{{ background:transparent; }}"
-    ).format(c['background'], c['color'], c['border'], font, c['color'],
-             c['hover_bg'])
-    dlg.setStyleSheet(stylesheet)
-    dlg.setObjectName("ruleHelp")
     return dlg

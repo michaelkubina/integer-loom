@@ -11,9 +11,8 @@ The engine uses `monospace`, not a named installed font, so Qt can resolve the g
 
 Font consistency depends on multiple paths working together:
 
-- `apply_ui_font()` sets the application font and is called from both entry paths in `main.py`.
-- `UI_QSS` is applied to the window and names the family and size in each relevant rule.
-- The font setup requests `StyleHint.Monospace` and `setFixedPitch(True)`.
+- Each theme's `.qss` names both family and size in the rules that set them.
+- `window.py::set_theme` sets the application font explicitly, with the Monospace style hint and fixed pitch, and runs on every theme change and at startup.
 - Vispy scene labels do not use Qt's font resolution directly. Resolve the concrete face through the same Qt alias and apply it to the axis and grid `Text` visuals.
 - Combo-box popup item views are effectively separate top-level surfaces. Their rules must specify both family and size.
 - Help headings may be larger, but must retain the engine family and fixed-pitch behavior.
@@ -22,25 +21,29 @@ When measuring a text-dependent width, use `QFontMetrics(widget.font()).horizont
 
 ## 2. Theme and stylesheet scope
 
-Theme JSON files live under `data/themes/`; `app/ui/theme.py` loads and validates them. The shipped themes are `dark`, `light`, `cb-dark`, and `cb-light`. Theme loading must fail visibly if the data is invalid rather than silently falling back to an incomplete palette.
+Theme stylesheets live under `data/themes/`; `app/ui/theme.py` loads them and applies them with `app.setStyleSheet()`. The shipped themes are `dark`, `light`, `matrix`, and `outrun`. Each `.qss` is complete and applied verbatim — there is no master template and no token substitution, so a theme is readable and editable on its own.
 
-The dark theme's key tokens are:
+Canvas scene colours are not in the stylesheet, because a stylesheet cannot reach the vispy scene: they live in `{name}.scene.json` and are applied by `VolumeCanvas.apply_theme`.
 
-| Token | Value | Purpose |
+The dark theme's chrome:
+
+| Role | Where | Value |
 |---|---|---|
-| `UI_TEXT_STRONG` | `#e8eef7` | Headline and inspector text |
-| `UI_TEXT` | `#cfe3ff` | Ordinary text |
-| `UI_TEXT_DIM` | `#8fa3bf` | Secondary text |
-| `UI_ACCENT` | `#7fb0ff` | Focus ring and checked indicator |
-| `UI_BORDER_INPUT` | `#5f7799` | Resting control border |
-| `UI_BORDER_FOCUS` | `#8fb4e8` | Focused control border |
-| `UI_FIELD_BG` | `#202a3b` | Input field fill |
+| Ordinary text | `QWidget { color }` | `#cfe3ff` |
+| Panel surface | `QWidget`/`QDialog`/`#popover` background | `rgba(21,27,37,242)` |
+| Input fill | `QLineEdit, QPlainTextEdit { background }` | `#202a3b` |
+| Resting control border | those blocks' `border` | `#5f7799` |
+| Focused border | `:focus` | `#8fb4e8`, **2 px** |
 
-The actual values for other themes must come from their theme definitions, not from copies of the dark-theme values.
+The actual values for other themes come from their own `.qss` files, not from copies of the dark-theme values. The four are structurally identical and differ only in colour.
 
 A broad selector such as `QFrame { background: ... }` also matches frame subclasses nested inside a panel, including input fields and scroll areas. This can make a field indistinguishable from its panel. Scope fills to named surfaces such as `#actionBar`, `#popover`, `#ruleBar`, `#inspector`, and `#viewSnaps`; keep grouping frames such as `#barTools` and `#barCluster` visually transparent where required.
 
-Stylesheets are additive. Overlay styling should append the specific overlay rules, such as `OVERLAY_FRAME_QSS` and `OVERLAY_BUTTON_QSS`, rather than redefining the entire panel.
+A type selector matches the widget type exactly enough to exclude its base class: `QFrame#barDivider` styles a `QFrame` and leaves a plain `QWidget` unstyled. Build the type the selector names.
+
+A widget-local `setStyleSheet` overrides the application sheet, so a rule duplicated there silently wins over the theme. The help dialog was the standing example — it re-declared `QDialog`, `QPushButton` and `QScrollBar` with different values, and rendered its buttons in the panel colour instead of the theme's field colour. `app.setStyleSheet` already cascades to top-level windows, so the local sheet was removed and the theme governs.
+
+QSS lengths are content-box: Qt adds the border, so `min-height: 22px` on a `QPushButton` renders 30 px. Fixed sizes therefore stay in Python as `setFixed*` calls; only genuinely per-instance values (a series swatch's colour) belong in a widget-local sheet.
 
 ## 3. Popover coordinates and layout
 

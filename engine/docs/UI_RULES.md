@@ -21,22 +21,21 @@ For implementation traps and the reasons behind these rules, see `UI_ENGINE_NOTE
 
 ## 2. Typography
 
-- The engine UI uses the generic `monospace` family and `UI_FONT_PT` (8 pt), defined in `engine/app/ui/window.py`.
+- The engine UI uses the generic `monospace` family at 8 pt. Both are named in each theme's `.qss`, and the application font is set explicitly in `app/ui/window.py::set_theme` so a widget outside the stylesheet's reach resolves the same face.
 - Do not specify a concrete font family or introduce role-specific sizes. Help headings are the sole permitted size exception.
-- Preserve all font-application paths: `apply_ui_font()`, the window's `UI_QSS`, and the fixed-pitch font settings. Both application entry paths in `main.py` must apply the font.
-- Every stylesheet rule that sets font styling must name both the family and size.
 - Vispy scene labels must use the concrete font resolved from the same generic Qt font, rather than Vispy's default font.
 - Derive widths for text-dependent controls from the installed font's metrics. Do not hard-code widths that assume a particular label or font size.
 
 ## 3. Theme and control styling
 
-- All UI colors come from JSON themes under `data/themes/`, loaded and validated by `app/ui/theme.py`. Do not introduce color literals into UI chrome.
-- Preserve the supported themes: `dark` (default), `light`, `cb-dark`, and `cb-light`.
-- Use the shared palette tokens. All panel surfaces use the same theme-defined `UI_PANEL_BG`.
+- All UI colours come from the theme stylesheets under `data/themes/`, which `app/ui/theme.py` loads and applies with `app.setStyleSheet()`. Do not introduce colour literals into UI chrome, and do not build a stylesheet in Python.
+- Preserve the supported themes: `dark` (default), `light`, `matrix`, and `outrun`. Each is one complete `.qss` with no substitution.
+- Canvas scene colours are separate: they live in `{name}.scene.json` and are applied to the vispy canvas, because a stylesheet cannot reach the scene.
+- **A type selector must match the widget it names.** `QFrame#barDivider` does not match a plain `QWidget`; build the widget the selector describes.
 - Scope panel backgrounds by object name. **Never apply a blanket background rule to `QFrame`**, which can also style nested input fields and scroll areas.
 - Interactive fields must look interactive: their fill differs from the panel, they have a visible border, and focus changes both border color and weight.
 - Checkbox and radio indicators, disabled controls, and scrollbars must be styled consistently; do not let platform-default light-theme elements leak into the UI.
-- Validate theme changes against the existing structural and WCAG 2.1 contrast checks.
+- **Fixed widths and heights stay in Python.** QSS `min-width`/`min-height` are content-box minimums that Qt adds the border to, so `min-width: 460px` renders 462 px. Sizes are `setFixed*`/`setMinimum*` calls, not stylesheet rules.
 
 ## 4. Popovers and hit testing
 
@@ -102,7 +101,7 @@ Regular and Free-Fly are distinct interaction modes, but they share the same wor
 - Overlays must not resize the canvas or steal pointer events.
 - Name view-snap buttons for the axes shown to the user: `Top X/Y`, `Side Y/Z`, `Front X/Z`, and `Default`. The labels and the camera orientations they invoke must agree exactly.
 - Keep `VIEW_MODES`, `MOUSE_SCHEMA`, `MOUSE_SCHEMA_SUMMARY`, `MOUSE_PAN_ALIASES`, `FLY_HINT_TEXT`, font constants, and palette tokens as shared sources of truth.
-- Stylesheet additions must be scoped and additive. When adding a widget type, define its styling in `UI_QSS`; do not rely on platform defaults.
+- Stylesheet additions belong in the theme `.qss` files. When adding a widget type, style it there rather than calling `setStyleSheet` on the widget; the only exception is a genuinely per-instance value (the series swatch's colour, the HTML the help document renders).
 - Keep the inspector payload consistent across view modes. Display the factors exactly once, as `fibre F(n)`.
 - Focus/Context is a highlighting mode, not a different filter. The faint layer is `focus & ~highlight`, never `~focus`. Draw highlighted points in `marked_layer` alone so the underlying channel color cannot show through.
 - A rejected rule must leave the last good rule and view intact. Preview parsing must not overwrite `engine.rule_text` with an unaccepted candidate.

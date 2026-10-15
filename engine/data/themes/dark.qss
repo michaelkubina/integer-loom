@@ -33,6 +33,9 @@ QLabel#busyOverlay {
     padding: 10px 16px;
 }
 QDialog { background: rgba(21,27,37,242); }
+/* The help window is a QTextBrowser, and its painted HTML cannot be
+   reached by QSS -- but the widget around it can. */
+QTextBrowser { background: rgba(21,27,37,242); color: #cfe3ff; }
 QLineEdit, QPlainTextEdit {
     background: #202a3b;
     border: 1px solid #5f7799;
@@ -86,6 +89,15 @@ QPushButton {
 }
 QPushButton:hover { background: #2b3a55; border-color: #8fb4e8; }
 QPushButton:checked { background: #2b3a55; border-color: #7fb0ff; }
+/* The series swatch is a button painted in the series colour alone, so
+   everything static about it belongs here and only `color` is set in
+   Python. */
+QPushButton#seriesSwatch {
+    background: rgba(21,27,37,242);
+    border: none;
+    font-weight: bold;
+    font: 8pt monospace;
+}
 QPushButton:disabled { background: #191f2b; color: #7d8798; border-color: #2b3340; }
 QCheckBox, QRadioButton { color: #cfe3ff; font: 8pt monospace; background: transparent; spacing: 5px; }
 QCheckBox::indicator, QRadioButton::indicator {

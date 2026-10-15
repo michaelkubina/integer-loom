@@ -375,10 +375,10 @@ def run(ctx):
     seen = {}
     orig = win.canvas._set_markers
 
-    def _spy(layer, pos, size, face_color, edge_width=0.0):
+    def _spy(layer, pos, size, face_color):
         seen[id(layer)] = (len(pos), np.shape(face_color),
-                           np.asarray(face_color), edge_width)
-        return orig(layer, pos, size, face_color, edge_width=edge_width)
+                           np.asarray(face_color))
+        return orig(layer, pos, size, face_color)
 
     win.canvas._set_markers = _spy
     try:
@@ -387,7 +387,7 @@ def run(ctx):
         win.canvas._set_markers = orig
 
     rgba_ok = all(len(shp) == 2 and shp[1] == 4
-                  for _n, shp, _fc, _ew in seen.values() if shp is not None)
+                  for _n, shp, _fc in seen.values() if shp is not None)
     drawn = sum(seen[id(mk)][0] for mk in win.canvas.markers.values()
                 if mk.visible and id(mk) in seen)
     focus = int(win.engine.focus_mask().sum())
@@ -409,7 +409,7 @@ def run(ctx):
             got = seen.get(id(win.canvas.markers[key]))
             if not len(rows) or got is None:
                 continue
-            n, _shp, fc, _ew = got
+            n, _shp, fc = got
             for j in range(min(n, 200)):
                 by.setdefault(int(col[rows][j]),
                               set()).add(tuple(np.round(fc[j], 4)))
@@ -420,10 +420,10 @@ def run(ctx):
         seen.clear()
         orig = win.canvas._set_markers
 
-        def _spy(layer, pos, size, face_color, edge_width=0.0):
+        def _spy(layer, pos, size, face_color):
             seen[id(layer)] = (len(pos), np.shape(face_color),
-                               np.asarray(face_color), edge_width)
-            return orig(layer, pos, size, face_color, edge_width=edge_width)
+                               np.asarray(face_color))
+            return orig(layer, pos, size, face_color)
 
         win.canvas._set_markers = _spy
         try:
@@ -472,7 +472,7 @@ def run(ctx):
             got = seen.get(id(win.canvas.markers[key]))
             if not len(rows) or got is None:
                 continue
-            n, _shp, fc, _ew = got
+            n, _shp, fc = got
             for j in range(min(n, 200)):
                 v = int(ncol[rows][j])
                 if v in trio:

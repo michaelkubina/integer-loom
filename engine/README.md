@@ -56,21 +56,27 @@ $M_1 = \ln n$ so that $\exp(M_1) = n$ reconstructs the carrier.
 | `app/ui/window.py` | window, view modes, control wiring |
 | `app/ui/canvas.py` | the 3-D scene |
 | `app/ui/camera.py` | free-fly camera: shared up axis, mouse look, flight |
-| `app/ui/colors.py` | point colours: lightening blend, count ramp |
-| `app/ui/theme.py` | the theme and ramp store, with WCAG contrast validation |
+| `app/ui/colors.py` | the count ramp and its translucency |
+| `app/ui/theme.py` | loads the `.qss` and scene colours, and the chrome metrics |
+| `app/ui/sidebar_manager.py`, `app/ui/macro_manager.py` | the bar's own panels |
+| `app/ui/popover_manager.py` | popover geometry and the click-away filter |
+| `app/ui/session_manager.py` | applies a saved session to the window |
+| `app/ui/rule_help.py`, `app/ui/mouse_schema.py` | the help renderer, the orbit gesture contract |
 | `app/core/filter_engine.py` | boolean mask layers |
+| `app/core/rule_text.py` | rule-text splitting and composition |
 | `app/data/dataset_generator.py`, `app/data/dataset_loader.py` | where a row is computed (`core_row`), and its inverse |
 | `app/data/series_store.py` | named sets, as text so membership re-derives |
 | `app/data/macro_store.py`, `macros/` | named filters: the engine's eight, fixed, and yours |
-| `app/data/session_store.py` | session persistence |
-| `tests/selftest.py`, `tests/uitest.py`, `tests/uitest_*.py` | the headless suite, the UI test entry point, and its 14 per-area modules |
-| `data/themes/` | the shipped themes, as JSON data |
+| `app/data/session_store.py`, `app/data/screenshot.py` | session persistence; tiling and writing a PNG |
+| `tests/selftest.py`, `tests/uitest.py`, `tests/uitest_*.py` | the headless suite, the UI test entry point, and its per-area modules |
+| `data/themes/` | the shipped themes: one complete `.qss` each, plus `.scene.json` for the canvas |
 | `carriers/` | the canonical carriers, reachable from the root as `datasets/` |
 | `datasets/` | your own fields, keyed by `n`; tick a file to use its columns |
 | `IDEAS.md` | considered, not scheduled |
 | `docs/CARRIER_SCHEMA.md` | the authority for what a carrier carries |
 
-[`UI_RULES.md`](UI_RULES.md) covers the interface conventions.
+[`UI_RULES.md`](docs/UI_RULES.md) covers the interface conventions, and
+[`UI_ENGINE_RULES.md`](docs/UI_ENGINE_RULES.md) the constraints behind them.
 
 ## Generated files
 

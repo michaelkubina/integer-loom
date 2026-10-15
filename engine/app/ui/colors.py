@@ -1,4 +1,4 @@
-"""Point colours for the canvas: the lightening blend and the count ramp."""
+"""Point colours for the canvas: the count ramp and its translucency."""
 
 import numpy as np
 
@@ -6,36 +6,6 @@ import numpy as np
 # the ramps are vispy's colormaps and differ only in hue, so a per-ramp alpha
 # would be a knob that changes nothing the encoder relies on.
 RAMP_ALPHA = 0.85
-
-
-def _lighten(rgb, amount):
-    """The same colour, lighter: each channel moved `amount` of the way to white.
-
-    Blending toward white rather than scaling the channels up, because a scale
-    clips a saturated hue to a different hue (red 0.95,0.20,0.20 scaled by 1.5
-    clips to 1.0,0.30,0.30, a different colour) whereas the blend keeps every
-    point on the same hue and only raises its lightness. It also means a rim is
-    legible on the darkest colour in the Omega ramp as well as the lightest.
-    """
-    rgb = np.asarray(rgb, dtype=np.float64)
-    return rgb + (1.0 - rgb) * float(amount)
-
-
-def _rim_color(face_color, amount=0.55):
-    """An opaque (N, 4) rim colour: the face colour, lightened.
-
-    Unused while POINT_EDGE_WIDTH is 0, and kept for the same reason the width
-    constant is kept: a thin rim is the first thing to reach for if the wash
-    ever comes back, and it is a look that is easier to re-enable than to
-    rewrite. Alpha is forced to 1 rather than inherited, because a translucent
-    rim disappears exactly where it is needed -- under the accumulated alpha of
-    its neighbours.
-    """
-    face = np.asarray(face_color, dtype=np.float64)
-    if face.ndim != 2 or face.shape[0] == 0 or face.shape[1] < 3:
-        return None
-    return np.column_stack([_lighten(face[:, :3], amount),
-                            np.ones(face.shape[0])])
 
 
 def omega_color_table(z_max, colormap):

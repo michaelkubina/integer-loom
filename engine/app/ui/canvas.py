@@ -25,7 +25,7 @@ from app.ui.camera import (
     _quat_from_matrix,
 )
 from app.ui import theme
-from app.ui.colors import _rim_color, omega_color_table
+from app.ui.colors import omega_color_table
 
 # Every scene colour lives in the active theme (app/ui/theme.py): the
 # background, the grids, the highlight and the backdrop. apply_theme copies the
@@ -43,14 +43,6 @@ POINT_SIZE_STEPS = (
 POINT_SIZE_DEFAULT_INDEX = 2
 POINT_SIZE_DEFAULT = POINT_SIZE_STEPS[POINT_SIZE_DEFAULT_INDEX][0]
 
-# No marker rim. A thin lighter edge was tried and reverted: it did separate
-# overlapping points, but against this palette it read as a bright halo on every
-# point and made a dense cluster look like a field of rings. A flat translucent
-# disc is the better look here. Kept as a named constant because it is still
-# the first thing to reach for if the wash comes back -- the machinery is in
-# colors.py and _set_markers takes the width as an argument.
-POINT_EDGE_WIDTH = 0.0
-
 _NONE_POS = np.zeros((1, 3))
 _NONE_SIZE = 0.0
 _NONE_COLOR = np.zeros((1, 4))
@@ -62,9 +54,9 @@ def _scene_font_face():
     vispy's Text default is a bundled proportional OpenSans, and it cannot take
     the generic name "monospace" (fontconfig resolves that alias to a symbol
     face). So the same alias the chrome resolves through Qt -- QFont("monospace")
-    with the Monospace style hint, exactly as apply_ui_font does -- is resolved
-    to its concrete family and handed to vispy, keeping both surfaces on the
-    face the platform actually picked.
+    with the Monospace style hint, exactly as window.set_theme sets the
+    application font -- is resolved to its concrete family and handed to vispy,
+    keeping both surfaces on the face the platform actually picked.
     """
     from PySide6.QtGui import QFont, QFontInfo
     q = QFont("monospace")
@@ -109,25 +101,23 @@ class VolumeCanvas(SceneCanvas):
             return pos, size, color
         return _NONE_POS, _NONE_SIZE, _NONE_COLOR
 
-    def _set_markers(self, layer, pos, size, face_color,
-                     edge_width=POINT_EDGE_WIDTH):
+    def _set_markers(self, layer, pos, size, face_color):
         """Single entry point for marker uploads.
 
-        `edge_width` must be passed on every set_data call: VisPy bakes it into
-        the vertex buffer as `a_edgewidth`, and omitting it makes it default to
-        1.0, which draws a black ring and inflates each point's footprint by
-        4*(1.0 + 1.5*antialias) px. So the width is always pinned, and it is
-        pinned to zero: each point is a flat translucent disc exactly `size`
-        across, so a point is as big as it claims to be and a dense cloud is one
-        wash rather than a field of overlapping rings.
+        `edge_width` and `edge_color` are passed on every set_data call, and
+        both are pinned to zero/None: VisPy bakes the width into the vertex
+        buffer as `a_edgewidth` and omits it only by defaulting to 1.0, which
+        draws a black ring and inflates each point's footprint by
+        4*(1.0 + 1.5*antialias) px. Each point is therefore a flat translucent
+        disc exactly `size` across, so a point is as big as it claims to be and
+        a dense cloud is one wash rather than a field of overlapping rings.
         """
-        edge_color = _rim_color(face_color) if edge_width > 0.0 else None
         layer.set_data(
             pos=pos,
             size=size,
             face_color=face_color,
-            edge_width=edge_width,
-            edge_color=edge_color,
+            edge_width=0.0,
+            edge_color=None,
         )
 
     def __init__(self, engine, point_size=POINT_SIZE_DEFAULT):
@@ -428,8 +418,7 @@ class VolumeCanvas(SceneCanvas):
             # emptied, rather than merely told to draw nothing.
             mk.visible = len(rows) > 0
             if not len(rows):
-                self._set_markers(mk, _NONE_POS, _NONE_SIZE, _NONE_COLOR,
-                                  edge_width=0.0)
+                self._set_markers(mk, _NONE_POS, _NONE_SIZE, _NONE_COLOR)
 
         # The marked population, drawn once, in one colour, whatever channel or
         # Omega level those points belong to. Their own layer rather than
@@ -440,12 +429,11 @@ class VolumeCanvas(SceneCanvas):
         if len(rows):
             mpos, msize, mcolor = self._marker_args(
                 npos[rows], np.asarray(self.marked), self.point_size)
-            self._set_markers(self.marked_layer, mpos, msize, mcolor,
-                              edge_width=0.0)
+            self._set_markers(self.marked_layer, mpos, msize, mcolor)
             self.marked_layer.visible = True
         else:
             self._set_markers(self.marked_layer, _NONE_POS, _NONE_SIZE,
-                              _NONE_COLOR, edge_width=0.0)
+                              _NONE_COLOR)
             self.marked_layer.visible = False
 
     def rebind(self, engine):
@@ -572,14 +560,11 @@ class VolumeCanvas(SceneCanvas):
                 np.asarray(self.backdrop),
                 max(1.0, self.point_size * 0.5),
             )
-            self._set_markers(self.backdrop_layer, bpos, bsize, bcolor,
-                              edge_width=0.0)
+            self._set_markers(self.backdrop_layer, bpos, bsize, bcolor)
             self.backdrop_layer.visible = bool(plain.any())
         else:
-            self._set_markers(
-                self.backdrop_layer, _NONE_POS, _NONE_SIZE, _NONE_COLOR,
-                edge_width=0.0,
-            )
+            self._set_markers(self.backdrop_layer, _NONE_POS, _NONE_SIZE,
+                              _NONE_COLOR)
             self.backdrop_layer.visible = False
 
         omega_colors = None

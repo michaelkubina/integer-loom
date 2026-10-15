@@ -243,7 +243,10 @@ VERSION = "0.7.0"
 
 def _bar_divider():
     """A thin vertical rule between two of the action bar's areas."""
-    line = QWidget()
+    # A QFrame, not a QWidget: the QSS rule is `QFrame#barDivider`, and a type
+    # selector does not match a more general widget -- a plain QWidget left the
+    # divider unstyled and therefore invisible.
+    line = QFrame()
     line.setObjectName("barDivider")
     line.setFixedSize(2, 14)
     return line
@@ -1183,7 +1186,8 @@ class VolumeWindow(QMainWindow):
         is reported on the status line: a screenshot must never take the window
         down with it.
         """
-        from app.data.screenshot import compose_quad, hex_rgb, save_png
+        from app.data.screenshot import compose_quad, save_png
+        from app.ui.theme import hex_rgb
 
         self._close_popover()
         quad = mode == "quad"
@@ -1459,7 +1463,7 @@ class VolumeWindow(QMainWindow):
         width = max(fm.horizontalAdvance(n) for n in VIEW_CUBE) + 14
         for name, (az, elev) in VIEW_CUBE.items():
             btn = QPushButton(name)
-            btn.setFixedSize(width, 22)
+            btn.setFixedSize(width, theme.UI_BUTTON_H)
             btn.setToolTip("%s: %s" % (name, VIEW_CUBE_HELP[name]))
             btn.clicked.connect(
                 lambda _=False, a=az, e=elev: self._on_cube_view(a, e))
@@ -2187,9 +2191,3 @@ class VolumeWindow(QMainWindow):
     def on_window_close(self):
         self._save_series(silent=True)
 
-
-def _qcolor(spec):
-    c = np.clip(np.asarray(spec, dtype=float) * 255.0, 0, 255)
-    if c.size > 3:
-        return "rgba(%d,%d,%d,%d)" % (int(c[0]), int(c[1]), int(c[2]), int(c[3]))
-    return "rgb(%d,%d,%d)" % (int(c[0]), int(c[1]), int(c[2]))

@@ -24,13 +24,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from app.ui.theme import UI_BUTTON_H
-
-
-def _ui_font():
-    from app.ui import theme
-    c = theme.chrome_colors(theme.active_theme())
-    return c.get("font", "8pt monospace")
+from app.ui.theme import UI_BUTTON_H, qcolor
 
 
 class SidebarManager:
@@ -499,14 +493,11 @@ class SidebarManager:
     def add_series_row(self, name):
         if name in self.series_rows:
             return
-        color = self.engine.series_colors.get(name, np.array([0.2, 1.0, 0.45]))
         row = QHBoxLayout()
-        btn = QPushButton("\u25a0")
-        btn.setFixedSize(26, 22)
-        btn.setStyleSheet(
-            "QPushButton{ border:none; color:%s; font-weight:bold; %s}"
-            % (self.window._qcolor(color), _ui_font())
-        )
+        btn = QPushButton("■")
+        btn.setObjectName("seriesSwatch")
+        btn.setFixedSize(26, UI_BUTTON_H)
+        self._paint_swatch(btn, name)
         btn.clicked.connect(lambda _=False, n=name: self._pick_series_color(n))
         cbox = QCheckBox(name)
         cbox.setChecked(self.engine.series_visible.get(name, True))
@@ -574,9 +565,25 @@ class SidebarManager:
         self.engine.series_visible[name] = bool(on)
         self.window._refresh_focus()
 
+    def _series_color(self, name):
+        """A series' colour, or the active theme's fallback if it has none.
+
+        The fallback comes from the engine, which was seeded from the active
+        theme's scene colours; hard-coding one here would paint dark's green
+        swatch on the other three themes.
+        """
+        return np.asarray(
+            self.engine.series_colors.get(name, self.engine.series_fallback),
+            dtype=float)
+
+    def _paint_swatch(self, btn, name):
+        """Set only the swatch's colour; the .qss owns everything else."""
+        btn.setStyleSheet("QPushButton#seriesSwatch{ color:%s; }"
+                          % qcolor(self._series_color(name)))
+
     def _pick_series_color(self, name):
         from PySide6.QtGui import QColor, QColorDialog
-        cur = np.asarray(self.engine.series_colors.get(name, [0.2, 1.0, 0.45]), dtype=float)
+        cur = self._series_color(name)
         rgb = np.clip(cur[:3] * 255.0, 0, 255)
         alpha = int(cur[3] * 255) if cur.size > 3 else 255
         q = QColorDialog.getColor(
@@ -587,10 +594,7 @@ class SidebarManager:
         self.engine.series_colors[name] = np.array(
             [q.red() / 255.0, q.green() / 255.0, q.blue() / 255.0, q.alpha() / 255.0]
         )
-        self.series_rows[name]["btn"].setStyleSheet(
-            "QPushButton{ border:none; color:%s; font-weight:bold; %s}"
-            % (self.window._qcolor(self.engine.series_colors[name]), _ui_font())
-        )
+        self._paint_swatch(self.series_rows[name]["btn"], name)
         self.window._refresh_focus()
         self.save_series(silent=True)
 

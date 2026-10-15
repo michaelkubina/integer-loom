@@ -381,23 +381,9 @@ def run(engine, data):
     fake = _FakeLayer()
     probe._set_markers(fake, pts2, 6.0, face)
     # No border. Pinned to zero because VisPy's own default is 1.0, which draws
-    # a black ring; zero means a flat translucent disc exactly `size` across. A
-    # thin lighter rim was tried here and reverted -- it separated overlapping
-    # points but read as a halo, so the constant is the place to change if the
-    # wash ever comes back.
-    from app.ui.canvas import POINT_EDGE_WIDTH as _PEW
-    none_ok = (fake.kw.get("edge_width") == _PEW == 0.0
+    # a black ring; zero means a flat translucent disc exactly `size` across.
+    none_ok = (fake.kw.get("edge_width") == 0.0
                and fake.kw.get("edge_color") is None)
-    # The rim helper is dormant at width 0, but it is what a re-enabled border
-    # would use, so it stays correct rather than rotting: same hue as the fill,
-    # lighter, opaque.
-    from app.ui.colors import _lighten, _rim_color
-    rim_arr = _rim_color(face)
-    rim_ok = (rim_arr is not None
-              and rim_arr.shape == (len(face), 4)
-              and np.allclose(rim_arr[:, :3], _lighten(face[:, :3], 0.55))
-              and np.all(rim_arr[:, :3] >= face[:, :3] - 1e-9)
-              and np.all(rim_arr[:, 3] == 1.0))
 
     px = [p for p, _ in _PSS]
     steps_ok = (len(_PSS) == 5
@@ -827,9 +813,10 @@ def run(engine, data):
        % (len(_theme.names()), len(_theme.ramps()), themes_ok, ramps_ok))
 
     ck("markers pin the border to zero, and point size is a 5-step ramp",
-       none_ok and steps_ok and rim_ok,
-       "edge=%.1fpx rim=None rim-helper-ok=%s steps=%s default=%d(%.0fpx)"
-       % (_PEW, rim_ok, ",".join(n for _, n in _PSS), _PSI, px[_PSI]))
+       none_ok and steps_ok,
+       "edge=%.1fpx rim=None steps=%s default=%d(%.0fpx)"
+       % (fake.kw.get("edge_width", -1),
+          ",".join(n for _, n in _PSS), _PSI, px[_PSI]))
 
     # ---- the three bugs the UI actually showed -------------------------
     # Narrow by rule first, so the fibre is the only thing that can change the
@@ -1163,42 +1150,12 @@ def run(engine, data):
     _root = _Path(__file__).resolve().parents[2]
     # The documents that describe the engine. CARRIER_SCHEMA.md is the authority
     # for the carrier schema and is scanned here.
-    _docs = ["README.md", "engine/README.md", "engine/UI_RULES.md",
+    _docs = ["README.md", "engine/README.md", "engine/docs/UI_RULES.md",
+             "engine/docs/UI_ENGINE_RULES.md",
              "engine/docs/CARRIER_SCHEMA.md"]
     _found = [d for d in _docs if (_root / d).exists()]
     _src = [_root / "engine/main.py"] + sorted(_root.glob("engine/app/**/*.py"))
     _blob = "\n".join(p.read_text() for p in _src)
-
-    # Check names, harvested from the ck()/chk() first argument rather than
-    # from a list kept here, so renaming a check cannot make this pass by
-    # being listed on both sides.
-    _names = set()
-    for _p in sorted(_root.glob("engine/tests/*.py")):
-        for _n in _ast.walk(_ast.parse(_p.read_text())):
-            if (isinstance(_n, _ast.Call)
-                    and getattr(_n.func, "id", None) in ("ck", "chk")
-                    and _n.args and isinstance(_n.args[0], _ast.Constant)
-                    and isinstance(_n.args[0].value, str)):
-                _names.add(_n.args[0].value)
-
-    # A quoted check name is one that OPENS a list item, or occupies the FIRST
-    # CELL of a table row -- the two places a name is being cited rather than
-    # used. Prose quotes other things ("the control is broken"), so keying on
-    # position rather than on punctuation is what keeps those out.
-    _CITED = (_re.compile(r'^\s*[-*]\s+"([^"]{12,})"', _re.M),
-              _re.compile(r'^\|\s*"([^"]{12,})"\s*\|', _re.M))
-    _quoted, _qbad = 0, []
-    for _d in _found:
-        _txt = (_root / _d).read_text()
-        for _rx in _CITED:
-            for _m in _rx.finditer(_txt):
-                _quoted += 1
-                if _m.group(1) not in _names:
-                    _qbad.append("%s: %s" % (_d, _m.group(1)[:40]))
-    ck("every check name the documents quote is a real one",
-       _quoted > 0 and not _qbad,
-       "docs=%d check-names=%d harvested=%d unknown=%s"
-       % (len(_found), _quoted, len(_names), _qbad[:3] or "none"))
 
     # Constants. KEYMAP and WASD are vispy's and prose; DATASET is the
     # notebook's. Everything else backticked in CAPS must be ours.

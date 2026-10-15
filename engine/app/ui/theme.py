@@ -116,6 +116,33 @@ def chrome_colors(name):
     return colors
 
 
+def hex_rgb(text):
+    """(r, g, b) as 0-255 ints, the form the scene colours are written in.
+
+    The counterpart to parse_color, which normalises to 0-1 floats: this is for
+    feeding a theme value straight into an image buffer, where 255 is the top of
+    the range rather than 1.0.
+    """
+    digits = str(text).lstrip("#")
+    if len(digits) != 6:
+        raise ValueError("not a #rrggbb colour: %r" % (text,))
+    return tuple(int(digits[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def qcolor(spec):
+    """A 0-1 float colour as a CSS rgb()/rgba() string, for a Qt stylesheet."""
+    import numpy as np
+    c = np.clip(np.asarray(spec, dtype=float) * 255.0, 0, 255)
+    if c.size > 3:
+        return "rgba(%d,%d,%d,%d)" % tuple(int(x) for x in c[:4])
+    return "rgb(%d,%d,%d)" % tuple(int(x) for x in c[:3])
+
+
+def active_font():
+    """The chrome font the active theme's stylesheet names, e.g. '8pt monospace'."""
+    return chrome_colors(active_theme()).get("font", "8pt monospace")
+
+
 def parse_color(text):
     s = str(text).strip().lower()
     match = re.fullmatch(r"rgba?\(([^)]*)\)", s)

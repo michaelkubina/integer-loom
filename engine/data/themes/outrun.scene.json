@@ -1,4 +1,12 @@
 {
+  "meta": {
+    "label": "Outrun",
+    "description": "Magenta and cyan neon on deep indigo.",
+    "author": "Integer Loom",
+    "version": "1.0",
+    "created": "2026-10-14",
+    "website": ""
+  },
   "view_bg": "#170635",
   "axis_label": [1.0, 0.95, 1.0],
   "grid_label": [0.55, 0.45, 0.85],

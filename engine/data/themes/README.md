@@ -53,6 +53,34 @@ Each `.qss` file contains:
 3. **No placeholders** — pure CSS, no `%(token)s` substitution
 4. **Documentation comments** — noting which `objectName` overrides are possible
 
+## Theme metadata and reload
+A theme is a pair of files in this folder: `{name}.qss` (chrome) and
+`{name}.scene.json` (scene). Both are required; a lone file is not offered.
+
+`{name}.scene.json` may carry a `meta` block, which the theme box reads:
+
+```json
+{
+  "meta": {
+    "label": "Dark",
+    "description": "Cool grey chrome on near-black.",
+    "author": "Integer Loom",
+    "version": "1.0",
+    "created": "2026-10-14",
+    "website": ""
+  },
+  "view_bg": "#0b0e14"
+}
+```
+
+- `label` — the theme box entry. Falls back to the file name.
+- `description` — the entry's tooltip. Falls back to empty.
+- `author`, `version`, `created`, `website` — free-form, passed through.
+
+Drop a matching pair into this folder and click **Reload** in the bar: the theme
+appears at once, with no restart. Reload also re-reads the active theme, so an
+edited `.qss` or `.scene.json` takes effect immediately.
+
 ## Migration from JSON
 If you previously used JSON themes:
 - Your existing `dark.json`, `light.json`, etc. have been migrated to `dark.qss`, `light.qss`, etc.

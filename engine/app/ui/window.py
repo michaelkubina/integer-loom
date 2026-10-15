@@ -4,38 +4,35 @@ One pane: the VisPy VolumeCanvas with every control floating on top of it.
 A full-width action bar across the top carries the view mode, the K-axis, the
 display mode, the Regular/Free-Fly mode toggle, the point size and the camera
 snaps; a "?" sits at its right end, just below it, and opens the help. Every
-filter is the rule field: the Classes, Divisibility
-and Omega/omega level pickers were checkboxes that set one query between them, and
-the rule field says the same query directly. A search-bar style rule bar sits
-centred along the bottom, wider than the old fixed one: the field keeps a fixed
-width while you type, and it is not echoed beside it. The bar also carries the
-macros menu and the three data pickers -- Carrier, Datasets and Series -- each
-its own trigger opening a popover ABOVE the bar, plus the screenshot tool, all
-of them between the name field and the export button. A small box in the
-window's lower-right corner reports the carrier, filtered and highlighted counts.
-Hover picking drives the point inspector, which floats above that box and reads
-the same way in both view modes: one payload, no per-mode branch. The overlays
-share one grid cell, and they ride in transparent hosts lifted clear of the bar
-so it never covers them.
+filter is the rule field, which says the query directly. A search-bar style rule
+bar sits centred along the bottom: the field keeps a fixed width while you type,
+and it is not echoed beside it. The bar also carries the macros menu and the
+three data pickers -- Carrier, Datasets and Series -- each its own trigger opening
+a popover ABOVE the bar, plus the screenshot tool, all of them between the name
+field and the export button. A small box in the window's lower-right corner
+reports the carrier, filtered and highlighted counts. Hover picking drives the
+point inspector, which floats above that box and reads the same way in both view
+modes: one payload, no per-mode branch. The overlays share one grid cell, and
+they ride in transparent hosts lifted clear of the bar so it never covers them.
 
 There is no n size scale. Both view modes are logarithmic in x -- the
 Moment-Fibre mode's x is M1, which is ln n by definition, and the separation
-mode's x is ln n written out -- so a scale control could only ever have put a
-linear n back on an axis, undoing the mode it was meant to serve.
+mode's x is ln n written out -- so a scale control could only ever put a linear
+n back on an axis, undoing the mode it was meant to serve.
 
-The controls are the same widget objects the old 360px sidebar used, moved
-rather than reimplemented, so their signal wiring has a single owner.
+The controls are the same widget objects the sidebar used, so their signal wiring
+has a single owner.
 
 The mouse is one declared schema, `MOUSE_SCHEMA` below: left-drag rotates the
-coordinate system, the wheel zooms in notches, wheel-drag zooms
-fractionlessly, right-drag pans. The window dispatches it and the orbit camera
-answers no mouse of its own; see UI_RULES.md section 5.
+coordinate system, the wheel zooms in notches, wheel-drag zooms fractionlessly,
+right-drag pans. The window dispatches it and the orbit camera answers no mouse
+of its own; see UI_RULES.md section 5.
 
 There are two cameras and one way in and out of each: Regular (the turntable,
 WASD pans) and Free-Fly (first person, hold the left button to look). F11 and
-the bar's toggle are the same action, ESC leaves free-fly first, and the
-canvas is built with keys=None because vispy's "interactive" preset would take
-F11 for fullscreen and ESC for closing the app. See section 6.
+the bar's toggle are the same action, ESC leaves free-fly first, and the canvas
+is built with keys=None because vispy's "interactive" preset would take F11 for
+fullscreen and ESC for closing the app. See section 6.
 """
 
 from __future__ import annotations
@@ -85,31 +82,23 @@ from app.ui.macro_manager import MacroManager
 from app.ui.popover_manager import Popover, PopoverManager
 from app.ui.session_manager import SessionManager
 
-# One button per coordinate plane, plus the oblique default. This used to be
-# six compass faces (Top/Bottom/Left/Right/Fwd/Back), which is two views of
-# each plane, and compass names mean nothing without a reference frame.
-#
-# The mapping is not a guess. The turntable camera looks along +y at
-# azimuth=elevation=0, elevation turns about the scene x-axis and azimuth
-# about the scene z-axis, so:
+# One button per coordinate plane, plus the oblique default. The mapping is not a
+# guess: the turntable camera looks along +y at azimuth=elevation=0, elevation
+# turns about the scene x-axis and azimuth about the scene z-axis, so:
 #
 #   elevation = +-90  -> looking down the z axis (Omega) -> screen shows X, Y
 #   azimuth    = 90   -> looking along -x                 -> screen shows Y, Z
 #   azimuth    = 0    -> looking along +y                 -> screen shows X, Z
 #
-# So these three cover every plane, and the axis pair in each name is the pair
-# the button actually puts on screen. The opposite side of each plane was
-# dropped, not merged: the mirror image shows the same structure.
+# So these three cover every plane, and the axis pair in each name is the pair the
+# button actually puts on screen; the mirror image of each plane shows the same
+# structure, so only one side is offered.
 VIEW_CUBE = {
     "Top X/Y": (0.0, 90.0),
     "Side Y/Z": (90.0, 0.0),
     "Front X/Z": (0.0, 0.0),
-    # The default oblique 3/4 view, and the only way back to it: it restores
-    # the angle, which is the only thing the three above do not. All four
-    # re-fit the zoom (_on_cube_view calls reset_view for every one), so any of
-    # them is a way out of a bad zoom -- which is why the nav Reset beside them
-    # could be removed without losing anything. What separates this one is that
-    # it is not an axis pair, and it is the way home.
+    # The default oblique 3/4 view: not an axis pair, so it is the one that takes
+    # you home, and all four re-fit the zoom.
     "Default": (-55.0, 28.0),
 }
 
@@ -201,10 +190,7 @@ MOUSE_SCHEMA_BY_BUTTON = {row["button"]: row["action"]
 
 # Pan also answers to Shift+left-drag. It is not a row, because it adds no
 # button: it re-points the left button the schema already gives to rotation,
-# which is why it is declared here rather than as a fifth row. It was joined
-# by a "Pan mode" toggle until the schema landed, and the toggle went when the
-# alias was all that was left of it -- a bar control that re-points a gesture
-# the same schema already routes is a second place to change the same decision.
+# which is why it is declared here rather than as a fifth row.
 MOUSE_PAN_ALIASES = ("shift+left-drag",)
 
 # The alias is named in the bar's help, so the sentence has to agree with how
@@ -218,8 +204,7 @@ MOUSE_SCHEMA_SUMMARY = "  ·  ".join(
     "%s: %s" % (row["gesture"], row["help"]) for row in MOUSE_SCHEMA
 ) + "  ·  " + MOUSE_ALIAS_PHRASE
 
-# Degrees of orbit per pixel of horizontal drag, the rate vispy's turntable
-# uses, kept so the rotation feels as it did before the schema was declared.
+# Degrees of orbit per pixel of horizontal drag, the rate vispy's turntable uses.
 ROTATE_DEG_PER_PX = 0.5
 # One wheel notch, also vispy's. Kept separate from the drag rate on purpose:
 # a notch is a fixed step, a drag is a rate, and averaging them into one number
@@ -258,6 +243,11 @@ VERSION = "0.7.0"
 
 
 class VolumeWindow(QMainWindow):
+    """The shell: action bar, rule bar, popovers, count box, inspector.
+
+    Owns the camera snaps, the declared mouse schema, the free-fly hint, and the
+    inspector. The canvas and the engine are separate things.
+    """
     def __init__(self, engine, canvas=None, carrier_path=None):
         super().__init__()
         self.engine = engine
@@ -274,11 +264,11 @@ class VolumeWindow(QMainWindow):
         self.resize(1560, 900)
         # The one stylesheet, set on the application so it cascades to the
         # window, every overlay, every popover and any dialog that floats on
-        # top. The widget types that predate it and shipped no stylesheet of
-        # their own (spin boxes, checkboxes, the plain-text field, the scroll
-        # area) would otherwise inherit the platform's light theme, which puts
-        # black text on near-white blocks in the middle of a dark UI. A theme
-        # switch repaints all of it with one setStyleSheet call (set_theme).
+        # top. Widget types with no stylesheet of their own (spin boxes,
+        # checkboxes, the plain-text field, the scroll area) would otherwise
+        # inherit the platform's light theme, which puts black text on near-white
+        # blocks in the middle of a dark UI. A theme switch repaints all of it
+        # with one setStyleSheet call (set_theme).
         app = QApplication.instance()
         if app is not None:
             app.setStyleSheet(theme.load_qss(theme.active_theme()))
@@ -389,9 +379,9 @@ class VolumeWindow(QMainWindow):
     def _build_ui(self):
         """One pane: the canvas, with every control floating on top of it.
 
-        The 360px sidebar is gone. What used to be a column of group boxes is
-        now the top action bar (direct controls plus popover triggers) with the
-        rule field along the bottom, so the scene gets the full window width.
+        The top action bar carries the direct controls plus popover triggers, and
+        the rule field sits along the bottom, so the scene gets the full window
+        width.
         """
         central = QWidget()
         self.setCentralWidget(central)
@@ -443,13 +433,10 @@ class VolumeWindow(QMainWindow):
                      alignment=Qt.AlignBottom | Qt.AlignRight)
         root.addWidget(view_area, 1)
 
-# The 15 class checkboxes are gone. They were not disjoint -- a point is
-        # in 2.9 of them on average -- so unticking one usually left its points
-        # selected by another, and what it changed reliably was their COLOUR
-        # rather than the selection. The eight that anyone reached for are named
-        # filters now (prime(), semiprime(), squarefree(), ...), the rest are
-        # one line of rule away, and the rule field expresses all of them. The
-        # Omega ramp is the colour scheme and does not depend on them.
+        # The eight class filters anyone reached for are named filters now
+        # (prime(), semiprime(), squarefree(), ...), the rest are one line of rule
+        # away, and the rule field expresses all of them. The Omega ramp is the
+        # colour scheme and does not depend on them.
 
         # The preset picker is a dropdown, not one control per preset: custom
         # presets are appended by the user, so a fixed row of radios would
@@ -534,14 +521,17 @@ class VolumeWindow(QMainWindow):
         area = self._begin_bar_area()
 
         # Theme and colour ramp, two short boxes in one cluster. The theme owns
-        # a ramp, and the ramp box overrides it for this session only. Both
-        # repaint the open scene at once via set_theme.
+        # a ramp, and the ramp box overrides it for this session only. The theme
+        # box is filled by _rebuild_theme_combo, and Reload re-scans the folder.
         self.theme_combo = self._make_field_combo(
-            theme.names(),
-            current=theme.active_theme(),
-            width=90,
-            tooltip="The colour theme: window chrome and scene in one palette. %s." % ", ".join(theme.names()),
-            on_change=self._on_theme_pick)
+            [], None, 90, "", self._on_theme_pick)
+        self.theme_reload_btn = QPushButton("Reload")
+        self.theme_reload_btn.setFixedHeight(theme.UI_BUTTON_H)
+        self.theme_reload_btn.setToolTip(
+            "Re-scan the theme folder. Drop a matching <name>.qss and "
+            "<name>.scene.json into it and the theme appears here at once.")
+        self.theme_reload_btn.clicked.connect(self._on_reload_themes)
+        self._rebuild_theme_combo()
         themeq = QLabel("Theme")
         themeq.setToolTip(self.theme_combo.toolTip())
         self.ramp_combo = self._make_field_combo(
@@ -553,19 +543,19 @@ class VolumeWindow(QMainWindow):
         rampq = QLabel("Ramp")
         rampq.setToolTip(self.ramp_combo.toolTip())
         self.appearance_cluster = self._add_bar_cluster(
-            [themeq, self.theme_combo, rampq, self.ramp_combo],
+            [themeq, self.theme_combo, self.theme_reload_btn, rampq,
+             self.ramp_combo],
             "The colour theme and, overriding it for this session, the colour "
             "ramp the point cloud is painted with.",
             into=area)
         area.addWidget(self.size_cluster)
 
-        # Display Mode. There are exactly two renderings of ONE filter now, so
-        # these radios say what each one does with it rather than naming an
-        # interaction: Filter draws the selected points and nothing else,
-        # Highlight draws them over a faint backdrop of everything else. The
-        # filter itself is the same in both -- it is the engine's composed
-        # expression -- so a control cannot mean one thing here and another
-        # there, which is what the old Show/Highlight pair actually did.
+        # Display Mode. There are exactly two renderings of ONE filter, so these
+        # radios say what each one does with it rather than naming an interaction:
+        # Filter draws the selected points and nothing else, Highlight draws them
+        # over a faint backdrop of everything else. The filter itself is the same
+        # in both -- it is the engine's composed expression -- so a control cannot
+        # mean one thing here and another there.
         self.mode_showhide = QRadioButton("Focus")
         self.mode_showhide.setToolTip(
             "Focus mode: the reduced set is drawn normally and the highlighted "
@@ -618,13 +608,12 @@ class VolumeWindow(QMainWindow):
         area = self._begin_bar_area()
 
         # Navigation: one control, the mode toggle between Regular and
-        # Free-Fly. Pan and Reset used to sit beside it and both are gone, for
-        # the same reason -- the mouse schema owns pan (right-drag, plus
-        # Shift+left-drag), so a Pan toggle re-pointed the left button at a
-        # gesture the schema had already given to rotation, and the reset it
-        # duplicated is the Default camera button's job. A QCheckBox in a 30px
-        # strip also wastes ~20px on the box and the gap, so it is a checkable
-        # button.
+        # Free-Fly. Pan and Reset are not here, for the same reason: the mouse
+        # schema owns pan (right-drag, plus Shift+left-drag), so a Pan toggle
+        # would re-point the left button at a gesture the schema already gives to
+        # rotation, and the reset it duplicated is the Default camera button's
+        # job. A QCheckBox in a 30px strip also wastes ~20px on the box and the
+        # gap, so it is a checkable button.
         self.mode_toggle = QPushButton("")
         self.mode_toggle.setCheckable(True)
         # The label is the live mode, not the action, so the width comes from
@@ -670,11 +659,9 @@ class VolumeWindow(QMainWindow):
         # because the bar owns its line edit.
 
         # ---- the three data groups, one question each ---------------------
-        # What used to be one "Carriers / Series" sidebar box is three questions:
         # which carrier is open, which of my own columns are applied, and which
-        # integer sets exist. Split, because each now gets its own trigger and
-        # its own panel off the rule bar instead of one panel several screens
-        # tall.
+        # integer sets exist. Each gets its own trigger and its own panel off
+        # the rule bar.
         series_box = QGroupBox("Series")
         series_box.setToolTip(
             "Integer sets, from three sources: pasted here, saved by this tool, "
@@ -1009,11 +996,11 @@ class VolumeWindow(QMainWindow):
     def _build_rule_bar(self):
         """Search-bar style rule field, centred along the bottom edge.
 
-        Replaces the old Custom Rule group box. The field is the point size
-        control's opposite: continuous free text, so it wants width and a
-        bottom home rather than a trigger button. The field is a fixed width,
-        so writing a rule can never squeeze the place being typed into. The
-        generated half of the query -- the named series layers, which have no
+        The field is the point size control's opposite: continuous free text, so
+        it wants width and a bottom home rather than a trigger button. The field
+        is a fixed width, so writing a rule can never squeeze the place being
+        typed into. The generated half of the query -- the named series layers,
+        which have no
         field of their own -- sits beside it; the free-text rule is already in
         the field, so it is not echoed. The counts are in their own corner box
         (see _build_focus_count).
@@ -1021,8 +1008,7 @@ class VolumeWindow(QMainWindow):
         bar = QFrame()
         bar.setObjectName("ruleBar")
         # The radius has to stay under half the bar's height: at or above it Qt
-        # draws the border square, which is how this bar lost its rounded
-        # corners while the action bar kept its own. Styled by _rule_bar_qss.
+        # draws the border square. Styled by _rule_bar_qss.
         row = QHBoxLayout(bar)
         # The same 3px of air above and below the buttons as the action bar
         # has: at 2px the controls filled the strip and read as a different
@@ -1035,9 +1021,8 @@ class VolumeWindow(QMainWindow):
             "sigma > 2 * n  |  tau == 4"
         )
         self.rule_edit.setClearButtonEnabled(True)
-        # Fixed, not a stretch: the status line used to take its width from the
-        # field, so a long rule shrank the place being typed into on every
-        # keystroke. The field owns its width; the status is elastic instead.
+        # Fixed, not a stretch: the field owns its width and the status is
+        # elastic, so a long rule cannot shrink the place being typed into.
         self.rule_edit.setFixedWidth(460)
         self.rule_edit.returnPressed.connect(self._apply_rule)
         self.rule_edit.textChanged.connect(self._schedule_rule)
@@ -1445,10 +1430,8 @@ class VolumeWindow(QMainWindow):
     def _build_view_snaps(self):
         """Camera cluster: one button per coordinate plane, plus Home.
 
-        This used to be a 3x3 cube floating in the top-right corner. Inside a
-        full-width bar its three rows made the whole bar 84px tall, which is a
-        poor trade against the canvas, so the buttons lay out as a single row
-        and the bar stays a thin strip.
+        The buttons lay out as a single row so the bar stays a thin strip
+        rather than the 84px three rows would have made it.
         """
         frame = QFrame()
         frame.setObjectName("viewSnaps")
@@ -1678,10 +1661,7 @@ class VolumeWindow(QMainWindow):
 
         Free-fly first, because in free-fly Escape is the advertised way out
         and the mode is the thing the user most wants to change. Then a popover,
-        which is a panel the user opened. Then the window: vispy used to bind
-        Escape to `close` on the canvas, and dropping that binding (F11 had to
-        be reclaimed for the mode toggle) should not silently remove the
-        shortcut people already know.
+        which is a panel the user opened. Then the window.
         """
         if self.canvas.is_fly:
             self.mode_toggle.click()
@@ -1757,10 +1737,8 @@ class VolumeWindow(QMainWindow):
 
         PySide6 has no removeLayout, and removeWidget on the *parent* does not
         reach widgets that live inside a nested row layout. Removing a series
-        therefore left its four widgets in the layout: the row still occupied
-        vertical space and still had a working checkbox wired to a series that
-        no longer existed. The dict said the row was gone; the window said
-        otherwise.
+        therefore leaves its four widgets in the layout: the row still occupies
+        vertical space and still has a working checkbox.
 
         Take the item out of the parent, then reparent every widget to None and
         schedule it for deletion. Reparenting is what detaches it from the row
@@ -1918,6 +1896,42 @@ class VolumeWindow(QMainWindow):
         self._sync_theme_controls()
         self._refresh_focus()
         self._sync_preset_controls()
+
+    def _rebuild_theme_combo(self):
+        """Fill the theme box from the folder, one label and tooltip per theme.
+
+        Rebuilt rather than patched, because a reload can add or remove any
+        number of themes at once. Each entry shows the theme's `label` and
+        carries its `description` as the item tooltip, so a dropped-in theme
+        explains itself in the box rather than only by name.
+        """
+        combo = self.theme_combo
+        combo.blockSignals(True)
+        combo.clear()
+        for name in theme.names():
+            meta = theme.metadata(name)
+            combo.addItem(meta["label"], name)
+            combo.setItemData(combo.count() - 1,
+                              meta["description"], Qt.ToolTipRole)
+        idx = combo.findData(theme.active_theme())
+        if idx >= 0:
+            combo.setCurrentIndex(idx)
+        combo.setToolTip(
+            "The colour theme: window chrome and scene in one palette. Drop a "
+            "matching .qss and .scene.json pair into the theme folder and press "
+            "Reload. %s." % ", ".join(theme.names()))
+        combo.blockSignals(False)
+
+    def _on_reload_themes(self):
+        """Re-scan the theme folder, rebuild the box and re-apply the theme.
+
+        Re-applying reads the active theme's files from disk, so an edited
+        stylesheet or scene takes effect here too, not only on the next launch.
+        """
+        if not theme.reload():
+            return
+        self._rebuild_theme_combo()
+        self.set_theme(theme.active_theme())
 
     def _on_theme_pick(self, _idx):
         """Switch the theme from the bar's box, repainting the scene at once."""
@@ -2222,5 +2236,6 @@ class VolumeWindow(QMainWindow):
         self._set_focus_status()
 
     def on_window_close(self):
+        """Persist the session and the series store before the window goes away."""
         self._save_series(silent=True)
 

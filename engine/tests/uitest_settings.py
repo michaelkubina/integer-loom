@@ -274,6 +274,56 @@ def run(ctx):
             all(i.get("n_max") == win.engine.n_max for i in matched)
             and not unmatched,
             "matched=%d unmatched=%d" % (len(matched), len(unmatched)))
+
+        # ---- a theme dropped into the folder is found and labelled ----------
+        # A theme is a {name}.qss plus its {name}.scene.json; the label and the
+        # tooltip come from the scene's meta block, and Reload is the one path
+        # that re-scans without a restart. The folder is swapped for a copy so
+        # nothing is written to the shipped themes, and the copy carries the
+        # real themes so re-applying the active one still resolves.
+        import json as _json
+        import shutil
+        import tempfile
+        from PySide6.QtCore import Qt
+        _hold_dir = theme.THEMES_DIR
+        _hold_active = theme.active_theme()
+        with tempfile.TemporaryDirectory(prefix="themes-") as _td:
+            _dir = Path(_td)
+            for f in _hold_dir.glob("*"):
+                shutil.copy(f, _dir / f.name)
+            (_dir / "custom.qss").write_text(
+                (_hold_dir / "dark.qss").read_text(encoding="utf-8"))
+            _custom = _json.loads(
+                (_hold_dir / "dark.scene.json").read_text(encoding="utf-8"))
+            _custom["meta"] = {"label": "Custom",
+                               "description": "A dropped-in theme.",
+                               "author": "tester", "version": "1.0"}
+            (_dir / "custom.scene.json").write_text(_json.dumps(_custom))
+            (_dir / "half.qss").write_text("QWidget {}")
+            theme.THEMES_DIR = _dir
+            try:
+                win.theme_reload_btn.click()
+                app.processEvents()
+                names = theme.names()
+                idx = win.theme_combo.findData("custom")
+                chk("a theme dropped in as a pair is found, a lone file is not",
+                    "custom" in names and "half" not in names,
+                    "names=%s" % names)
+                chk("a discovered theme shows the meta label and description",
+                    idx >= 0
+                    and win.theme_combo.itemText(idx) == "Custom"
+                    and win.theme_combo.itemData(idx, Qt.ToolTipRole)
+                    == "A dropped-in theme.",
+                    "label=%s tip=%s"
+                    % (win.theme_combo.itemText(idx) if idx >= 0 else None,
+                       win.theme_combo.itemData(idx, Qt.ToolTipRole)
+                       if idx >= 0 else None))
+            finally:
+                theme.THEMES_DIR = _hold_dir
+                theme.reload()
+                if _hold_active in theme.names():
+                    theme.set_active_theme(_hold_active)
+                win._rebuild_theme_combo()
     finally:
         # Always land back on dark + its ramp + the field we started with:
         # nothing after this suite may sit in a light skin or a switched field.

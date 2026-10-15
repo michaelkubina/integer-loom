@@ -1,4 +1,12 @@
 {
+  "meta": {
+    "label": "Light",
+    "description": "Light chrome on off-white, for bright rooms and printing.",
+    "author": "Integer Loom",
+    "version": "1.0",
+    "created": "2026-10-14",
+    "website": ""
+  },
   "view_bg": "#e9eef5",
   "axis_label": [0.15, 0.18, 0.25],
   "grid_label": [0.3, 0.35, 0.45],

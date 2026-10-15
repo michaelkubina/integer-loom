@@ -22,8 +22,32 @@ RAMP_NAMES = (
 )
 
 THEMES_DIR = Path(__file__).resolve().parents[2] / "data" / "themes"
-THEME_NAMES = ("dark", "light", "matrix", "outrun")
 DEFAULT_THEME = "dark"
+_META_KEYS = ("label", "description", "author", "version", "created", "website")
+
+
+def _discover():
+    """Theme names that have both halves on disk: a .qss and a .scene.json.
+
+    A theme *is* the pair, so a lone file is not offered: half a theme would
+    restyle the chrome and leave the scene (or the reverse) on the previous
+    skin. Sorted, so the box's order does not depend on directory order.
+    """
+    if not THEMES_DIR.is_dir():
+        return ()
+    return tuple(sorted(
+        q.stem for q in THEMES_DIR.glob("*.qss")
+        if (THEMES_DIR / (q.stem + ".scene.json")).is_file()))
+
+
+_THEME_NAMES = None
+
+
+def _ensure_themes():
+    global _THEME_NAMES
+    if _THEME_NAMES is None:
+        _THEME_NAMES = _discover()
+    return _THEME_NAMES
 
 # Chrome metrics the stylesheet cannot express, so they stay in Python.
 # UI_BUTTON_H: QSS min-height is a content-box minimum, and Qt adds the button
@@ -55,7 +79,23 @@ def set_ramp(name):
 
 
 def names():
-    return list(THEME_NAMES)
+    return list(_ensure_themes())
+
+
+def reload():
+    """Re-scan the theme folder, so a dropped-in file pair appears at once.
+
+    The scan is cached, so this is what makes a new pair visible to every caller
+    rather than only to the next lookup. Returns the names now available; if the
+    active theme's files were removed it cannot be re-read, so the active theme
+    falls back to the default.
+    """
+    global _THEME_NAMES, _ACTIVE_THEME
+    _THEME_NAMES = None
+    found = list(_ensure_themes())
+    if found and _ACTIVE_THEME not in found:
+        _ACTIVE_THEME = (DEFAULT_THEME if DEFAULT_THEME in found else found[0])
+    return found
 
 
 def active_theme():
@@ -64,7 +104,7 @@ def active_theme():
 
 def set_active_theme(name):
     global _ACTIVE_THEME
-    if name not in THEME_NAMES:
+    if name not in _ensure_themes():
         raise ValueError("unknown theme %r" % name)
     _ACTIVE_THEME = name
 
@@ -73,13 +113,42 @@ def load_qss(name):
     return (THEMES_DIR / ("%s.qss" % name)).read_text(encoding="utf-8")
 
 
-def scene_colors(name):
-    doc = json.loads(
+def scene_doc(name):
+    """The whole scene.json, meta block included -- use scene_colors for colours."""
+    return json.loads(
         (THEMES_DIR / ("%s.scene.json" % name)).read_text(encoding="utf-8"))
+
+
+def scene_colors(name):
+    """The scene colours, as tuples -- the meta block stripped."""
+    doc = scene_doc(name)
+    doc.pop("meta", None)
     return {k: tuple(v) if isinstance(v, list) else v for k, v in doc.items()}
 
 
+def metadata(name):
+    """A theme's `meta` block, with the two keys the UI shows filled in.
+
+    `label` is the theme box entry and `description` its tooltip; both fall
+    back to the name and an empty string, so a hand-written scene.json needs no
+    meta block to be usable. author, version, created and website are passed
+    through exactly as written.
+    """
+    meta = scene_doc(name).get("meta")
+    if not isinstance(meta, dict):
+        meta = {}
+    out = {k: meta[k] for k in _META_KEYS if k in meta}
+    out["label"] = str(meta.get("label") or name)
+    out["description"] = str(meta.get("description") or "")
+    return out
+
+
 def chrome_colors(name):
+    """The few chrome values read back out of the stylesheet by regex.
+
+    Only what a pixel inspector needs and the sheet cannot be asked for at
+    runtime, so a rule that moves is a line that no longer answers.
+    """
     qss = load_qss(name)
     colors = {}
 

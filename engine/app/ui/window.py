@@ -1742,8 +1742,14 @@ class VolumeWindow(QMainWindow):
 
     def _on_display_mode(self, *_):
         self.engine.set_highlight_mode(self.mode_highlight.isChecked())
+        # No re-frame here: a mode toggle changes how the points are painted,
+        # not the projection or the extents, so the frame is already right.
+        # Calling reset_view() re-fits to the unit cube, which threw away the
+        # reader's pan and zoom on the first toggle and then looked stable,
+        # because by the second the camera already sat at the reset pose. In
+        # free-fly it was worse -- that branch restores the pose captured on
+        # entering the mode, so it teleported away everything flown since.
         self._refresh_focus()
-        self.canvas.reset_view()
 
     @staticmethod
     def _destroy_row(parent, row):

@@ -166,6 +166,80 @@ def run(ctx):
                                      None if mk_col is None
                                      else round(float(mk_col[:, 3].min()), 3)))
 
+    # ---- a mode toggle changes the paint, not the frame --------------------
+    # Two things here are load-bearing, and a mutation check is what proved it.
+    #
+    # The camera is moved off the reset pose FIRST, and the check insists on
+    # it. reset_view() re-fits to the unit cube, so a toggle measured from the
+    # default pose passes whether or not it re-framed -- which is exactly the
+    # bug, seen once and then looking stable.
+    #
+    # The toggle selects the OTHER radio rather than unchecking this one. The
+    # pair is exclusive, and Qt silently refuses to uncheck the checked button:
+    # setChecked(False) leaves the group as it was and emits no toggled at all,
+    # so the handler never ran and the check passed whatever the code did.
+    def _pose(cam):
+        return (np.asarray(cam.center, dtype=np.float64).copy(),
+                float(cam.scale_factor))
+
+    def _switch_mode():
+        target = (win.mode_showhide if win.mode_highlight.isChecked()
+                  else win.mode_highlight)
+        target.setChecked(True)
+        app.processEvents()
+
+    cam = canvas.camera
+    cam.center = (0.31, 0.62, 0.93)
+    cam.scale_factor = 2.5
+    app.processEvents()
+    before = _pose(cam)
+    off_reset = (not np.allclose(np.asarray(cam.center, dtype=np.float64),
+                                 (0.5, 0.5, 0.5))
+                 and abs(float(cam.scale_factor) - 2.5) < 1e-9)
+    _switch_mode()
+    after = _pose(cam)
+    chk("switching display mode does not move the camera",
+        off_reset and np.allclose(before[0], after[0])
+        and abs(before[1] - after[1]) < 1e-9,
+        "moved-off-reset=%s before=%s after=%s"
+        % (off_reset, np.round(before[0], 3), np.round(after[0], 3)))
+
+    # The same, in free-fly, where reset_view() restores the pose captured on
+    # entering the mode rather than fitting to the cube -- so the loss is
+    # everything flown since entering, not a pan.
+    #
+    # Asserted as an OFFSET from the entry pose, not as the raw centre. A
+    # refresh nudges this camera very slightly even with nothing switched -- it
+    # is perspective and re-fits where the orthographic turntable does not -- so
+    # an exact equality would fail on behaviour that has nothing to do with the
+    # toggle. The tolerance is a quarter of the offset itself, which the
+    # observed nudge sits well inside and the teleport nowhere near.
+    win.mode_toggle.setChecked(True)
+    app.processEvents()
+    fly = canvas.fly_camera
+    fly.center = (5.0, -3.0, 2.0)
+    fly.scale_factor = 4.0
+    app.processEvents()
+    entry = np.asarray(canvas._fly_entry[1], dtype=np.float64)
+    off_before = _pose(fly)[0] - entry
+    span = float(np.linalg.norm(off_before))
+    off_reset = (not np.allclose(_pose(fly)[0], entry)
+                 and abs(float(fly.scale_factor) - 4.0) < 1e-9)
+    _switch_mode()
+    off_after = _pose(fly)[0] - entry
+    drift = float(np.linalg.norm(off_after - off_before))
+    chk("switching display mode does not teleport the free-fly camera",
+        off_reset and span > 1.0 and drift < 0.25 * span,
+        "moved-off-entry=%s offset=%.2f drift=%.2f budget=%.2f"
+        % (off_reset, span, drift, 0.25 * span))
+
+    # Leave the window as the checks below expect it: Context, Regular, and
+    # the toggle back where it started.
+    win.mode_toggle.setChecked(False)
+    app.processEvents()
+    win.mode_highlight.setChecked(True)
+    app.processEvents()
+
     # ---- a highlight naming only excluded points marks nothing ------------
     # The intersection is done in the engine, so this cannot be a rendering
     # accident: it holds whichever mode is showing.

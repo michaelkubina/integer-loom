@@ -71,11 +71,8 @@ class SidebarManager:
     def engine(self):
         """The window's engine, read live.
 
-        Caching it went stale the moment the carrier was switched:
-        rebind gives the window a new engine, and a manager still holding
-        the old one wrote to an orphan -- a series added afterwards never
-        reached the view, while the bar showed a row and a count as if it
-        had.
+        The engine is replaced on a carrier switch (rebind), so caching it
+        would write to an orphan while the bar showed a stale row and count.
         """
         return self.window.engine
 
@@ -667,6 +664,7 @@ class SidebarManager:
         return True
 
     def add_series_file(self):
+        """Pick a .txt/.csv of integers and add it as one series."""
         path, _ = QFileDialog.getOpenFileName(
             self.window, "Select series file (integer list or CSV)", "",
             "Text/CSV (*.txt *.csv);;All files (*)")
@@ -737,12 +735,14 @@ class SidebarManager:
         self.window._refresh_focus()
 
     def update_base_label(self):
+        """Rewrite the "Base: n = .. rows" line for the live carrier."""
         self.base_label.setText(
             "Base: n = %d .. %d  (%d rows)  \u00b7  series layered over it."
             % (self.engine.n_min, self.engine.n_max, len(self.engine.n))
         )
 
     def save_series(self, silent=False):
+        """Write the series store from the engine and rebuild the rows."""
         try:
             from app.data.series_store import save
             n = save(self.engine)
@@ -754,6 +754,7 @@ class SidebarManager:
                 self.series_status.setText("Save failed: %s" % exc)
 
     def load_series(self):
+        """Read the series store back into the engine and rebuild the rows."""
         try:
             from app.data.series_store import load
             before = set(self.engine.series)

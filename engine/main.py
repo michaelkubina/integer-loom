@@ -88,8 +88,7 @@ def main(argv=None):
         if restored:
             print("restored %d saved series" % restored)
     except Exception as exc:
-        # Not silent: a broken store used to look exactly like an empty one, and
-        # that is how 24 saved series became unreachable with no trace.
+        # Not silent: a broken store must not look exactly like an empty one.
         print("saved series not loaded: %s" % exc)
     app = QApplication.instance() or QApplication(sys.argv)
     win = VolumeWindow(engine, VolumeCanvas(engine),

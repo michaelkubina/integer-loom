@@ -94,10 +94,7 @@ def factor_exps(n, spf=None):
     """Sorted [(prime, exponent), ...] factorization.
 
     The sieve fast path only applies when an SPF array is supplied and actually
-    reaches n. Above that, sympy factors the number instead. This fallback used
-    to live in metrics.py, which is why a second copy of this function existed
-    under the same name in two modules; one implementation with one fallback is
-    the point.
+    reaches n; above that, sympy factors the number.
     """
     if spf is not None and n < len(spf):
         ex = []
@@ -179,14 +176,9 @@ def core_row(n, exps):
     schemas the engine uses and deliberately uses the CSV spellings
     (K_float, prime_factorization) for the two columns the carrier renames
     (K, factorization), so there is a single computation and a rename at each
-    boundary rather than two implementations that drift. It did drift: metrics.py
-    carried a copy that had lost divisor_entropy and the two
-    *_prime_factor columns, which left the carrier ragged after any add_series.
-
-    Every per-integer quantity the engine reads is computed here. The predicates
-    this used to also emit are macros or series files instead: a boolean column
-    that a default macro reproduces from surviving columns is a second answer to
-    a question the rule language already answers, and it can drift from it.
+    boundary. Boolean predicates are macros or series files rather than columns:
+    a column a default macro reproduces from surviving columns is a second
+    answer to a question the rule language already answers.
     """
     primes = [p for p, _ in exps]
     exps_v = [a for _, a in exps]
@@ -238,6 +230,7 @@ def build_row(n, spf):
 
 
 def generate(sample, spf):
+    """Every per-integer quantity, as a DataFrame keyed by column name."""
     rows = [build_row(n, spf) for n in sample]
     df = pd.DataFrame(rows, columns=COLUMNS)
     return df
@@ -246,6 +239,7 @@ def generate(sample, spf):
 # -------------------------------------------------------------- selftest ----
 
 def selftest(spf, max_n):
+    """(report, ok) over the in-code golden counts for this sieve."""
     from fractions import Fraction
 
     t0 = time.perf_counter()
@@ -271,11 +265,7 @@ def selftest(spf, max_n):
         check("sample size = %d" % EXPECTED_ROWS, len(df) == EXPECTED_ROWS,
               "(got %d)" % len(df))
 
-    # build_spf used to overwrite earlier claims, so the LAST prime to reach a
-    # composite won and the array was really a largest-prime-factor array. Every
-    # multiplicative quantity (K, phi, sigma, rad, tau) is order-independent and
-    # stayed correct, so nothing else noticed. These three are the only
-    # order-sensitive outputs, so they are what has to be pinned.
+    # The only order-sensitive outputs, so the only ones that need pinning.
     def _is_spf(n):
         p = int(spf[n])
         return p >= 2 and n % p == 0 and not any(n % q == 0
@@ -352,6 +342,7 @@ def selftest(spf, max_n):
 # ------------------------------------------------------------------ main ----
 
 def main(argv=None):
+    """CLI: build or self-check a carrier CSV."""
     ap = argparse.ArgumentParser(description="Integer Loom dataset generator")
     ap.add_argument("--out", default=str(DEFAULT_OUT), help="output CSV path")
     ap.add_argument("--max", type=int, default=MAX, help="exhaustive range end")
@@ -381,6 +372,7 @@ def main(argv=None):
 
 
 def build(out_path: Path, max_n: int) -> Path:
+    """Write the carrier CSV for n = 2..max_n; returns the path."""
     spf = build_spf(max_n)
     sample = list(range(START, max_n + 1))
     df = generate(sample, spf)

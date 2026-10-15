@@ -29,14 +29,12 @@ def _quat_from_matrix(m):
 
 
 # ---- the free-fly "up" axis -------------------------------------------------
-# One axis, declared once, because four places used to disagree about it and the
-# two cameras disagreed *with each other*: the turntable renders with vispy's
-# default up='+z', so +z -- the Omega layer axis -- is what a user sees stacked
-# upwards, while the fly camera declared up='+y' -- the K axis. Switching modes
-# therefore rolled the volume by ~81 degrees from the view the user had just
-# chosen, which is what "free-fly tilts the view axis" was. Measured: the +z
-# axis has a screen-up component of +1.00 in Regular and +0.16 in Free-Fly, and
-# +y has +0.00 and +0.86.
+# One axis, declared once: the turntable renders with vispy's default up='+z',
+# so +z -- the Omega layer axis -- is what a user sees stacked upwards, while the
+# fly camera would otherwise declare up='+y' -- the K axis. Switching modes would
+# then roll the volume by ~81 degrees from the view the user had just chosen.
+# Measured: the +z axis has a screen-up component of +1.00 in Regular and +0.16
+# in Free-Fly, and +y has +0.00 and +0.86.
 #
 # It has to be the axis the *other* mode already renders up. Any axis would be
 # defensible on its own; two would not.
@@ -53,15 +51,8 @@ def _quat_from_forward(fwd):
     """Orientation quaternion that looks along `fwd`, horizon level to FLY_UP.
 
     The one forward-to-quaternion mapping in the engine, and the reason the fly
-    look goes through it. A near-identical twin used to live here too --
-    `_quat_from_axes` -- which took the axes as explicit arguments and stacked
-    them as *columns* with no determinant guard, and did not produce the forward
-    it was given: asking for (0.819, 0.506, -0.269) came out as
-    (-0.041, -0.363, 0.931), a 118-degree error. That is the number the fly
-    look's "zero-pixel move" measured, so the whole of the harsh jumping was
-    this helper. `_quat_from_forward` rows the axes and flips `r` when the
-    determinant goes negative, and entering free-fly -- the one path that has
-    always looked right -- goes through it.
+    look goes through it. It rows the axes and flips `r` when the determinant
+    goes negative, so the forward it is given is the forward it produces.
     """
     fwd = np.asarray(fwd, dtype=float)
     fwd = fwd / np.linalg.norm(fwd)

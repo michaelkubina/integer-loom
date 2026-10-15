@@ -78,6 +78,12 @@ PICK_RADIUS_PX = 14.0
 
 
 class VolumeCanvas(SceneCanvas):
+    """Vispy canvas: depth-tested point cloud, orbit/fly cameras, hover picking.
+
+    Each visibility class is its own Markers visual so toggling one is the same
+    kind of flag flip as the one beside it, and the hover payload is identical in
+    both view modes. See UI_RULES.md sections 5-7.
+    """
     @staticmethod
     def _marker_args(coords, color_spec, size):
         """Positions, sizes and an (N, 4) face colour for one marker layer.
@@ -385,10 +391,9 @@ class VolumeCanvas(SceneCanvas):
         render as two overlapping discs, which reads as brighter rather than as
         marked, and the class colour would show through a white mark.
 
-        Replaces the old per-class visuals. The previous code kept a visual per
-        class name and let them stack, which drew every point about 2.9 times
-        over; here ids gives each focused point exactly one channel, so the
-        number of overlapping translucent copies of a point is exactly one.
+        A visual per class name would stack and draw every point about 2.9 times
+        over; ids gives each focused point exactly one channel, so the number of
+        overlapping translucent copies of a point is exactly one.
         """
         marked = np.asarray(marked, dtype=bool)
         # In Context mode the unmarked reduced set is the backdrop's alone, so
@@ -432,10 +437,8 @@ class VolumeCanvas(SceneCanvas):
             # An all-marked channel draws nothing, and that leaves an empty
             # Markers holding a one-element position buffer at size 0 -- which
             # vispy accepts at set_data and then rejects at draw with
-            # GL_INVALID_VALUE. It used to be unreachable: a channel was only
-            # ever empty when the whole carrier was unfocused, and that case is
-            # settled before we get here. So the layer is hidden and its buffer
-            # emptied, rather than merely told to draw nothing.
+            # GL_INVALID_VALUE. So the layer is hidden and its buffer emptied,
+            # rather than merely told to draw nothing.
             mk.visible = len(rows) > 0
             if not len(rows):
                 self._set_markers(mk, _NONE_POS, _NONE_SIZE, _NONE_COLOR)
@@ -514,6 +517,7 @@ class VolumeCanvas(SceneCanvas):
         self.refresh(rule_text)
 
     def refresh(self, rule_text="", point_size=None):
+        """Repaint for a new rule or point size."""
         self.engine.set_rule_text(rule_text)
         if point_size:
             self.point_size = point_size
@@ -606,14 +610,10 @@ class VolumeCanvas(SceneCanvas):
         # channel, no colour of its own, and no readout -- hovering it would put
         # an inspector full of numbers in front of a dot the user never selected,
         # which argues for the selection they did make. So a backdrop point is
-        # visible and inert, and this is a decision rather than an oversight: the
-        # earlier comment here claimed "everything on screen is the focus", which
-        # is false in Highlight mode and would have invited the next reader to
-        # "fix" it.
+        # visible and inert, and this is a decision rather than an oversight.
         #
         # It also means there is no second pickable set to keep in step with the
-        # drawn one, which is what used to make a point hoverable in one mode and
-        # not the other.
+        # drawn one.
         self._pickable = focus
         self.channel_keys = tuple(key for key, _ in descs)
         self._snapshot = (npos, focus)
@@ -755,10 +755,8 @@ class VolumeCanvas(SceneCanvas):
         it turns a pick into a vector subtract over an array already in memory:
         0.63 ms and 6.55 ms respectively.
 
-        The old code also subsampled to 250,000 rows (stride 4 at 1M), so three
-        rows in four were not pick candidates at all while being drawn. There is
-        no cap here: the projection is paid once per camera change, and dropping
-        points that are on screen is worse than any cost it could save.
+        There is no cap here: the projection is paid once per camera change, and
+        dropping points that are on screen is worse than any cost it could save.
         """
         sig = self._camera_signature()
         cache = self._pick_cache
@@ -773,9 +771,8 @@ class VolumeCanvas(SceneCanvas):
         if ndc is None or not len(ndc):
             return np.empty(0, dtype=np.int64), np.empty(0), np.empty(0)
         # A point behind the camera, or one whose w is 0, projects to a non-finite
-        # NDC and would otherwise land at a made-up pixel. The old code filtered
-        # these out too -- after projecting everything, so the count of pickable
-        # rows stays honest.
+        # NDC and would otherwise land at a made-up pixel. Filtered after
+        # projecting, so the count of pickable rows stays honest.
         keep = np.isfinite(ndc).all(axis=1)
         w, h = self.size
         rows = rows[keep]
@@ -846,6 +843,7 @@ class VolumeCanvas(SceneCanvas):
 
 
     def update_hover(self, event):
+        """Repoint the inspector at the pick under the cursor."""
         # No picking while a button is down. Two reasons, and the second is the
         # one that matters: during a drag the camera is moving, so the cached
         # projection is invalidated on every mouse-move and each pick would pay
@@ -911,15 +909,10 @@ class VolumeCanvas(SceneCanvas):
         M1 and M2 together are a lossy projection -- they do not determine
         F(n) -- so the fibre is shown first and the whole of it, not a summary.
 
-        This is deliberately mode-independent. It used to branch: the intrinsic
-        view got the fibre and the moments, every other view a cheaper form
-        whose y carried an omega offset instead. That was wrong twice over. The
-        moment lines describe the *point*, not the projection, and both
-        surviving views are on M1 in x -- the separation view's x is the same
-        ln n as M1 -- so "no axis is a moment" was never true of anything
-        but the moment it was branching away from. And a readout that changes
-        with the view mode is a readout the reader has to re-learn: the same
-        n, in a different format, depending on a control. The `factorization`
+        This is deliberately mode-independent: the moment lines describe the
+        *point*, not the projection, and both views are on M1 in x -- the
+        separation view's x is the same ln n as M1. A readout that changes with the
+        view mode is a readout the reader has to re-learn. The `factorization`
         key is kept because it is the dataset's own stored string and is useful
         when debugging, but the renderer shows the fibre and not this, so the
         factors appear exactly once.
@@ -975,6 +968,7 @@ class VolumeCanvas(SceneCanvas):
         return out
 
     def turntable_forward(self):
+        """The turntable camera's forward direction in scene coordinates."""
         az, ev = self.turntable.azimuth, self.turntable.elevation
         az, ev = np.radians(az), np.radians(ev)
         return np.array(
@@ -1004,6 +998,7 @@ class VolumeCanvas(SceneCanvas):
         self._aim_fly(fwd)
 
     def set_fly_mode(self, enabled):
+        """Enter or leave Free-Fly mode; a repeat call is a no-op."""
         enabled = bool(enabled)
         if enabled == self.is_fly:
             return
@@ -1024,6 +1019,7 @@ class VolumeCanvas(SceneCanvas):
         self.update()
 
     def aim_fly(self, az, elev):
+        """Point the fly camera at azimuth/elevation, in degrees."""
         if not self.is_fly:
             return
         az, ev = np.radians(az), np.radians(elev)
@@ -1034,6 +1030,7 @@ class VolumeCanvas(SceneCanvas):
         self.update()
 
     def reset_view(self, limits=None):
+        """Re-fit the camera to the frame, or to the fly entry's saved pose."""
         if self.is_fly and self._fly_entry is not None:
             fwd, pos, scale = self._fly_entry
             cam = self.fly_camera

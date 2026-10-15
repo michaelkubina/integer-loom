@@ -34,12 +34,10 @@ def save(engine):
     The manifest is rewritten wholesale with only the live series, so it is the
     only thing load() follows.
 
-    It used to also delete every .txt the new manifest did not name, on the
-    reasoning that an unnamed file is unreachable. That is true of files this
-    function wrote and false of every other file in the folder: the folder is
-    somewhere a user drops a set of integers to try it, and the next save
-    deleted it. A save silently destroying a file the user put there is not a
-    defensible default, so ownership is now explicit -- the manifest records
+    It no longer deletes every .txt the new manifest does not name: an unnamed
+    file is unreachable, but the folder is also somewhere a user drops a set of
+    integers to try it, and a save silently destroying a file the user put there
+    is not a defensible default. Ownership is explicit -- the manifest records
     which files it wrote, and only those are ever removed. A side-placed file is
     read by the catalog, loadable, and left alone.
     """
@@ -159,11 +157,8 @@ def read_integers(path):
 def load(engine):
     """Load saved series into the engine. Returns count of series restored.
 
-    Reports rather than swallows. It used to `return 0` on a malformed manifest
-    and `continue` on a per-series failure, both silently, so a corrupt store
-    looked exactly like an empty one -- which is how 24 saved series became
-    unreachable with nothing to say so. A missing store is still a normal "no
-    saved series"; a broken one raises.
+    Reports rather than swallows. A missing store is still a normal "no saved
+    series"; a broken one raises.
     """
     mf = SERIES_DIR / MANIFEST
     if not mf.exists():

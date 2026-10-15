@@ -4,12 +4,9 @@ Loads spectral_geometry_dataset.csv and maps the real schema onto the engine's
 expected columns. It invents nothing: the axes are the fields the file carries,
 M1 and M2 are columns rather than a computed view, and the factorization is
 deserialised exactly once at load into the CSR (offsets, primes, exps) the
-fibre machinery reads -- the engine no longer re-parses strings.
-
-The spatial axes the engine used to synthesise here (X = n or log(n), Y = K,
-Z = Omega, log_n, n_rows) are gone with the schema change: M1 = ln n is a
-column, Omega is read under its own name, and the view axes come from the
-carrier's fields.
+fibre machinery reads -- the engine no longer re-parses strings. The spatial
+axes are the carrier's fields: M1 = ln n is a column and Omega is read under
+its own name.
 """
 
 from __future__ import annotations
@@ -34,6 +31,7 @@ COLUMN_ALIASES = {
 
 
 class CarrierError(RuntimeError):
+    """A required carrier column or shape is missing; raised by probe()."""
     pass
 
 
@@ -143,8 +141,7 @@ def load_carrier(path=None, size=None):
     Returns a dict with the EXPECTED fields as numpy arrays (factorization as
     a list of str), plus the factorization CSR under ``factorization_csr`` for
     the engine's fibre cache. The maximum n is read from the data itself,
-    never guessed from the filename, and every fallback is gone: the required
-    columns are required.
+    never guessed from the filename; the required columns are required.
 
     With no `path`, the carrier of `size` (or the settings' carrier_size) is
     used, generated on demand if it is not on disk.
@@ -331,6 +328,7 @@ def list_carriers(directory=None):
 
 
 class DatasetError(RuntimeError):
+    """A dataset is unusable (no n column, unmapped header, non-integer value)."""
     pass
 
 

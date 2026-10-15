@@ -23,6 +23,7 @@ def _ensure_dir():
 
 
 def load_settings() -> dict:
+    """The stored settings, or defaults when there is no readable file."""
     try:
         if SETTINGS_PATH.exists():
             with SETTINGS_PATH.open("r", encoding="utf-8") as f:
@@ -75,11 +76,9 @@ def save_settings(settings: dict) -> None:
     """Write settings, or raise PersistError.
 
     Reading falls back to defaults on a corrupt file, because a user who never
-    saved anything must still get a working app. Writing used to do the same,
-    which meant a failed write was indistinguishable from a successful one:
-    the field appeared in the UI and the status bar said "persisted" while
-    nothing had reached the disk. A caller that cannot afford to lose the
-    write must be able to see that it did not happen.
+    saved anything must still get a working app. A failed write is not allowed to
+    look like a successful one, so a caller that cannot afford to lose the write
+    can see that it did not happen.
     """
     try:
         _ensure_dir()

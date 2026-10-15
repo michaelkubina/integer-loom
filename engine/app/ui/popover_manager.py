@@ -102,6 +102,7 @@ class PopoverManager:
         self._rule_export_index = 0
 
     def make_popover(self, host, parent, above=False):
+        """Build one popover bound to `host`; `above` opens it upward."""
         pop = Popover(host, parent, above=above)
         self._popovers.append(pop)
         return pop
@@ -128,12 +129,14 @@ class PopoverManager:
         return pop
 
     def toggle(self, pop):
+        """Show `pop`, or hide it when it is the one already open."""
         if self._open_popover is pop:
             self.close()
         else:
             self.show(pop)
 
     def show(self, pop):
+        """Show `pop` above or below its trigger, inside the window."""
         if self._open_popover is not None and self._open_popover is not pop:
             self.close()
         if pop is getattr(self.window, "_macros_pop", None):
@@ -145,6 +148,7 @@ class PopoverManager:
         self._open_popover = pop
 
     def close(self):
+        """Close the open popover, if any."""
         if self._open_popover is None:
             return
         self._open_popover.hide()

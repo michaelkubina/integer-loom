@@ -63,22 +63,13 @@ def _is_same_name(a, b):
     """True when two names are the same object once whitespace is stripped."""
     return str(a).strip() == str(b).strip()
 
-# The 15 arithmetic classes are gone. They were checkboxes, not a selection: a
-# point is in 2.9 of them on average, so unticking one usually left its points
-# selected by another, and what it changed reliably was their colour.
-#
-# The eight anyone reached for are default macros (engine/data/macros/macros.json), as
-# call syntax, and each one was checked against the class it stood in for on the
-# 100k carrier. The other seven became series files in engine/series: they are
-# sparse, so a column of mostly-false booleans is mostly carrier weight, and
-# `in_series('carmichael')` is the same filter with 43 members instead of 999999.
-# They are deliberately not in the manifest, so they load from the Series popover
-# rather than being folded into every carrier.
-#
-# What is lost, and was never worth keeping: the `class_` rule identifiers and
-# the per-class colour table. `class_Primes` said `is_prime` in a longer form,
-# and a colour per class was invisible anyway -- the Omega ramp is the scheme in
-# both presets, so a class channel was drawn in the ramp colour regardless.
+# The eight class filters anyone reached for are default macros, as call syntax
+# (engine/data/macros/macros.json); each is checked against the class it stands
+# in for on the 100k carrier. The other seven are series files in engine/series:
+# they are sparse, so a column of mostly-false booleans is mostly carrier weight,
+# and `in_series('carmichael')` is the same filter with 43 members instead of
+# 999999. They are deliberately not in the manifest, so they load from the Series
+# popover rather than being folded into every carrier.
 
 RULE_NAMESPACE = {
     "__builtins__": {
@@ -138,9 +129,9 @@ PRESETS = [
 NEUTRAL_AXIS_KEY = "\u00b7 0"
 
 
-# "extension" is the name the first version of this had; accepted on load so a
-# store written by that version still opens, and folded onto "anywhere", which
-# is the same question under a name that sits next to its two siblings.
+# "extension" is what an older store wrote; accepted on load and folded onto
+# "anywhere", which is the same question under a name that sits next to its two
+# siblings.
 FIBRE_MODE_ALIASES = {"extension": "anywhere"}
 
 
@@ -149,6 +140,12 @@ FIBRE_WILDCARD_MODES = {"starts", "ends", "contains"}
 
 
 class FilterEngine:
+    """The engine: carrier columns, five registries, the rule language.
+
+    One object holds the carrier and every user-owned set beside it -- series,
+    datasets, computed fields, macros and view presets -- and answers the three
+    masks the canvas draws from (focus, highlight, channels).
+    """
     def __init__(self, data):
         self.data = data
         self.n = data["n"]
@@ -196,12 +193,7 @@ class FilterEngine:
         # The sparse truth: {field: (n_values, raw_values)} as the file gave
         # them. The dense masked column is DERIVED from this and the carrier's n,
         # never the other way round, so every carrier change re-derives it by
-        # lookup and cannot leave a column at the old length. That failure is not
-        # hypothetical: appending rows used to loop over the keys metrics_for
-        # returned, so a column added by hand kept 99,999 rows while n grew to
-        # 100,001, and every rule naming it then compared mismatched arrays and
-        # answered None -- which reads as "invalid rule" rather than as a broken
-        # column.
+        # lookup and cannot leave a column at a stale length.
         self.datasets = {}
         # Computed fields: {name: float array over the carrier}, each derived
         # from an expression the user wrote. Unlike a dataset they are not a
@@ -270,10 +262,8 @@ class FilterEngine:
     def _persist_computed_fields(self):
         """Write the computed fields out, or let the failure reach the caller.
 
-        This used to swallow the error, so a field could be shown as saved and
-        "persisted" while the file said otherwise. Registering is in-memory
-        state and stays intact either way; only the write failed, and whoever
-        asked for the field is the one who can report that.
+        Registering is in-memory state and stays intact either way; only the write
+        failed, and whoever asked for the field is the one who can report that.
         """
         from app.data import settings_store
         s = settings_store.load_settings()
@@ -323,14 +313,15 @@ class FilterEngine:
         return True
 
     def computed_field_names(self):
+        """The computed field names, sorted."""
         return sorted(self.computed_fields)
 
     def _normalise_series(self, name, values):
         name = str(name).strip()
         if not name:
             raise ValueError("series name required")
-        # A fractional 2.7 used to become 2 -- silently selecting an integer
-        # the user never named, which is exactly what a series must not invent.
+        # A fractional value is not silently floored to an integer the user never
+        # named.
         ints = []
         for v in values:
             i = int(v)
@@ -374,10 +365,8 @@ class FilterEngine:
         when carrier bounds change. Only integers within the current carrier
         bounds [n_min, n_max] become the active series selection.
 
-        Refuses a name already in use. It used to overwrite, which meant
-        "Add series" on an existing name quietly destroyed that series and
-        reported success. Carry a series across a carrier switch is
-        `carry_series`, which is a different operation and does not collide.
+        Refuses a name already in use. `carry_series` carries a series across a
+        carrier switch, which is a different operation and does not collide.
         """
         name, ints = self._normalise_series(name, values)
         if _collides(name, self.series_raw):
@@ -437,6 +426,7 @@ class FilterEngine:
         return True
 
     def series_mask(self, name=None):
+        """Boolean mask over the carrier naming the series `name` (all False if absent)."""
         if name not in self.series:
             return np.zeros(len(self.n), dtype=bool)
         return np.isin(self.n, self.series[name])
@@ -494,6 +484,7 @@ class FilterEngine:
         return False
 
     def dataset_names(self):
+        """The dataset names, sorted."""
         return sorted(self.datasets)
 
     def _realign_dataset_columns(self):
@@ -525,9 +516,11 @@ class FilterEngine:
         self._bump_rule_epoch()
 
     def set_highlight_mode(self, on):
+        """Turn Focus/Context mode on or off."""
         self.highlight_mode = bool(on)
 
     def set_rule_text(self, text):
+        """Set the rule text, stripped; empty clears it."""
         self.rule_text = (text or "").strip()
 
     def split_rule_text(self):
@@ -627,22 +620,18 @@ class FilterEngine:
         return RESERVED_RULE_NAMES | set(self.rule_namespace())
 
     def macro_is_default(self, name):
+        """True when `name` is a built-in macro."""
         return self.macro_kind.get(name) == macro_store.DEFAULT
 
     def unknown_calls(self, body):
         """Call names in `body` that are neither a macro nor a rule function.
 
-        Returns them sorted, so a rejection can name them. Two things this
-        catches that nothing else did:
-
-        - a typo, `primee()`. It registered fine and then evaluated to None,
-          with the status line saying only "invalid rule" -- indistinguishable
-          from the macro being wrong.
-        - a chain, `semiprime() and n > 5`. Chaining is refused, and a body
-          that chains is a rule that silently matches nothing.
-
-        A body may not call a macro, so the answer is computed against the
-        namespace's own callables. Both cases are one `ast.walk`.
+        Returns them sorted, so a rejection can name them: a typo, `primee()`,
+        otherwise evaluates to None under the single "invalid rule" status, and
+        a chain, `semiprime() and n > 5`, which is refused because a body that
+        chains silently matches nothing. A body may not call a macro, so the
+        answer is computed against the namespace's own callables, and both cases
+        are one `ast.walk`.
         """
         try:
             tree = ast.parse((body or "").strip(), mode="eval")
@@ -677,7 +666,7 @@ class FilterEngine:
                 "your own under another name, e.g. my_%s()." % (name, name))
         # Re-using the exact same name is an edit, which is how the macro
         # manager saves a change. A name differing only by case is a different
-        # name that would sit beside the old one, so it is refused.
+        # name, so it is refused.
         _hit = _collision_with(name, self.macros)
         if _hit is not None and not _is_same_name(name, _hit):
             raise ValueError(
@@ -711,6 +700,7 @@ class FilterEngine:
         return False
 
     def macro_names(self):
+        """The macro names, sorted."""
         return sorted(self.macros)
 
     def macro_body(self, name):
@@ -737,12 +727,8 @@ class FilterEngine:
         """The entire filter state as one evaluable boolean expression.
 
         The rule field and the named sets, and nothing else. There is no second
-        control that filters, which is what this method used to have to reconcile:
-        the classes, the level pickers and the divisibility spin boxes were each
-        fragments of this expression, and every one of them was expressible here
-        already (``Omega == 2``, ``n % 4 in (1, 3)``, ``in_series('carmichael')``,
-        ``in_series('giuga')``). Six controls for one expression was duplication,
-        not convenience.
+        control that filters, so a rule that asks for nothing asks for no
+        narrowing.
 
         Two kinds of term, and the split is forced rather than stylistic:
 
@@ -756,15 +742,6 @@ class FilterEngine:
         None here means "no query", which is not the same as "a query that
         matched nothing" and is not an error; focus_mask() turns it into the
         whole carrier.
-
-        This was decided, not inherited. While the 15 class checkboxes existed,
-        an empty rule still showed the whole carrier -- the union of all 15
-        ticked classes is every n -- so "empty means everything" was what the
-        window actually did, and it was only half true: unticking a class was a
-        removal, and removing everything gave `isin(n, ())`. With one rule field
-        there is no tick state left to remove, so a rule that asks for nothing
-        asks for no narrowing. An empty selection is still reachable, by typing
-        a rule that matches nothing.
         """
         point = []
         for name in self.series:
@@ -961,19 +938,16 @@ class FilterEngine:
         """Count, and the min/median/max/mean of each coordinate, over a selection.
 
         The question a scatter tool exists to answer, asked of the thing just
-        selected: not how many, but where they sit. It was unavailable -- the
-        status line said "-> N points" and nothing else, so the shape of a
-        selection could only be learned one hover at a time.
+        selected: not how many, but where they sit.
 
         The coordinates are the *current preset's* axes, so the numbers are the
         ones on screen. The colour count is included because it is what a reader
         uses to see structure, and after a colour switch it is the one that is
         not on an axis.
 
-        Median first, mean beside it and never instead of it: every coordinate
-        here is either heavily skewed (Omega) or has a mass at one end (K is
-        exactly 0 for every prime), so on a skewed set the two disagree and
-        which one you want depends on the question.
+        Median first, mean beside it and never instead of it: every coordinate is
+        either heavily skewed (Omega) or has a mass at one end (K is exactly 0
+        for every prime), so on a skewed set the two disagree.
 
         This is deliberately *not* part of the rule language. An aggregate over
         the focus cannot be a term in the expression that defines the focus --
@@ -981,9 +955,8 @@ class FilterEngine:
         without being inside it. The caller computes it once per focus change,
         not per mouse-move.
 
-        None when focus_mask() is None, i.e. the rule does not parse: there is
-        no selection to summarise, and a count of 0 with the carrier's own
-        medians beside it would be two claims that contradict each other.
+        None when focus_mask() is None (the rule does not parse): a count of 0
+        beside the carrier's own medians would be two contradicting claims.
         """
         sel = self.focus_mask() if mask is None else np.asarray(mask)
         if sel is None:
@@ -1052,6 +1025,7 @@ class FilterEngine:
         return ns
 
     def evaluate_rule(self, text):
+        """The rule `text` as a boolean mask over the carrier; empty text matches nothing."""
         import ast
 
         text = (text or "").strip()
@@ -1078,9 +1052,8 @@ class FilterEngine:
                 mask = (arr != 0).astype(bool)
             else:
                 return None
-            # Shaping lives inside the try: a result of the wrong shape (a
-            # column of columns, a ragged list) used to raise out of here,
-            # past the callers that only expect None or a mask.
+            # Shaping lives inside the try: callers expect None or a mask, and a
+            # result of the wrong shape must not escape.
             mask = np.broadcast_to(mask, (len(self.n),)).copy()
         except Exception:
             return None
@@ -1422,9 +1395,8 @@ class FilterEngine:
     def fibre_match(self, pattern, mode="contains"):
         """Rows whose factorisation matches a pattern, read straight off the CSR.
 
-        The four modes (contains, starts, ends, ray) are the ones from the
-        former set_fibre, asked of the CSR instead of through a named set, so
-        the rule language can reach the same question one-shot:
+        The four modes (contains, starts, ends, ray) are the ones the rule
+        language reaches one-shot straight off the CSR:
         ``fibre('2^2 3^2', 'starts')``.
         ``x`` is a wildcard for either side of a token (``x^2`` is any prime
         at exponent 2, ``2^x`` is the prime 2 with any exponent). ``ray`` needs
@@ -1519,6 +1491,7 @@ class FilterEngine:
         return np.asarray(self.data[key], dtype=np.float64)
 
     def set_preset(self, idx):
+        """Switch to preset `idx`, clamped; refused if its axes are not all present."""
         idx = int(idx)
         idx = max(0, min(len(self._presets) - 1, idx))
         # A preset whose axes are not all present cannot be plotted -- a saved
@@ -1534,4 +1507,5 @@ class FilterEngine:
         self.axis_overrides = [None, None, None]
 
     def coordinates(self):
+        """The (N, 3) point cloud in the active preset's axes."""
         return np.column_stack([self.axis_column(c) for c in self.axis_keys()])

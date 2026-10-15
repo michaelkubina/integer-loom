@@ -235,14 +235,18 @@ class FilterEngine:
             self._presets.append((tuple(entry["axes"]), tuple(entry["labels"]), opts))
 
     def _persist_computed_fields(self):
-        try:
-            from app.data import settings_store
-            s = settings_store.load_settings()
-            s["computed_fields"] = [{"name": n, "expr": e}
-                                    for n, e in sorted(self.computed_exprs.items())]
-            settings_store.save_settings(s)
-        except Exception:
-            pass
+        """Write the computed fields out, or let the failure reach the caller.
+
+        This used to swallow the error, so a field could be shown as saved and
+        "persisted" while the file said otherwise. Registering is in-memory
+        state and stays intact either way; only the write failed, and whoever
+        asked for the field is the one who can report that.
+        """
+        from app.data import settings_store
+        s = settings_store.load_settings()
+        s["computed_fields"] = [{"name": n, "expr": e}
+                                for n, e in sorted(self.computed_exprs.items())]
+        settings_store.save_settings(s)
 
     def register_computed(self, name, expr, persist=True):
         """Add a computed field from an expression, and return its values.
@@ -1204,13 +1208,10 @@ class FilterEngine:
         self._presets.append((tuple(entry["axes"]), tuple(entry["labels"]),
                               {"name": name, "custom": True}))
         if persist:
-            try:
-                from app.data import settings_store
-                s = settings_store.load_settings()
-                s["presets"] = [p for p in s.get("presets", [])] + [entry]
-                settings_store.save_settings(s)
-            except Exception:
-                pass
+            from app.data import settings_store
+            s = settings_store.load_settings()
+            s["presets"] = [p for p in s.get("presets", [])] + [entry]
+            settings_store.save_settings(s)
 
     def custom_preset_index(self, name):
         """Index of the custom preset called `name`, or None if there is none.
@@ -1244,14 +1245,11 @@ class FilterEngine:
         removed = self._presets[idx][2].get("name")
         self._presets.pop(idx)
         if persist:
-            try:
-                from app.data import settings_store
-                s = settings_store.load_settings()
-                s["presets"] = [p for p in s.get("presets", [])
-                                if p.get("name") != removed]
-                settings_store.save_settings(s)
-            except Exception:
-                pass
+            from app.data import settings_store
+            s = settings_store.load_settings()
+            s["presets"] = [p for p in s.get("presets", [])
+                            if p.get("name") != removed]
+            settings_store.save_settings(s)
         if self.preset_idx >= len(self._presets):
             self.set_preset(0)
         return True

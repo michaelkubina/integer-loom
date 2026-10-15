@@ -61,11 +61,30 @@ def load_settings() -> dict:
     return DEFAULTS.copy()
 
 
+class PersistError(RuntimeError):
+    """A write that did not reach the disk.
+
+    One type for the whole zoo -- PermissionError, IsADirectoryError, a full
+    disk -- so a caller can tell "this did not save" apart from "this was
+    refused", and report the difference, instead of catching OSError and
+    guessing which of the two it got.
+    """
+
+
 def save_settings(settings: dict) -> None:
+    """Write settings, or raise PersistError.
+
+    Reading falls back to defaults on a corrupt file, because a user who never
+    saved anything must still get a working app. Writing used to do the same,
+    which meant a failed write was indistinguishable from a successful one:
+    the field appeared in the UI and the status bar said "persisted" while
+    nothing had reached the disk. A caller that cannot afford to lose the
+    write must be able to see that it did not happen.
+    """
     try:
         _ensure_dir()
         with SETTINGS_PATH.open("w", encoding="utf-8") as f:
             json.dump(settings, f, indent=2)
             f.write("\n")
-    except Exception:
-        pass
+    except Exception as exc:
+        raise PersistError("%s: %s" % (SETTINGS_PATH.name, exc)) from exc

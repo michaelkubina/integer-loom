@@ -1996,6 +1996,15 @@ class VolumeWindow(QMainWindow):
         except ValueError as exc:
             QMessageBox.warning(self, "Save view preset", str(exc))
             return
+        except Exception as exc:
+            # The preset exists in this session; settings.json is what failed.
+            QMessageBox.warning(
+                self, "Save view preset",
+                "Saved for this session only, NOT written to settings.json:\n\n%s"
+                % exc)
+            self._sync_preset_controls()
+            self._refresh_focus()
+            return
         # Make the saved preset the active one so Forget targets it.
         for i in range(self.engine.preset_count()):
             if self.engine.preset_name(i) == name:
@@ -2015,7 +2024,17 @@ class VolumeWindow(QMainWindow):
         # By name, not by position: the picker shows names, and the engine
         # reorders as presets come and go, so the index held when the dropdown
         # was drawn is not necessarily the one clicked.
-        self.engine.remove_custom_preset(name)
+        try:
+            self.engine.remove_custom_preset(name)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Forget view preset", str(exc))
+            return
+        except Exception as exc:
+            # Removed from this session; settings.json is what failed to write.
+            QMessageBox.warning(
+                self, "Forget view preset",
+                "Dropped for this session only. settings.json still lists it:\n\n%s"
+                % exc)
         self._sync_preset_controls()
         self._refresh_focus()
         self.canvas.reset_view()

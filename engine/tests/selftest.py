@@ -1892,6 +1892,28 @@ def run(engine, data):
        _present == {"series": True, "computed": True, "preset": True},
        str(_present))
 
+    # The store itself has to raise, not just the UI that calls it. Rigs the
+    # real path as a directory so the write genuinely fails: patching the
+    # function out would prove only that the UI copes, which it does whether or
+    # not the store tells the truth.
+    from app.data import settings_store as _ss
+    import tempfile as _tf
+    from pathlib import Path as _Path
+    _ss_real = _ss.SETTINGS_PATH
+    _ss.SETTINGS_PATH = _Path(_tf.mkdtemp(prefix="ss-")) / "settings.json"
+    _ss.SETTINGS_PATH.mkdir()          # a directory cannot be opened for writing
+    try:
+        _ss.save_settings({"carrier_size": 100})
+        _write_failed = "NO -- it returned normally"
+    except _ss.PersistError as _exc:
+        _write_failed = "PersistError: %s" % _exc
+    except Exception as _exc:
+        _write_failed = "raised the wrong type: %s" % type(_exc).__name__
+    finally:
+        _ss.SETTINGS_PATH = _ss_real
+    ck("a settings write that cannot land raises PersistError, not silence",
+       _write_failed.startswith("PersistError"), _write_failed)
+
     # A canonical column and a macro may not be shadowed. A SERIES may be: that
     # overlap is the point of the three shapes, and it is already asserted above
     # for delta. Two datasets offering the same field is a different case

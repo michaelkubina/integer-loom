@@ -211,6 +211,40 @@ def run(ctx):
             win.colour_combo.findData("probe_sum") < 0,
             "fields=%s" % sorted(win.engine.computed_field_names()))
 
+        # ---- a write that fails is a write that failed -------------------
+        # save_settings used to swallow the error, so the status bar said
+        # "persisted" for a field that had never reached the disk and would be
+        # gone on the next launch. With the store rigged to fail, the UI has to
+        # say so -- and it still has to leave the field usable this session,
+        # because that part did succeed.
+        _real_save = _settings_store.save_settings
+
+        def _boom(_s):
+            raise _settings_store.PersistError("disk is full (rigged)")
+
+        _settings_store.save_settings = _boom
+        try:
+            win.sidebar.field_name.setText("probe_unsaved")
+            win.sidebar.field_expr.setText("M1 + K")
+            win.sidebar._add_computed_field()
+            app.processEvents()
+            _status = win.sidebar.dat_status.text()
+            chk("a failed write is reported, not called 'persisted'",
+                "persisted" not in _status and "NOT saved" in _status,
+                "status=%r" % _status)
+            chk("a field whose write failed still works this session",
+                "probe_unsaved" in win.engine.computed_fields,
+                "fields=%s" % sorted(win.engine.computed_field_names()))
+        finally:
+            _settings_store.save_settings = _real_save
+            # persist=False, and the file was already put back by the block
+            # above, so this leaves nothing behind either way.
+            win.engine.remove_computed("probe_unsaved", persist=False)
+            win.sidebar.field_name.setText("")
+            win.sidebar.field_expr.setText("")
+            win.sidebar.refresh_computed_rows()
+        win._sync_field_combos()
+
         # ---- materialising: a formula becomes a dataset file ---------------
         import shutil
         import tempfile

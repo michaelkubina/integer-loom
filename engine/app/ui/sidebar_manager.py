@@ -318,12 +318,19 @@ class SidebarManager:
 
     def _remove_computed_field(self, name):
         """Drop a computed field and everything that referenced it."""
-        if not self.engine.remove_computed(name):
-            self.dat_status.setText("no computed field named %r." % name)
-            return False
+        from app.data.settings_store import PersistError
+        try:
+            if not self.engine.remove_computed(name):
+                self.dat_status.setText("no computed field named %r." % name)
+                return False
+            note = " It is gone from settings.json."
+        except PersistError:
+            # The field is gone from the engine either way; only the write
+            # failed, and it will be back on the next launch unless told.
+            note = (" It is gone from this session only -- settings.json "
+                    "still lists it.")
         self.refresh_computed_rows()
-        self.dat_status.setText(
-            "field %r dropped; it is gone from settings.json." % name)
+        self.dat_status.setText("field %r dropped.%s" % (name, note))
         self.window._sync_field_combos()
         self.window._sync_preset_controls()
         self.window._refresh_focus()
@@ -334,8 +341,19 @@ class SidebarManager:
         expr = self.field_expr.text().strip()
         try:
             self.engine.register_computed(name, expr)
-        except Exception as exc:
+        except ValueError as exc:
+            # Refused: nothing was added.
             self.dat_status.setText(str(exc))
+            return
+        except Exception as exc:
+            # Added in memory; the write to settings.json is what failed.
+            self.refresh_computed_rows()
+            self.dat_status.setText(
+                "field %r added to this session only, NOT saved: %s"
+                % (name, exc))
+            self.window._sync_field_combos()
+            self.window._sync_preset_controls()
+            self.window._refresh_focus()
             return
         self.refresh_computed_rows()
         self.dat_status.setText("field %r added (computed, persisted)." % name)
@@ -542,7 +560,16 @@ class SidebarManager:
         size = int(size)
         s = settings_store.load_settings()
         s["carrier_size"] = size
-        settings_store.save_settings(s)
+        try:
+            settings_store.save_settings(s)
+            remembered = True
+        except Exception as exc:
+            # Generating the carrier is worth doing regardless -- only the
+            # "which size next launch" memory is lost, and it is worth saying.
+            remembered = False
+            self.car_status.setText(
+                "n<=%d will be used now, but settings.json could not be "
+                "written (%s), so the size is not remembered." % (size, exc))
         target = carrier_path_for_size(size)
         if not target.exists():
             self.car_status.setText("Generating carrier n<=%d ..." % size)
@@ -555,7 +582,11 @@ class SidebarManager:
                 return False
             finally:
                 self._set_busy(False)
-        return self._load_carrier(str(target))
+        ok = self._load_carrier(str(target))
+        if ok and not remembered:
+            self.car_status.setText(
+                "Carrier n<=%d loaded, but its size was not saved." % size)
+        return ok
 
     def _set_busy(self, on):
         """A visible, non-blocking busy state for a load that takes seconds."""

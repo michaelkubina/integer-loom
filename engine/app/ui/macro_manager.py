@@ -24,10 +24,14 @@ class MacroManager:
 
     def __init__(self, window):
         self.window = window
-        self.engine = window.engine
         self._mac_layout = None
         self._mac_rows = {}
         self.macro_insert_combo = None
+
+    @property
+    def engine(self):
+        """The window's engine, read live -- see SidebarManager.engine.        """
+        return self.window.engine
 
     def on_store_macro(self):
         """Keep the rule in the field as a named filter, usable at once.

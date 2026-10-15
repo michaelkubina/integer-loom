@@ -37,7 +37,6 @@ class SidebarManager:
 
     def __init__(self, window):
         self.window = window
-        self.engine = window.engine
 
         # Series section
         self.catalog_rows = {}
@@ -49,6 +48,10 @@ class SidebarManager:
         self.series_text = None
         self.series_name = None
         self.base_label = None
+
+        # Computed fields
+        self.field_rows = {}
+        self.field_dyn = None
 
         # Datasets section
         self.dat_rows = {}
@@ -63,6 +66,18 @@ class SidebarManager:
         self.car_current = None
         self._loading = False
         self._busy_label = None
+
+    @property
+    def engine(self):
+        """The window's engine, read live.
+
+        Caching it went stale the moment the carrier was switched:
+        rebind gives the window a new engine, and a manager still holding
+        the old one wrote to an orphan -- a series added afterwards never
+        reached the view, while the bar showed a row and a count as if it
+        had.
+        """
+        return self.window.engine
 
     # ---- catalog (series files on disk) ------------------------------------
 
@@ -161,13 +176,28 @@ class SidebarManager:
 
     def _delete_catalog_entry(self, name, filename):
         from app.data.series_store import SERIES_DIR
+        was_loaded = name in self.engine.series
         answer = QMessageBox.question(
             self.window, "Delete set",
-            "Delete %s from the folder?\n\nThis removes the file. It cannot be "
-            "undone." % filename,
+            "Delete %s from the folder?%s\n\nThis removes the file. It cannot "
+            "be undone."
+            % (filename,
+               ("\n\nIt is in the engine now, and will leave it too."
+                if was_loaded else "")),
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer != QMessageBox.Yes:
             return False
+        # The engine first, through the path that already knows how to drop a
+        # series and rebuild its row. Deleting only the file left the set live:
+        # it went on filtering and drawing, and the manifest went on naming a
+        # file that was no longer there.
+        #
+        # This also covers the file. save_series rewrites the manifest, and
+        # save() removes the files it owned but no longer names -- so a
+        # manifest-owned file goes here, and the unlink below is the safety
+        # net for a file dropped into the folder by hand.
+        if was_loaded:
+            self._remove_series(name)
         path = SERIES_DIR / filename
         try:
             if path.exists():
@@ -176,6 +206,9 @@ class SidebarManager:
             self.catalog_status.setText("Could not delete %s: %s" % (filename, exc))
             return False
         self.read_catalog()
+        self.catalog_status.setText(
+            "%s deleted%s" % (filename, " and dropped from the engine"
+                              if was_loaded else ""))
         return True
 
     # ---- datasets section --------------------------------------------------
@@ -239,6 +272,49 @@ class SidebarManager:
         btn_row.addStretch(1)
         host.layout().addLayout(btn_row)
 
+        # What is registered, and a way out. `Add field` could register and
+        # nothing in the UI could unregister: remove_computed existed and had no
+        # caller outside the test suite, so a computed field was permanent --
+        # and persisted, so it came back on the next launch. A list rather than
+        # a "remove the one in the box" button, because otherwise there is no
+        # way to see what is registered in the first place.
+        self.field_rows = {}
+        self.field_dyn = QVBoxLayout()
+        host.layout().addLayout(self.field_dyn)
+        self.refresh_computed_rows()
+
+    def refresh_computed_rows(self):
+        """Rebuild the list of computed fields from the engine."""
+        for row in self.field_rows.values():
+            self.window._destroy_row(self.field_dyn, row["row"])
+        self.field_rows = {}
+        for name in self.engine.computed_field_names():
+            row = QHBoxLayout()
+            label = QLabel(name)
+            label.setToolTip("%s\n\n%s" % (name, self.engine.computed_exprs.get(name, "")))
+            row.addWidget(label, 1)
+            rm = QPushButton("✕")
+            rm.setFixedSize(UI_BUTTON_H, UI_BUTTON_H)
+            rm.setToolTip("Forget the computed field %r" % name)
+            rm.clicked.connect(
+                lambda _=False, n=name: self._remove_computed_field(n))
+            row.addWidget(rm)
+            self.field_dyn.addLayout(row)
+            self.field_rows[name] = {"row": row, "rm": rm, "label": label}
+
+    def _remove_computed_field(self, name):
+        """Drop a computed field and everything that referenced it."""
+        if not self.engine.remove_computed(name):
+            self.dat_status.setText("no computed field named %r." % name)
+            return False
+        self.refresh_computed_rows()
+        self.dat_status.setText(
+            "field %r dropped; it is gone from settings.json." % name)
+        self.window._sync_field_combos()
+        self.window._sync_preset_controls()
+        self.window._refresh_focus()
+        return True
+
     def _add_computed_field(self):
         name = self.field_name.text().strip()
         expr = self.field_expr.text().strip()
@@ -247,6 +323,7 @@ class SidebarManager:
         except Exception as exc:
             self.dat_status.setText(str(exc))
             return
+        self.refresh_computed_rows()
         self.dat_status.setText("field %r added (computed, persisted)." % name)
         self.window._sync_field_combos()
         self.window._sync_preset_controls()

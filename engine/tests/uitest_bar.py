@@ -217,11 +217,20 @@ def run(ctx):
     chk("Forget is disabled for a built-in preset",
         not win.preset_forget.isEnabled(),
         "forget_enabled=%s" % win.preset_forget.isEnabled())
-    win.engine.remove_custom_preset(s_last, persist=False)
-    win._sync_preset_controls()
+
+    # Clicked, not called around: this went through the engine directly for a
+    # while, and the handler behind the button was never run by anything. It
+    # read a name that survives nowhere in the tree, so forgetting a saved
+    # view raised NameError behind a button that was enabled whenever one was
+    # selected -- and every check here still passed.
+    win.preset_combo.setCurrentIndex(s_last)
+    app.processEvents()
+    win.preset_forget.click()
+    app.processEvents()
     chk("Forget removes the saved preset from the dropdown",
         win.engine.preset_count() == base
-        and win.preset_combo.count() == base,
+        and win.preset_combo.count() == base
+        and "Probe View" not in win.engine.preset_names(),
         "count=%d combo=%d" % (win.engine.preset_count(),
                                win.preset_combo.count()))
 

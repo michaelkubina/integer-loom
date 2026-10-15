@@ -159,7 +159,53 @@ def run(ctx):
         except ValueError:
             refused = True
         chk("a computed field may not take a carrier field name", refused)
-        win.engine.remove_computed("probe_sum", persist=False)
+
+        # ---- the field list, and the ✕ that was missing ---------------------
+        # A computed field could be added from the UI and not removed from
+        # anywhere in it: remove_computed had no caller but the suite, and it
+        # persists, so a field added by mistake returned on every launch. This
+        # goes through the row's button rather than the engine, which is what
+        # the engine call a few lines above stood in for without ever running.
+        #
+        # The ✕ persists, and persisting writes the whole in-memory set -- so
+        # probe_sum, registered with persist=False above, would be captured and
+        # then loaded on the next run, where re-registering it fails. The
+        # settings file is therefore put back exactly as it was found.
+        from app.data import settings_store as _settings_store
+        _settings_path = _settings_store.SETTINGS_PATH
+        _settings_before = (_settings_path.read_bytes()
+                            if _settings_path.exists() else None)
+        try:
+            win.engine.register_computed("probe_gone", "M1 + K", persist=False)
+            win.sidebar.refresh_computed_rows()
+            app.processEvents()
+            row = win.sidebar.field_rows.get("probe_gone")
+            chk("a computed field appears in the list with a way out",
+                row is not None and row["rm"].isEnabled(),
+                "rows=%s" % sorted(win.sidebar.field_rows))
+            if row is not None:
+                row["rm"].click()
+                app.processEvents()
+            chk("clicking the ✕ drops the field, its row and its picker entry",
+                "probe_gone" not in win.engine.computed_fields
+                and "probe_gone" not in win.engine.computed_exprs
+                and "probe_gone" not in win.sidebar.field_rows
+                and win.colour_combo.findData("probe_gone") < 0,
+                "engine=%s exprs=%s rows=%s combo=%d"
+                % ("probe_gone" in win.engine.computed_fields,
+                   "probe_gone" in win.engine.computed_exprs,
+                   "probe_gone" in win.sidebar.field_rows,
+                   win.colour_combo.findData("probe_gone")))
+        finally:
+            win.engine.remove_computed("probe_gone", persist=False)
+            win.engine.remove_computed("probe_sum", persist=False)
+            win.sidebar.refresh_computed_rows()
+            if _settings_before is None:
+                if _settings_path.exists():
+                    _settings_path.unlink()
+            else:
+                _settings_path.write_bytes(_settings_before)
+
         win._sync_field_combos()
         chk("a removed computed field leaves the colour-by box",
             win.colour_combo.findData("probe_sum") < 0,

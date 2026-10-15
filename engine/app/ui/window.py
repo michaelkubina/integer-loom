@@ -2005,7 +2005,12 @@ class VolumeWindow(QMainWindow):
 
     def _on_forget_preset(self):
         idx = self.engine.preset_idx
-        if idx < len(PRESETS_LIST_BASE):
+        # len(PRESETS), as _sync_preset_controls guards the same boundary.
+        # This read PRESETS_LIST_BASE, a name that survives nowhere in the
+        # tree, so forgetting a saved view raised NameError behind a button
+        # that was enabled whenever one was selected -- and no test clicked it,
+        # having checked only that it was enabled.
+        if idx < len(PRESETS):
             return
         self.engine.remove_custom_preset(idx)
         self._sync_preset_controls()

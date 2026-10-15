@@ -27,7 +27,11 @@ class SessionManager:
 
     def __init__(self, window):
         self.window = window
-        self.engine = window.engine
+
+    @property
+    def engine(self):
+        """The window's engine, read live -- see SidebarManager.engine.        """
+        return self.window.engine
 
     @property
     def carrier_path(self):

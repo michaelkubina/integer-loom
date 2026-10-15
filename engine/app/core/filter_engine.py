@@ -30,6 +30,39 @@ RESERVED_RULE_NAMES = frozenset((
     "len", "abs", "min", "max", "sum", "float", "int",
 ))
 
+
+# One naming policy for the five registries. They disagreed before: series
+# stripped whitespace and then compared case-sensitively, so "S1" and "s1"
+# coexisted and only one of them could ever be picked in a rule without the
+# reader noticing why; datasets, macros and computed fields each had their own
+# rule again. Casefolded comparison is the shared answer.
+#
+# Casefold compares a *candidate* against what exists. It never compares two
+# existing names against each other, which matters here: the canonical columns
+# carry real case pairs (Omega and omega, M1 and M2), and those must stay
+# distinct.
+def _collision_with(name, taken):
+    """The existing name `name` collides with, or None if it is free.
+
+    Surrounding whitespace is not part of a name anywhere else, so it is not
+    part of one here either.
+    """
+    folded = str(name).strip().casefold()
+    for other in taken:
+        if str(other).strip().casefold() == folded:
+            return other
+    return None
+
+
+def _collides(name, taken):
+    """True when `name` is already used by something in `taken`."""
+    return _collision_with(name, taken) is not None
+
+
+def _is_same_name(a, b):
+    """True when two names are the same object once whitespace is stripped."""
+    return str(a).strip() == str(b).strip()
+
 # The 15 arithmetic classes are gone. They were checkboxes, not a selection: a
 # point is in 2.9 of them on average, so unticking one usually left its points
 # selected by another, and what it changed reliably was their colour.
@@ -260,9 +293,10 @@ class FilterEngine:
         expr = (expr or "").strip()
         if not name or not name.isidentifier():
             raise ValueError("a field name must be a valid identifier")
-        if name in self.computed_fields:
+        if _collides(name, self.computed_fields):
             raise ValueError("%r is already a computed field" % name)
-        if name in self.reserved_rule_names() or name in self.macros:
+        if _collides(name, self.reserved_rule_names()) or _collides(name,
+                                                                    self.macros):
             raise ValueError(
                 "%r is already a name a rule can use. Rename the field; a "
                 "computed field never replaces a canonical one." % name)
@@ -339,8 +373,17 @@ class FilterEngine:
         The full integer list is stored in `series_raw` for future re-clipping
         when carrier bounds change. Only integers within the current carrier
         bounds [n_min, n_max] become the active series selection.
+
+        Refuses a name already in use. It used to overwrite, which meant
+        "Add series" on an existing name quietly destroyed that series and
+        reported success. Carry a series across a carrier switch is
+        `carry_series`, which is a different operation and does not collide.
         """
         name, ints = self._normalise_series(name, values)
+        if _collides(name, self.series_raw):
+            raise ValueError(
+                "%r is already a series. Rename it, or remove the existing "
+                "one first." % name)
         # Store FULL list (including out-of-range) for future re-clipping.
         self.series_raw[name] = ints
         # Clip to current carrier bounds.
@@ -413,6 +456,13 @@ class FilterEngine:
         canonical.
         """
         n_values = np.asarray(n_values, dtype=np.int64)
+        # Same-name is an update and stays allowed; a name differing only by
+        # case is a different dataset and would sit beside it unreadably.
+        _hit = _collision_with(name, self.datasets)
+        if _hit is not None and not _is_same_name(name, _hit):
+            raise ValueError(
+                "%r differs only in case from the dataset %r. Rename it."
+                % (name, _hit))
         others = {f for other, (_n, fs) in self.datasets.items() if other != str(name)
                   for f in fs}
         mine = set(self.datasets.get(str(name), (None, {}))[1])
@@ -618,12 +668,21 @@ class FilterEngine:
         protected while it is not. To disagree with `prime`, store `my_prime`.
         """
         name = (name or "").strip()
-        if not name or not name.isidentifier() or name in self.reserved_rule_names():
+        if not name or not name.isidentifier() or _collides(
+                name, self.reserved_rule_names()):
             raise ValueError("%r is not available as a macro name" % (name or ""))
         if self.macro_is_default(name):
             raise ValueError(
                 "%r is one of the engine's own and cannot be changed. Store "
                 "your own under another name, e.g. my_%s()." % (name, name))
+        # Re-using the exact same name is an edit, which is how the macro
+        # manager saves a change. A name differing only by case is a different
+        # name that would sit beside the old one, so it is refused.
+        _hit = _collision_with(name, self.macros)
+        if _hit is not None and not _is_same_name(name, _hit):
+            raise ValueError(
+                "%r differs only in case from the existing macro %r. "
+                "Rename it." % (name, _hit))
         try:
             ast.parse((body or "").strip(), mode="eval")
         except SyntaxError:
@@ -1200,8 +1259,14 @@ class FilterEngine:
         if len(name) > 40:
             raise ValueError("a preset name may not exceed 40 characters")
         for i in range(len(self._presets)):
-            if self._presets[i][2].get("name") == name:
+            if _is_same_name(self._presets[i][2].get("name"), name):
                 raise ValueError("%r is already a view preset" % name)
+        _hit = _collision_with(name, [self._presets[i][2].get("name")
+                                      for i in range(len(self._presets))])
+        if _hit is not None:
+            raise ValueError(
+                "%r differs only in case from the view preset %r. Rename it."
+                % (name, _hit))
         entry = {"name": name,
                  "axes": [str(k) for k in self.axis_keys()],
                  "labels": [str(l) for l in self.preset_labels()]}

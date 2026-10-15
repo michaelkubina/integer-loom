@@ -1892,6 +1892,86 @@ def run(engine, data):
        _present == {"series": True, "computed": True, "preset": True},
        str(_present))
 
+    # ---- one naming policy, one re-add policy -------------------------
+    # The five registries disagreed. Series stripped whitespace and compared
+    # case-sensitively, so "S1" and "s1" coexisted and a rule could not tell
+    # which was which; the others had their own rule again. And adding a
+    # series over an existing name overwrote it and reported success, which
+    # is how work disappears without a word.
+    engine.add_series("CaseProbe", [6, 28])
+    _refuse = {}
+    for _label, _fn in (
+            ("exact", lambda: engine.add_series("CaseProbe", [496])),
+            ("case", lambda: engine.add_series("caseprobe", [496])),
+            ("space", lambda: engine.add_series("  CaseProbe ", [496]))):
+        try:
+            _fn()
+            _refuse[_label] = "ACCEPTED"
+        except ValueError as _exc:
+            _refuse[_label] = "refused"
+        except Exception as _exc:
+            _refuse[_label] = "wrong error: %s" % type(_exc).__name__
+    ck("re-adding a series is refused, whether or not the case matches",
+       _refuse == {k: "refused" for k in ("exact", "case", "space")},
+       str(_refuse))
+    ck("the refused re-add left the original series alone",
+       list(engine.series.get("CaseProbe", [])) == [6, 28],
+       "series=%s" % {k: list(v) for k, v in engine.series.items()
+                      if k == "CaseProbe"})
+    engine.remove_series("CaseProbe")
+
+    _field = {}
+    engine.register_computed("fieldprobe", "n/2", persist=False)
+    for _label, _fn in (
+            ("case", lambda: engine.register_computed("FIELDPROBE", "n/3",
+                                                       persist=False)),
+            ("canonical", lambda: engine.register_computed("OMEGA", "n/4",
+                                                           persist=False))):
+        try:
+            _fn()
+            _field[_label] = "ACCEPTED"
+        except ValueError:
+            _field[_label] = "refused"
+    ck("a computed field may not collide with a field or a canonical column",
+       _field == {"case": "refused", "canonical": "refused"}, str(_field))
+
+    # Omega and omega are both real canonical columns that differ only in case.
+    # The policy compares a *candidate* against what exists; it must never fold
+    # the carrier's own vocabulary together, or the columns would stop being
+    # distinguishable in a rule.
+    from app.core.filter_engine import _collides as _coll
+    _reserved = engine.reserved_rule_names()
+    ck("canonical columns differing only in case stay distinct",
+       "Omega" in _reserved and "omega" in _reserved
+       and "M1" in _reserved and "M2" in _reserved,
+       "Omega=%s omega=%s M1=%s M2=%s" % ("Omega" in _reserved,
+                                           "omega" in _reserved,
+                                           "M1" in _reserved,
+                                           "M2" in _reserved))
+    ck("and a user name that is only a case-variant of a canonical is refused",
+       _coll("OMEGA", _reserved) and _coll("Omega", _reserved)
+       and not _coll("omega_squared", _reserved),
+       "OMEGA=%s Omega=%s omega_squared=%s"
+       % (_coll("OMEGA", _reserved), _coll("Omega", _reserved),
+          _coll("omega_squared", _reserved)))
+
+    # An edit is not a re-add. Macros are saved by re-using the exact name, and
+    # a dataset is refreshed by re-registering its own, so both must survive a
+    # policy that refuses collisions.
+    engine.define_macro("editprobe", "n > 2")
+    engine.define_macro("editprobe", "n > 3")
+    ck("re-saving a macro under its own name is an edit, not a collision",
+       engine.macro_body("editprobe") == "n > 3",
+       "body=%r" % engine.macro_body("editprobe"))
+    try:
+        engine.define_macro("EDITPROBE", "n > 4")
+        macro_case = "ACCEPTED"
+    except ValueError:
+        macro_case = "refused"
+    ck("but a macro name differing only in case is refused",
+       macro_case == "refused", macro_case)
+    engine.remove_macro("editprobe")
+
     # The store itself has to raise, not just the UI that calls it. Rigs the
     # real path as a directory so the write genuinely fails: patching the
     # function out would prove only that the UI copes, which it does whether or

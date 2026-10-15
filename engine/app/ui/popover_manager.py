@@ -175,6 +175,7 @@ class PopoverManager:
         """
         clearance = self.window.bar.sizeHint().height() + UI_GAP
         host = QWidget()
+        host.setObjectName("overlayHost")
         lay = QVBoxLayout(host)
         lay.setContentsMargins(0, clearance, right, 0)
         lay.addWidget(widget, alignment=Qt.AlignRight)
@@ -188,8 +189,18 @@ class PopoverManager:
         host whose layout carries a bottom margin lifts the child clear by the
         bar's height; the child keeps its own attributes and only gains a
         parent. `right` adds a right margin for the corner boxes.
+
+        The host is only transparent because `QWidget#overlayHost` says so in
+        the .qss. It has to be named for that rule to reach it, and it does
+        need it: every overlay shares the cell with the canvas and with the
+        others, so an unnamed host takes the `QWidget` background and paints
+        an opaque panel over whatever it overlaps. The inspector's host is
+        taller than the inspector -- the clearance is a bottom margin, so the
+        host runs down past the frame to hold it clear -- which put that panel
+        squarely on top of the count box in the lower-right corner.
         """
         host = QWidget()
+        host.setObjectName("overlayHost")
         host.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         lay = QVBoxLayout(host)
         lay.setContentsMargins(0, 0, right, clearance)

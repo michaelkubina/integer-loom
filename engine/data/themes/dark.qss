@@ -150,6 +150,9 @@ QFrame#actionBar, QFrame#inspector, QFrame#viewSnaps {
     border: 1px solid #333e52;
     border-radius: 6px;
 }
+/* The hosts that float an overlay clear of the bars share the cell with
+   the canvas and with each other, so they must not paint one. */
+QWidget#overlayHost { background: transparent; border: none; }
 QFrame#popover {
     background: rgba(21,27,37,242);
     border: 1px solid #4a5a75;

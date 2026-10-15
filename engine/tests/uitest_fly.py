@@ -270,5 +270,54 @@ def run(ctx):
         % (win.insp_holder.geometry(),
            win.insp.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)))
 
+    # ---- the overlay hosts must not paint --------------------------------
+    # Every overlay shares the cell with the canvas and with the others, and
+    # the inspector's host is taller than the inspector -- the clearance is a
+    # bottom margin inside it -- so an opaque host sits squarely over the count
+    # box in the lower-right corner. `QWidget#overlayHost` is what stops it.
+    #
+    # A fresh host is built through the same factory the window uses, and
+    # sampled against a parent painted a colour the theme never uses. NOT the
+    # canvas: the offscreen platform has no GL context, so the canvas paints
+    # its own background -- the same colour as the panel a host would cover it
+    # with -- and a painted host and a transparent one would look alike.
+    from PySide6.QtWidgets import QLabel, QWidget
+    from app.ui import theme as _theme_mod
+
+    held = app.styleSheet()
+    app.setStyleSheet(_theme_mod.load_qss(_theme_mod.active_theme())
+                      + "\nQWidget#probeParent { background: #ff00ff; }\n")
+    try:
+        # Built through the same factory the window uses, and read in the
+        # clearance strip BELOW the child: the host hugs its content, so that
+        # strip is the only part of it that is host and nothing else.
+        _clearance = 30
+        _child = QLabel("probe")
+        _fresh = win.popover_manager.lift_above_bar(_child, _clearance)
+        _parent = QWidget()
+        _parent.setObjectName("probeParent")
+        _parent.setFixedSize(200, 200)
+        _fresh.setParent(_parent)
+        _parent.show()
+        app.processEvents()
+        _hg = _fresh.geometry()
+        _cy = _child.mapTo(_fresh, _child.rect().topLeft()).y() + _child.height()
+        _host_px = _parent.grab().toImage().pixelColor(
+            _hg.x() + _hg.width() // 2, _cy + _clearance // 2).name()
+        _parent.hide()
+    finally:
+        app.setStyleSheet(held)
+        app.processEvents()
+
+    _live = [getattr(win, n).objectName() for n in
+             ("count_holder", "hint_holder", "insp_holder", "help_holder")
+             if getattr(win, n, None) is not None]
+
+    chk("every overlay host is named and paints nothing over what it covers",
+        _host_px == "#ff00ff"
+        and _fresh.objectName() == "overlayHost"
+        and _live and all(n == "overlayHost" for n in _live),
+        "fresh=%s/%s live=%s" % (_fresh.objectName(), _host_px, _live))
+
     win.mode_toggle.setChecked(False)
     app.processEvents()

@@ -1,10 +1,10 @@
-# Search Bar Help
+# Help
 
-## The search bar
+## The rule bar
 
-Type a condition and the cloud is filtered as you type. There is no apply button; the field waits 250 ms after you stop before it runs, so a half-typed rule is not evaluated on every keystroke.
+Type a condition in the bottom rule field and the cloud is filtered as you type. There is no apply button; the field waits 250 ms after you stop before it runs, so a half-typed rule is not evaluated on every keystroke.
 
-Read the status line to the right rather than the field. It shows the **composed** query -- your rule together with every series you have defined -- and how many rows that selects. A rule that does not parse says *invalid rule* and leaves the last good filter on screen, so a typo narrows nothing instead of blanking the view.
+Read the status line to the right rather than the field. It shows the **composed** query — your rule together with every series you have defined — and how many rows that selects. A rule that does not parse says *invalid rule* and leaves the last good filter on screen, so a typo narrows nothing instead of blanking the view.
 
 ## How it combines with the rest of the window
 
@@ -130,3 +130,27 @@ The K-isocline (same exact K(n)) is now expressed directly in rules via the `fib
 The carrier also carries `factorization`, which no rule can name. `factorization` is a list of prime powers rather than a number, so there is nothing for a comparison to act on. The two counts, the largest exponent and the radicals give you everything it encodes, and the hover shows the whole fibre F(n).
 
 A rule also cannot change the picture. It selects rows; the axes, the colouring and the camera are not part of the expression.
+### Math functions (in expressions)
+
+For value expressions (e.g. in the "Materialize" action) and when used where numeric arrays are expected, the engine provides vectorized math functions:
+
+| Name | What it does |
+|------|--------------|
+| `sqrt` | square root, element-wise |
+| `cbrt` | cube root, element-wise |
+| `log` / `ln` | natural logarithm, element-wise |
+| `log10` | base-10 logarithm, element-wise |
+| `log2` | base-2 logarithm, element-wise |
+| `exp` | exponential, element-wise |
+| `expm1` | exp(x)-1, element-wise |
+| `log1p` | log(1+x), element-wise |
+| `sin`, `cos`, `tan` | trigonometric, element-wise |
+| `arcsin`, `arccos`, `arctan` | inverse trig, element-wise |
+| `arctan2` | two-argument arctan, element-wise |
+| `sinh`, `cosh`, `tanh` | hyperbolic, element-wise |
+| `arcsinh`, `arccosh`, `arctanh` | inverse hyperbolic, element-wise |
+| `floor`, `ceil`, `trunc` | rounding, element-wise |
+| `round` | round to nearest, element-wise |
+| `fabs` | absolute value (float), element-wise |
+| `hypot` | Euclidean norm, element-wise |
+| `pi`, `e` | constants |

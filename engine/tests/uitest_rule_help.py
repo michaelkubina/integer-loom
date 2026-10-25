@@ -119,8 +119,8 @@ def run(ctx):
 
     # ---- the window opens, and is a real scrolling document ----------------
     dlg = _open_help(win, app)
-    chk("the help names the app and carries its version",
-        "Integer Loom" in dlg.windowTitle() and VERSION in dlg.windowTitle(),
+    chk("the help is titled for the app, with no version string",
+        dlg.windowTitle() == "Integer Loom Help",
         "title=%r" % dlg.windowTitle())
     view = dlg.help_view
     txt = view.toPlainText()
@@ -133,7 +133,7 @@ def run(ctx):
         % (dlg.isModal(), view.verticalScrollBar().maximum(),
            len(txt), txt.count("\n")))
 
-    sections = ["The search bar", "The language", "Numbers you can query",
+    sections = ["The rule bar", "The language", "Numbers you can query",
                 "Named filters", "Series, fibre sets and the isocline",
                 "Worked examples", "What a rule cannot reach"]
     missing = [s for s in sections if s not in txt]
@@ -167,7 +167,7 @@ def run(ctx):
     from PySide6.QtGui import QFontInfo
     engine_font = QFontInfo(app.font()).family()
     bad_heads = []
-    for h in ("The search bar", "The language", "Worked examples"):
+    for h in ("The rule bar", "The language", "Worked examples"):
         c = view.document().find(h, 0)
         if c.isNull():
             bad_heads.append((h, "<missing>"))

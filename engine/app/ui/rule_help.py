@@ -18,11 +18,7 @@ def get_help_markdown() -> str:
 
 
 def _session_series_md(engine) -> str:
-    """The session's series as a markdown section, appended per open.
-
-    Shared by both renderers so the dialog and the tests' HTML cannot describe
-    different sessions.
-    """
+    """The session's series as a markdown section, appended per open."""
     if not engine.series:
         return ""
     lines = ["- `%s` (%d members)  —  `in_series('%s')`"
@@ -43,11 +39,10 @@ def build_dialog(engine, parent=None):
     from PySide6.QtWidgets import QDialog, QTextBrowser, QVBoxLayout
     from PySide6.QtGui import QPalette, QColor
     from app.ui import theme
-    from app.ui.window import VERSION
     c = theme.chrome_colors(theme.active_theme())
     font = theme.active_font()
     dlg = QDialog(parent)
-    dlg.setWindowTitle("Search Bar Help — Integer Loom %s" % VERSION)
+    dlg.setWindowTitle("Integer Loom Help")
     dlg.resize(880, 680)
     dlg.setModal(True)
     layout = QVBoxLayout(dlg)
@@ -57,15 +52,21 @@ def build_dialog(engine, parent=None):
     html = build_html(engine)
     css = f"""
         body {{ background-color: {c['background']}; color: {c['color']}; {font}
-                margin: 0; padding: 0; }}
+                margin: 0; padding: 12px 16px; line-height: 1.4; }}
         html {{ background-color: {c['background']}; }}
-        table {{ border-collapse: collapse; width: 100%; }}
-        th, td {{ border: 1px solid {c['border']}; padding: 4px 8px; }}
-        th {{ background-color: {c['border']}; color: {c['color']}; }}
-        h1, h2, h3, h4 {{ color: {c['color']}; {font} }}
+        table {{ border-collapse: collapse; width: 100%; margin: 8px 0 16px 0; }}
+        thead tr {{ background-color: {c['border']}; }}
+        th {{ border: 1px solid {c['border']}; padding: 6px 10px; text-align: left; font-weight: 600; }}
+        td {{ border: 1px solid {c['border']}; padding: 4px 10px; }}
+        tbody tr:nth-child(even) {{ background-color: rgba(255,255,255,0.02); }}
+        tbody tr:hover {{ background-color: rgba(255,255,255,0.04); }}
+        h1, h2, h3, h4 {{ color: {c['color']}; {font} margin-top: 18px; margin-bottom: 10px; }}
         code {{ background-color: {c['border']}; color: {c['color']}; padding: 2px 4px; border-radius: 3px; {font} }}
-        pre {{ background-color: {c['border']}; color: {c['color']}; padding: 8px; overflow: auto; {font} }}
+        pre {{ background-color: {c['border']}; color: {c['color']}; padding: 8px; overflow: auto; {font} border: 1px solid {c['border']}; border-radius: 3px; }}
         a {{ color: {c['color']}; }}
+        p {{ margin: 6px 0; }}
+        ul, ol {{ margin: 6px 0 12px 20px; }}
+        li {{ margin: 2px 0; }}
     """
     dark_html = f"<html><head><style>{css}</style></head>" \
                 f"<body>{html}</body></html>"

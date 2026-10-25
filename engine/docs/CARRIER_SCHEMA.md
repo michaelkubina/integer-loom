@@ -26,28 +26,26 @@ table, where it is the **last column**.
 What a carrier is expected to be, before any question of which fields it
 carries.
 
-- **The files live in `engine/data/carriers/`, reachable from the root as `datasets`
-  (symlink).** `[locked]`
-- **Four carriers, differing only in magnitude, and the magnitude is in the name.**
-  `[locked]`
-- **A carrier file is named `spectral_geometry_dataset_<size>.csv`,** with the size
-  in Python integer form: `1_000`, `10_000`, `100_000`, `1_000_000`. `[locked]`
+- **The carrier lives in `engine/data/carriers/`.** `[locked]`
+- **One carrier, named for the configured total size.** `[locked]`
+- **A carrier file is named `carrier_<size>.csv`,** with the size in Python
+  integer form: `carrier_100_000.csv`. `[locked]`
 - **A carrier is exactly `n = 2..N`.** No family sampling, no rows above `N`,
   and therefore a row count of `N-1` always. `[locked]`
-- **Any schema change requires the renewal of all four.** `[locked]`
+- **Any schema change requires regenerating the carrier.** `[locked]`
 - **The loader invents nothing.** Every whole-set array is a column of the file; no
   column is computed for the whole set at load time. The axis aliases that once were
   synthesised (`log_n`, `X`, `X_log`, `Y`, `Z`, `n_rows`) and the `sigma` fallback are
   gone with it: axes map from carrier fields, and `sigma` must be present. `[locked]`
 
-### The four carriers
+### The carrier
 
 | file | N | rows | |
 | --- | --- | --- | --- |
-| `spectral_geometry_dataset_1_000.csv` | 10^3 | 999 | `[locked]` |
-| `spectral_geometry_dataset_10_000.csv` | 10^4 | 9,999 | `[locked]` |
-| `spectral_geometry_dataset_100_000.csv` | 10^5 | 99,999 | `[locked]` |
-| `spectral_geometry_dataset_1_000_000.csv` | 10^6 | 999,999 | `[locked]` |
+| `carrier_100_000.csv` | 10^5 | 99,999 | `[locked]` |
+
+The default total is 100,000; any other total uses the same `carrier_<N>.csv`
+pattern.
 
 The `n = 2..N` rule is enforced by the generator's own selftest
 (`app/data/dataset_generator.py --selftest`), which asserts the row count, the range and

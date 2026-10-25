@@ -1,7 +1,7 @@
 """Dataset loader for the Integer Loom engine.
 
-Loads spectral_geometry_dataset.csv and maps the real schema onto the engine's
-expected columns. It invents nothing: the axes are the fields the file carries,
+Loads the carrier CSV and maps the real schema onto the engine's expected
+columns. It invents nothing: the axes are the fields the file carries,
 M1 and M2 are columns rather than a computed view, and the factorization is
 deserialised exactly once at load into the CSR (offsets, primes, exps) the
 fibre machinery reads -- the engine no longer re-parses strings. The spatial
@@ -31,7 +31,7 @@ COLUMN_ALIASES = {
 
 
 class CarrierError(RuntimeError):
-    """A required carrier column or shape is missing; raised by probe()."""
+    """A required carrier column or shape is missing; raised by load_carrier."""
     pass
 
 
@@ -135,24 +135,20 @@ def build_fibre_csr(factorization):
     )
 
 
-def load_carrier(path=None, size=None):
-    """Load the CSV, map aliases and return the carrier as a dict.
+def load_carrier(size=None, limit=None):
+    """Load the single carrier, map aliases, and slice it to the loaded size.
 
-    Returns a dict with the EXPECTED fields as numpy arrays (factorization as
-    a list of str), plus the factorization CSR under ``factorization_csr`` for
-    the engine's fibre cache. The maximum n is read from the data itself,
-    never guessed from the filename; the required columns are required.
-
-    With no `path`, the carrier of `size` (or the settings' carrier_size) is
-    used, generated on demand if it is not on disk.
+    `size` is the total carrier size on disk; `limit` is how much of it enters
+    the engine. Both default to the two settings. There is no path argument:
+    the configured carrier is the only source.
     """
-    if path is None:
-        p = ensure_carrier(size)
-    else:
-        p = Path(path)
-        if not p.exists():
-            raise CarrierError("carrier not found: %s" % p)
+    total = int(size) if size is not None else configured_total_carrier_size()
+    p = ensure_carrier(total)
     df = pd.read_csv(p)
+    loaded = int(limit) if limit is not None else configured_loaded_carrier_size()
+    loaded = min(loaded, total)
+    if len(df) and int(df["n"].max()) > loaded:
+        df = df[df["n"] <= loaded].reset_index(drop=True)
 
     cols = set(df.columns)
 
@@ -212,119 +208,63 @@ def load_carrier(path=None, size=None):
     out["factorization_csr"] = build_fibre_csr(out["factorization"])
     return out
 
-# The folder the carrier picker reads. CSVs dropped in here are listed by name,
-# so a carrier is picked rather than typed as a path.
+# The one carrier the engine reads. It is named for the current total size and
+# replaced when that size changes, so no picker or folder scan is involved.
 CARRIERS_DIR = Path(__file__).resolve().parents[2] / "data" / "carriers"
 
-# A carrier is exactly n = 2..N. The engine uses the one size the settings ask
-# for (default 100k) and generates it lazily rather than keeping every size.
+# A carrier is exactly n = 2..N. The engine keeps one file, named for the
+# current total size; changing the total replaces it rather than accumulating.
 DEFAULT_CARRIER_SIZE = 100_000
 
 
-def carrier_path_for_size(size):
-    """The conventional path a carrier of `size` lives at.
-
-    The name uses underscore thousands separators (spectral_geometry_dataset_1_000_000.csv),
-    matching the shipped sets, so a lookup finds the file that exists.
-    """
-    return CARRIERS_DIR / (
-        "spectral_geometry_dataset_%s.csv" % format(int(size), "_"))
+def carrier_path(size=None):
+    """The single carrier file for `size` (default: the configured total)."""
+    if size is None:
+        size = configured_total_carrier_size()
+    return CARRIERS_DIR / ("carrier_%s.csv" % format(int(size), "_"))
 
 
-def carrier_size_from_name(name):
-    """The size a carrier filename encodes (e.g. ..._1_000_000.csv -> 1000000)."""
-    digits = "".join(ch for ch in Path(name).stem if ch.isdigit())
-    return int(digits) if digits else None
-
-
-def configured_carrier_size():
-    """The carrier size the settings ask for, defaulting to 1M."""
+def configured_total_carrier_size():
+    """The total carrier size the settings ask for, defaulting to 100k."""
     try:
         from app.data import settings_store
         return int(settings_store.load_settings().get(
-            "carrier_size", DEFAULT_CARRIER_SIZE))
+            "total_carrier_size", DEFAULT_CARRIER_SIZE))
     except Exception:
         return DEFAULT_CARRIER_SIZE
 
 
-def ensure_carrier(size=None, progress=None):
-    """Path to the carrier of `size`, generating it on disk if missing."""
+def configured_loaded_carrier_size():
+    """How much of the carrier is loaded into the engine, defaulting to total."""
+    try:
+        from app.data import settings_store
+        s = settings_store.load_settings()
+        return min(int(s.get("loaded_carrier_size",
+                             s.get("total_carrier_size", DEFAULT_CARRIER_SIZE))),
+                   int(s.get("total_carrier_size", DEFAULT_CARRIER_SIZE)))
+    except Exception:
+        return DEFAULT_CARRIER_SIZE
+
+
+def ensure_carrier(size=None, progress=None, force=False):
+    """The single carrier path, regenerated when `size` changed or `force`."""
     if size is None:
-        size = configured_carrier_size()
+        size = configured_total_carrier_size()
     size = int(size)
-    p = carrier_path_for_size(size)
-    if not p.exists():
+    p = carrier_path(size)
+    if force or not p.exists():
         if progress:
             progress(size)
         from app.data.dataset_generator import generate_carrier
         generate_carrier(size, p)
+    # One carrier is the rule: a total-size change replaces the old file.
+    for stale in CARRIERS_DIR.glob("carrier_*.csv"):
+        if stale != p:
+            try:
+                stale.unlink()
+            except OSError:
+                pass
     return p
-
-
-def _row_count(path, chunk=1 << 20):
-    """Rows in a CSV, by counting newlines. No parsing, no DataFrame.
-
-    Counting bytes matters: the 1M set is 223 MB and reading it into pandas to
-    find out how big it is would cost the whole point of listing it.
-    """
-    rows = 0
-    last = b"\n"
-    with open(path, "rb") as fh:
-        while True:
-            buf = fh.read(chunk)
-            if not buf:
-                break
-            rows += buf.count(b"\n")
-            last = buf[-1:]
-    if last not in (b"\n", b""):
-        rows += 1
-    return max(0, rows - 1)          # less the header
-
-
-def probe(path):
-    """Describe a candidate carrier without loading it.
-
-    Returns {name, path, rows, size_mb, ok, missing, n_max_known}. `ok` is
-    whether the header carries every required column, checked against the same
-    header parse and alias table load_carrier uses -- a comma split is not
-    enough (an R-style quoted header spells every column with quotes), and the
-    picker must refuse exactly the files a load would refuse, no others.
-
-    `n_max_known` stays None: reading it would mean parsing the file, which is
-    the expensive part this function exists to avoid.
-    """
-    p = Path(path)
-    out = {
-        "name": p.stem, "path": p, "rows": None, "size_mb": 0.0,
-        "ok": False, "missing": [], "error": None,
-    }
-    try:
-        out["size_mb"] = p.stat().st_size / (1 << 20)
-        cols = set(pd.read_csv(p, nrows=0).columns)
-    except Exception as exc:
-        out["error"] = "%s: %s" % (type(exc).__name__, exc)
-        return out
-
-    def resolved(name):
-        if name in COLUMN_ALIASES:
-            return _resolve_column(cols, COLUMN_ALIASES[name])
-        return _resolve_column(cols, [name])
-
-    out["missing"] = [c for c in EXPECTED if resolved(c) is None]
-    out["ok"] = not out["missing"]
-    try:
-        out["rows"] = _row_count(p)
-    except Exception as exc:
-        out["error"] = "row count failed: %s" % exc
-    return out
-
-
-def list_carriers(directory=None):
-    """Every carrier CSV in the picker folder, described. A missing folder is empty."""
-    d = Path(directory) if directory is not None else CARRIERS_DIR
-    if not d.is_dir():
-        return []
-    return [probe(p) for p in sorted(d.glob("*.csv")) if p.is_file()]
 
 
 class DatasetError(RuntimeError):
@@ -332,10 +272,8 @@ class DatasetError(RuntimeError):
     pass
 
 
-# The folder datasets are read from. Separate from CARRIERS_DIR on purpose:
-# probe() demands the whole carrier schema and would refuse an `n,field` file
-# outright, so one folder cannot hold both shapes without teaching probe() to
-# tell them apart. Split by location instead of by guessing from a header.
+# The folder datasets are read from. Kept separate from CARRIERS_DIR because a
+# dataset is `n` plus one or more fields, not the carrier's full schema.
 DATASETS_DIR = Path(__file__).resolve().parents[2] / "data" / "datasets"
 
 
@@ -344,9 +282,9 @@ def list_datasets(directory=None, carrier_size=None):
 
     Cheap: header and dtypes only, so a folder of large files can be listed.
 
-    A carrier is one size (n = 2..N), so a dataset built for another size does
-    not line up and is hidden when `carrier_size` is given. Only the `n` column
-    is read to learn a file's size, and only then.
+    Datasets are built for the total carrier size, which is at least the
+    loaded size, so a file is usable when its `n` reaches the loaded size.
+    Only the `n` column is read to learn a file's extent, and only then.
     """
     d = Path(directory) if directory is not None else DATASETS_DIR
     if not d.is_dir():
@@ -358,7 +296,7 @@ def list_datasets(directory=None, carrier_size=None):
     kept = []
     for info in found:
         info["n_max"] = _dataset_n_max(info["path"])
-        if info["n_max"] == size:
+        if info["n_max"] is not None and info["n_max"] >= size:
             kept.append(info)
     return kept
 
@@ -376,8 +314,7 @@ def probe_dataset(path):
     """Describe a candidate dataset WITHOUT loading its values.
 
     Returns {name, path, ok, missing, columns, reason}. `ok` needs only `n` and
-    one more column -- the opposite of probe(), which demands the whole carrier
-    schema and would refuse a dataset file outright.
+    one more column -- none of the carrier's other columns are required.
 
     Cheap on purpose: header and dtypes only, no row read. The dataset folder is
     scanned on every reload, and reading every row of every file to list it is the

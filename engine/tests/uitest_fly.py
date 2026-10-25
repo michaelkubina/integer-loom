@@ -162,6 +162,58 @@ def run(ctx):
         "aimed %s, after a 0px drag %s" % (np.round(aimed, 4),
                                            np.round(kept, 4)))
 
+    # Flight slows as the eye dives. _scale_factor is a constant set once from
+    # the scene extent, so without this the same key press moves the camera the
+    # same distance outside the cloud and inside it, and a press deep in the
+    # plot throws the view past what it was about to look at. Driven through
+    # the real timer step and compared as distance actually travelled, which is
+    # the failure mode a user feels -- not the multiplier in isolation.
+    from app.ui.camera import SCENE_CENTRE
+    from types import SimpleNamespace
+    entry_eye = np.asarray(win.canvas._fly_entry[1], dtype=float)
+
+    def _travelled(eye):
+        cam.center = tuple(eye)
+        cam._speed = np.array([1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        cam._acc = np.zeros(6)
+        cam._brake = np.zeros(6)
+        before = np.asarray(cam.center, dtype=float)
+        cam.on_timer(SimpleNamespace(dt=0.016))
+        return float(np.linalg.norm(np.asarray(cam.center, dtype=float)
+                                    - before))
+
+    far = _travelled(entry_eye)
+    deep = _travelled(SCENE_CENTRE + np.array([0.1, 0.0, 0.0]))
+    away = _travelled(entry_eye + np.array([5.0, 0.0, 0.0]))
+    chk("the fly step shrinks as the eye dives into the cloud",
+        far > 0.0 and deep < far * 0.25,
+        "travelled %.5f at the entry pose, %.5f at 0.1 from the centre"
+        % (far, deep))
+    chk("flight never speeds up as the eye moves away from the cloud",
+        away <= far * 1.05,
+        "travelled %.5f at entry, %.5f five units further out" % (far, away))
+
+    def _coast(eye):
+        cam.center = tuple(eye)
+        cam._acc = np.zeros(6)
+        cam._brake = np.zeros(6)
+        cam._speed = np.zeros(6)
+        cam._acc[0] = 1.0
+        for _ in range(60):  # hold W long enough to reach terminal speed
+            cam.on_timer(SimpleNamespace(dt=0.01))
+        cam._acc[0] = 0.0
+        total = 0.0
+        for _ in range(1000):
+            before = np.asarray(cam.center, dtype=float)
+            cam.on_timer(SimpleNamespace(dt=0.01))
+            total += float(np.linalg.norm(np.asarray(cam.center) - before))
+        return total
+
+    coast = _coast(entry_eye)
+    chk("the camera stops soon after a fly key is released",
+        coast < 0.1,
+        "coasted %.4f of a 1.0-wide cube after release" % coast)
+
     # The mode keys. F11 and the button are the same action by construction
     # (the key calls the button), so this only has to prove the key reaches it
     # and that Escape leaves free-fly before anything else claims it.

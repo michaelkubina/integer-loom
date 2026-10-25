@@ -353,8 +353,14 @@ def run(ctx):
 
         menu._trigger.click()
         app.processEvents()
-        win._mac_rows["uitest_semiprime_above_100"]["rm"].click()
-        app.processEvents()
+        from PySide6.QtWidgets import QMessageBox
+        real_q = QMessageBox.question
+        QMessageBox.question = staticmethod(lambda *_a, **_k: QMessageBox.Yes)
+        try:
+            win._mac_rows["uitest_semiprime_above_100"]["rm"].click()
+            app.processEvents()
+        finally:
+            QMessageBox.question = real_q
         on_disk = {e["name"] for e in json.loads(
             open(store, encoding="utf-8").read())["macros"]}
         chk("removing a custom macro reaches the engine, the menu and the file",

@@ -76,6 +76,27 @@ DEFAULT_MARKER_SYMBOL = "disc"
 # the inspector: a second copy of a 14 could drift from the 14.
 PICK_RADIUS_PX = 14.0
 
+# Vispy's BaseCamera defaults depth_value to 1e6, and against a scene the size of
+# ours that leaves the entire point cloud ten distinguishable depth levels. The
+# cloud is normalised to a unit cube, so its NDC z spans 1.16e-06, and 24 bits of
+# depth over the full [-1, 1] range has a step of 1.2e-07 -- about ten of them
+# fit inside the cloud. Points sharing a level are then ordered by nothing:
+# whichever is drawn first writes depth and every other one fails the test, so
+# which point covers which changes with the pointing direction instead of with
+# the camera. That is the artifact.
+#
+# TURNTABLE_DEPTH_VALUE is the near-to-far distance (orthographic). The cube's
+# diagonal is 1.73, so 100 leaves 28x the geometry's extent in hand and still
+# buys ~10^5 levels, a 10,000x improvement. Checked: all 99,999 points stay
+# inside the frustum at every azimuth and elevation, at every zoom step and after
+# a pan, so the tighter range clips nothing.
+#
+# FLY_CAMERA_DEPTH_VALUE is a far/near *ratio* (the fly camera is perspective at
+# fov 50). Tighter is better precision, but a small ratio clips what the camera
+# closes on while flying, so it is kept conservative and still worth 30x.
+TURNTABLE_DEPTH_VALUE = 100.0
+FLY_CAMERA_DEPTH_VALUE = 1000.0
+
 
 class VolumeCanvas(SceneCanvas):
     """Vispy canvas: depth-tested point cloud, orbit/fly cameras, hover picking.
@@ -130,11 +151,13 @@ class VolumeCanvas(SceneCanvas):
     def _new_point_layer(parent):
         """A point layer, with the one rendering contract the cloud uses.
 
-        Depth testing is ON: occlusion is then decided by the depth buffer and
-        looks the same from every angle. With it off, which point covered which
-        was decided by draw order alone, which is row order -- so the cloud
-        occluded correctly seen from one side and looked straight through from
-        the other.
+        Depth testing is ON, and it only orders the cloud at all because the
+        camera runs TURNTABLE_DEPTH_VALUE: vispy's default of 1e6 spread 24
+        bits over a range a million times wider than the scene, leaving the
+        cloud ten distinguishable levels, so points sharing a level were
+        ordered by nothing and the answer changed with the pointing direction.
+        Depth testing off would be worse: it makes draw order the only answer,
+        and draw order is row order.
 
         Antialiasing is OFF, and that is not cosmetic. The soft edge is drawn as
         a rim fading to transparent (`gl_FragColor = vec4(rgb, alpha*face.a)` in
@@ -167,6 +190,7 @@ class VolumeCanvas(SceneCanvas):
         self.turntable = scene.cameras.TurntableCamera(
             fov=0.0, elevation=28.0, azimuth=-55.0
         )
+        self.turntable.depth_value = TURNTABLE_DEPTH_VALUE
         self.camera = self.turntable
         self.view.camera = self.turntable
         # The mouse belongs to the window, which implements the engine's
@@ -1006,6 +1030,7 @@ class VolumeCanvas(SceneCanvas):
             if self.fly_camera is None:
                 self.fly_camera = FirstPersonCamera(fov=50.0,
                                                     up="+%s" % FLY_UP_AXIS)
+                self.fly_camera.depth_value = FLY_CAMERA_DEPTH_VALUE
             self.view.camera = self.fly_camera
             self.camera = self.fly_camera
             self.is_fly = True
@@ -1062,8 +1087,13 @@ class VolumeCanvas(SceneCanvas):
         from the live camera when the view is rendered, because a screenshot
         that quietly re-framed would not be the view being captured.
         """
-        return scene.cameras.TurntableCamera(
+        cam = scene.cameras.TurntableCamera(
             fov=0.0, up="+z", azimuth=azimuth, elevation=elevation)
+        # The same depth range the live view runs: a panel is the view turned, so
+        # it has to order the cloud the same way or a screenshot would disagree
+        # with what the reader has just been looking at.
+        cam.depth_value = TURNTABLE_DEPTH_VALUE
+        return cam
 
     def render_frame(self, size=None):
         """The scene as it stands, as an (h, w, 4) uint8 RGBA image."""

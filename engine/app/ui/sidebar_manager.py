@@ -59,9 +59,7 @@ class SidebarManager:
         self.dat_status = None
         self.dat_dir = None
 
-        # Carriers section
-        self.car_rows = {}
-        self.car_dyn = None
+        # Carrier section
         self.car_status = None
         self.car_current = None
         self._loading = False
@@ -210,7 +208,7 @@ class SidebarManager:
         # manifest-owned file goes here, and the unlink below is the safety
         # net for a file dropped into the folder by hand.
         if was_loaded:
-            self._remove_series(name)
+            self._remove_series(name, confirm=False)
         path = SERIES_DIR / filename
         try:
             if path.exists():
@@ -239,6 +237,26 @@ class SidebarManager:
             "computed. Nothing is loaded by this.")
         read.clicked.connect(self.read_datasets)
         row.addWidget(read)
+        gen = QPushButton("Regenerate")
+        gen.setToolTip("Regenerate all enabled and materialized datasets.")
+
+        def _regen():
+            from app.data import dataset_generators as dg
+            ans = QMessageBox.question(self.window, "Regenerate datasets",
+                "Regenerate all generated and materialized datasets for the "
+                "total carrier size?\n\nThis may be expensive.",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if ans != QMessageBox.Yes:
+                return
+            res = dg.regenerate_everything()
+            ok = sum(1 for r in res if r.get("ok") and not r.get("skipped"))
+            bad = [r.get("name") for r in res if not r.get("ok")]
+            self.dat_status.setText(
+                "Regenerated %d dataset(s)." % ok
+                + (" Failed: %s" % ", ".join(bad) if bad else ""))
+            self.read_datasets()
+        gen.clicked.connect(_regen)
+        row.addWidget(gen)
         row.addStretch(1)
         self._dat_layout = QVBoxLayout()
         host.layout().addLayout(row)
@@ -315,6 +333,12 @@ class SidebarManager:
 
     def _remove_computed_field(self, name):
         """Drop a computed field and everything that referenced it."""
+        from PySide6.QtWidgets import QMessageBox
+        ans = QMessageBox.question(self.window, "Remove computed field",
+            "Are you sure? Deletion is irreversible.\n\nRemove %r?" % name,
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if ans != QMessageBox.Yes:
+            return False
         from app.data.settings_store import PersistError
         try:
             if not self.engine.remove_computed(name):
@@ -381,11 +405,22 @@ class SidebarManager:
             self.dat_status.setText("Could not read the folder: %s" % exc)
             return 0
         applied = set(self.engine.dataset_names())
+        try:
+            from app.data import dataset_manifest
+            manifest = dataset_manifest.load_manifest()
+            known = manifest.setdefault("datasets", {})
+            added = [i["name"] for i in found if i["name"] not in known]
+            for name in added:
+                known[name] = {"type": "file", "name": name}
+            if added:
+                dataset_manifest.save_manifest(manifest)
+        except Exception:
+            pass
         for info in found:
             self._add_dataset_row(info, info["name"] in applied)
         if not found:
             self.dat_status.setText(
-                "No .csv in engine/data/datasets/ for this carrier size (%d). "
+                "No .csv in engine/data/datasets/ usable up to n<=%d. "
                 "A file is `n` plus one or more fields of your own; each row is "
                 "matched to the carrier by n." % self.engine.n_max)
         else:
@@ -401,16 +436,68 @@ class SidebarManager:
         fields = ", ".join(info["columns"])
         label = name if info["ok"] else "%s   not usable" % name
         cbox = QCheckBox(label)
+        try:
+            from app.data import dataset_manifest
+            entry = dataset_manifest.get_entry(name) or {}
+        except Exception:
+            entry = {}
+        origin = ("formula: %s" % entry["expr"]
+                  if entry.get("expr") else "origin: %s" % entry.get("type", "unknown"))
         cbox.setToolTip(info["reason"] or (
-            "%s\nfields: %s\n\neach row is matched to the carrier by n"
-            % (info["path"], fields or "none")))
+            "%s\nfields: %s\n%s\n\neach row is matched to the carrier by n"
+            % (info["path"], fields or "none", origin)))
         cbox.setEnabled(bool(info["ok"]))
         cbox.setChecked(bool(applied) and bool(info["ok"]))
         cbox.toggled.connect(
             lambda on, p=info["path"]: self._toggle_dataset(p, on))
         row.addWidget(cbox, 1)
+        rm = QPushButton("✕")
+        rm.setFixedSize(UI_BUTTON_H, UI_BUTTON_H)
+        rm.setToolTip("Delete this dataset from disk")
+        rm.clicked.connect(lambda _=False, p=info["path"]: self._delete_dataset(p))
+        row.addWidget(rm)
         self._dat_layout.addLayout(row)
-        self.dat_rows[name] = {"row": row, "cbox": cbox, "info": info}
+        self.dat_rows[name] = {"row": row, "cbox": cbox, "info": info, "rm": rm}
+
+
+    def _delete_dataset(self, path):
+        from PySide6.QtWidgets import QMessageBox
+        p = Path(path)
+        name = p.stem
+        answer = QMessageBox.question(
+            self.window, "Delete dataset",
+            "Are you sure? Deletion is irreversible.\n\nDelete %s from disk?"
+            % p.name,
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes:
+            return False
+        if name in self.engine.dataset_names():
+            try:
+                self.engine.remove_dataset(name)
+            except Exception:
+                pass
+        try:
+            if p.exists():
+                p.unlink()
+        except Exception as exc:
+            self.dat_status.setText("Could not delete %s: %s" % (p.name, exc))
+            return False
+        try:
+            from app.data import dataset_manifest
+            dataset_manifest.remove_dataset(name)
+        except Exception:
+            pass
+        if name in self.dat_rows:
+            try:
+                self.window._destroy_row(self._dat_layout, self.dat_rows[name]["row"])
+            except Exception:
+                pass
+            self.dat_rows.pop(name, None)
+        self.window._sync_field_combos()
+        self.window._sync_preset_controls()
+        self.window._refresh_focus()
+        self.dat_status.setText("%s deleted." % p.name)
+        return True
 
     def _toggle_dataset(self, path, on):
         """Apply or drop a dataset, and say what the alignment cost."""
@@ -441,148 +528,101 @@ class SidebarManager:
         self.window._sync_preset_controls()
         self.window._refresh_focus()
 
-    # ---- carriers section --------------------------------------------------
-
-    def read_carriers(self):
-        """Rescan the carriers folder, validate each file, apply the name rule."""
-        from app.data.dataset_loader import list_carriers, sanitize_name, CARRIERS_DIR
-        self._rebuild_rows("car_rows", self.car_dyn)
-        try:
-            found = list_carriers()
-        except Exception as exc:
-            self.car_status.setText("Could not read the folder: %s" % exc)
-            return 0
-        renamed = []
-        for info in found:
-            good = sanitize_name(info["name"])
-            if good != info["name"]:
-                src = info["path"]
-                dst = src.with_name(good + ".csv")
-                try:
-                    src.rename(dst)
-                    renamed.append("%s.csv -> %s.csv" % (src.name, dst.name))
-                    info = dict(info, name=good, path=dst)
-                except Exception as exc:
-                    self.car_status.setText("Could not rename %s: %s"
-                                            % (src.name, exc))
-            self._add_carrier_row(info)
-        ok = [i for i in found if i["ok"]]
-        if renamed:
-            self.car_status.setText("Renamed for the space convention: %s"
-                                    % "; ".join(renamed))
-        elif found:
-            self.car_status.setText(
-                "%d file(s) in %s, %d loadable."
-                % (len(found), CARRIERS_DIR.name, len(ok)))
-        else:
-            self.car_status.setText(
-                "No .csv in %s yet. Drop one in, then press Read folder."
-                % CARRIERS_DIR.name)
-        return len(found)
-
-    def _add_carrier_row(self, info):
-        name = info["name"]
-        if name in self.car_rows:
-            return
-        row = QHBoxLayout()
-        if info["ok"]:
-            label = "%s   %s rows   %.0f MB" % (name, info["rows"],
-                                                info["size_mb"])
-        else:
-            label = "%s   not loadable" % name
-        cbox = QCheckBox(label)
-        cbox.setToolTip(info["error"] or
-                        ("missing columns: %s" % ", ".join(info["missing"]))
-                        if not info["ok"] else
-                        "%s\n%s" % (info["path"], info["path"]))
-        cbox.setEnabled(info["ok"])
-        load = QPushButton("Load")
-        load.setFixedWidth(48)
-        load.setEnabled(info["ok"])
-        load.clicked.connect(
-            lambda _=False, p=info["path"]: self._load_carrier(str(p)))
-        row.addWidget(cbox, 1)
-        row.addWidget(load)
-        self.car_dyn.addLayout(row)
-        self.car_rows[name] = {"row": row, "cbox": cbox, "load": load,
-                               "info": info}
+    # ---- carrier section ---------------------------------------------------
 
     def set_carrier_label(self, path=None):
         n_rows = len(self.engine.n)
-        label = "Open: %s" % (path or self.window.carrier_path or "the default set")
-        self.car_current.setText("%s\n%d rows, n up to %d"
+        label = "Open: %s" % (path or self.window.carrier_path or "carrier")
+        self.car_current.setText("%s\n%d rows loaded, n up to %d"
                                  % (label, n_rows, self.engine.n_max))
 
-    def _load_carrier(self, path):
-        """Swap the carrier, on a worker thread. Returns True on success."""
-        from app.data.dataset_loader import load_carrier
+    def _reload_engine(self, total=None, loaded=None):
+        """Load the one carrier, sliced to `loaded`; no files are recreated."""
+        from app.data.dataset_loader import (
+            load_carrier, carrier_path, configured_total_carrier_size,
+            configured_loaded_carrier_size)
         if self._loading:
             self.car_status.setText("Already loading a carrier.")
             return False
+        total = int(total or configured_total_carrier_size())
+        loaded = min(int(loaded or configured_loaded_carrier_size()), total)
         self._loading = True
-        self.car_status.setText("Loading %s ..." % Path(path).name)
+        self.car_status.setText("Loading carrier ...")
         self._set_busy(True)
         QApplication.processEvents()
         try:
-            data = load_carrier(path)
+            data = load_carrier(size=total, limit=loaded)
             from app.core.filter_engine import FilterEngine
             engine = FilterEngine(data)
             self.window.rebind(engine)
-            self.window.carrier_path = path
+            self.window.carrier_path = str(carrier_path(total))
         except Exception as exc:
-            self.car_status.setText("Could not load %s: %s" % (Path(path).name, exc))
+            self.car_status.setText("Could not load carrier: %s" % exc)
             return False
         finally:
             self._loading = False
             self._set_busy(False)
-        self.read_carriers()
-        self.set_carrier_label(path)
+        self.set_carrier_label(self.window.carrier_path)
         self.read_datasets()
-        from app.data.dataset_loader import carrier_size_from_name
-        size = carrier_size_from_name(path)
-        if size and hasattr(self.window, "carrier_size_spin"):
-            self.window.carrier_size_spin.setValue(size)
-        self.car_status.setText("Loaded %s." % Path(path).name)
+        self.car_status.setText(
+            "Loaded n<=%d of the total n<=%d." % (self.engine.n_max, total))
         return True
 
-    def use_carrier_size(self, size):
-        """Persist `size`, generate the carrier if missing, then load it.
-
-        A carrier is one size (n = 2..N); the settings name the size in use so
-        only that one is ever on disk. Generating it is the slow path and says
-        so rather than freezing with no report.
-        """
+    def apply_loaded_size(self, size):
+        """Save the loaded size and re-ingest; the carrier file is untouched."""
         from app.data import settings_store
-        from app.data.dataset_loader import ensure_carrier, carrier_path_for_size
-        size = int(size)
         s = settings_store.load_settings()
-        s["carrier_size"] = size
+        total = int(s["total_carrier_size"])
+        size = min(max(1_000, int(size)), total)
+        s["loaded_carrier_size"] = size
+        saved = True
         try:
             settings_store.save_settings(s)
-            remembered = True
+        except Exception:
+            saved = False
+        ok = self._reload_engine(total=total, loaded=size)
+        if ok and not saved:
+            self.car_status.setText(
+                "Loaded n<=%d, but the size was not saved." % size)
+        return ok
+
+    def apply_total_size(self, size):
+        """Save the total, regenerate everything, then load the configured slice."""
+        from app.data import settings_store, dataset_generators
+        from app.data.dataset_loader import ensure_carrier
+        size = max(1_000, int(size))
+        s = settings_store.load_settings()
+        loaded = min(int(s["loaded_carrier_size"]), size)
+        s["total_carrier_size"] = size
+        s["loaded_carrier_size"] = loaded
+        saved = True
+        try:
+            settings_store.save_settings(s)
         except Exception as exc:
-            # Generating the carrier is worth doing regardless -- only the
-            # "which size next launch" memory is lost, and it is worth saying.
-            remembered = False
-            self.car_status.setText(
-                "n<=%d will be used now, but settings.json could not be "
-                "written (%s), so the size is not remembered." % (size, exc))
-        target = carrier_path_for_size(size)
-        if not target.exists():
-            self.car_status.setText("Generating carrier n<=%d ..." % size)
-            self._set_busy(True)
+            saved = False
+            self.car_status.setText("Total size not saved: %s" % exc)
+        self.car_status.setText("Generating carrier n<=%d ..." % size)
+        self._set_busy(True)
+        QApplication.processEvents()
+        try:
+            ensure_carrier(size, force=True)
+            self.car_status.setText("Regenerating datasets at n<=%d ..." % size)
             QApplication.processEvents()
-            try:
-                ensure_carrier(size)
-            except Exception as exc:
-                self.car_status.setText("Could not generate carrier: %s" % exc)
-                return False
-            finally:
-                self._set_busy(False)
-        ok = self._load_carrier(str(target))
-        if ok and not remembered:
+            res = dataset_generators.regenerate_everything(size)
+            bad = [r.get("name") for r in res if not r.get("ok")]
+        except Exception as exc:
+            self.car_status.setText("Could not regenerate: %s" % exc)
+            return False
+        finally:
+            self._set_busy(False)
+        ok = self._reload_engine(total=size, loaded=loaded)
+        if ok:
+            note = " Failed: %s" % ", ".join(bad) if bad else ""
+            if not saved:
+                note += " The total size was not saved."
             self.car_status.setText(
-                "Carrier n<=%d loaded, but its size was not saved." % size)
+                "Regenerated everything at n<=%d; loaded n<=%d.%s"
+                % (size, loaded, note))
         return ok
 
     def _set_busy(self, on):
@@ -714,13 +754,23 @@ class SidebarManager:
         self.window._refresh_focus()
         self.save_series(silent=True)
 
-    def _remove_series(self, name):
+    def _remove_series(self, name, confirm=True):
+        if confirm:
+            from PySide6.QtWidgets import QMessageBox
+            ans = QMessageBox.question(self.window, "Remove series",
+                "Are you sure? Deletion is irreversible.\n\nRemove %r?" % name,
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if ans != QMessageBox.Yes:
+                return False
         self.engine.remove_series(name)
         row = self.series_rows.pop(name, None)
         if row is not None:
             self.window._destroy_row(self.series_dyn, row["row"])
+        self.window._sync_field_combos()
+        self.window._sync_preset_controls()
         self.window._refresh_focus()
         self.save_series(silent=True)
+        return True
 
     def refresh_bounds(self):
         """After the carrier grows: reclip series and rebuild rows."""

@@ -176,6 +176,10 @@ def run(ctx):
            % (landed, win4.rule_edit.text(), e4.color_count_key(),
               int(e4.focus_mask().sum()), expect))
     finally:
+        # These are throwaway windows over the same series store; letting their
+        # close handler save would rewrite the real store from an engine that
+        # never loaded it.
+        win4.on_window_close = lambda: None
         win4.close()
 
     # A session written against a different carrier must be refused, not
@@ -193,6 +197,7 @@ def run(ctx):
         refused2 = _restore_with(win2, other) is False
         kept_empty = win2.rule_edit.text() == ""
     finally:
+        win2.on_window_close = lambda: None
         win2.close()
     chk("a session naming a different carrier is refused outright",
        refused2 and kept_empty,
@@ -209,6 +214,7 @@ def run(ctx):
         refused3 = _restore_with(win3, stale) is False
         kept_empty3 = win3.rule_edit.text() == ""
     finally:
+        win3.on_window_close = lambda: None
         win3.close()
     chk("a session whose rule no longer parses is refused, not half-applied",
        refused3 and kept_empty3,

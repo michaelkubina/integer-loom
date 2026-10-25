@@ -1,9 +1,9 @@
 """Integer Loom entry point.
 
 Usage:
-    python main.py [--csv path] [--selftest] [--uitest]
+    python main.py [--size N] [--generate] [--selftest] [--uitest]
 
---selftest runs in headless mode: loads the dataset, verifies loader and
+--selftest runs in headless mode: loads the carrier, verifies loader and
 filter engine, prints layer counts and exits without opening the GUI.
 --uitest builds the real window under an offscreen Qt platform and walks the
 controls, the mouse schema and the two view modes.
@@ -19,13 +19,10 @@ from pathlib import Path
 def main(argv=None):
     _here = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(description="Integer Loom")
-    parser.add_argument("--csv", default=None,
-                        help="path to a carrier CSV (default: the size in "
-                             "settings.json, generated on demand)")
     parser.add_argument("--size", type=int, default=None,
-                        help="carrier size n<=N (default: settings, 1M)")
+                        help="total carrier size n<=N (default: settings)")
     parser.add_argument("--generate", action="store_true",
-                        help="regenerate the carrier CSV first")
+                        help="regenerate the carrier and all custom datasets")
     parser.add_argument("--selftest", action="store_true",
                         help="run headless loader/filter checks and exit")
     parser.add_argument("--uitest", action="store_true",
@@ -38,36 +35,25 @@ def main(argv=None):
     # top-level name, so that directory has to be importable as well.
     sys.path.insert(0, str(_here / "tests"))
     from app.data.dataset_loader import (
-        load_carrier, ensure_carrier, carrier_path_for_size,
-        carrier_size_from_name, configured_carrier_size)
+        load_carrier, ensure_carrier, configured_total_carrier_size)
     from app.core.filter_engine import FilterEngine
 
     def announce(size):
         print("carrier n<=%d not found; generating it..." % size)
 
-    if args.csv is not None:
-        csv_path = Path(args.csv)
-        if args.generate or not csv_path.exists():
-            size = (args.size or carrier_size_from_name(csv_path)
-                    or configured_carrier_size())
-            from app.data.dataset_generator import main as gen_main
-            print("generating carrier %s (n<=%d)..." % (csv_path, size))
-            if gen_main(["--out", str(csv_path), "--max", str(size)]) != 0:
-                return 1
-    elif args.selftest or args.uitest:
-        # The checks only need the shape of a carrier, and the 100k set keeps
-        # them fast; the GUI gets the size the settings ask for.
-        csv_path = ensure_carrier(args.size or 100_000, progress=announce)
+    total = args.size or configured_total_carrier_size()
+    if args.generate:
+        print("regenerating carrier n<=%d and its datasets ..." % total)
+        csv_path = ensure_carrier(total, force=True)
+        from app.data import dataset_generators
+        dataset_generators.regenerate_everything(total)
     else:
-        size = args.size or configured_carrier_size()
-        if args.generate:
-            print("regenerating carrier n<=%d ..." % size)
-            from app.data.dataset_generator import generate_carrier
-            csv_path = generate_carrier(size, carrier_path_for_size(size))
-        else:
-            csv_path = ensure_carrier(size, progress=announce)
+        csv_path = ensure_carrier(total, progress=announce)
 
-    data = load_carrier(str(csv_path))
+    # The app always ingests the configured slice; the checks load the whole
+    # total so they see the full carrier whatever the loaded setting says.
+    data = load_carrier(size=total,
+                        limit=total if args.selftest else None)
     engine = FilterEngine(data)
 
     if args.selftest:
@@ -75,14 +61,23 @@ def main(argv=None):
         return selftest.run(engine, data)
 
     if args.uitest:
-        import uitest
-        return uitest.run(engine)
+        # The checks exercise the series store, and the window saves it on
+        # close. Run against a scratch copy so the real set survives the suite.
+        import shutil
+        import tempfile
+        from app.data import series_store
+        real_dir = series_store.SERIES_DIR
+        series_store.SERIES_DIR = Path(tempfile.mkdtemp(prefix="uitest-series-"))
+        try:
+            for src in real_dir.glob("*.txt"):
+                shutil.copy2(src, series_store.SERIES_DIR / src.name)
+            import uitest
+            return uitest.run(engine)
+        finally:
+            shutil.rmtree(series_store.SERIES_DIR, ignore_errors=True)
+            series_store.SERIES_DIR = real_dir
 
-    from PySide6.QtWidgets import QApplication
-    from app.ui.canvas import VolumeCanvas
-    from app.ui.window import VolumeWindow
     from app.data.series_store import load as load_series
-
     try:
         restored = load_series(engine)
         if restored:
@@ -90,6 +85,10 @@ def main(argv=None):
     except Exception as exc:
         # Not silent: a broken store must not look exactly like an empty one.
         print("saved series not loaded: %s" % exc)
+
+    from PySide6.QtWidgets import QApplication
+    from app.ui.canvas import VolumeCanvas
+    from app.ui.window import VolumeWindow
     app = QApplication.instance() or QApplication(sys.argv)
     win = VolumeWindow(engine, VolumeCanvas(engine),
                      carrier_path=str(csv_path))

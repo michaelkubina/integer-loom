@@ -14,6 +14,7 @@ control, the full filter engine — use the engine.
 | --- | --- |
 | `interactive_visualization.html` | the viewer, self-contained and offline |
 | `interactive_visualization.ipynb` | the notebook that produces it |
+| `carrier_10_000.csv` | the notebook's own 10k dataset |
 
 ## Opening it
 
@@ -53,13 +54,10 @@ Filters combine, and the point count updates as they change.
 
 ## Regenerating
 
-The notebook reads [`datasets/`](../datasets) by walking up the tree, so it
-runs from anywhere. It defaults to the 10k carrier:
+The notebook reads its own copy, `carrier_10_000.csv`,
+from this folder. It runs from anywhere:
 
 ```
 cd interactive_visualization
 ../.venv/bin/python -m jupyter interactive_visualization.ipynb
 ```
-
-Point `DATASET` at the 100k or 1m file for more; the browser slows well
-before 1m.

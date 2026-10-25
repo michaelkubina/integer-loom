@@ -40,6 +40,12 @@ def _quat_from_matrix(m):
 # defensible on its own; two would not.
 FLY_UP_AXIS = "z"
 FLY_UP = np.array([0.0, 0.0, 1.0])
+# The cloud is normalised to the unit cube, so the point it is worth flying
+# toward is its centre. Flight speed scales with how far the eye is from this,
+# and that is the whole reason: `_scale_factor` is set once from the scene
+# extent and never changes with depth, so a step that crosses the volume in
+# three seconds overshoots every point once the camera is among them.
+SCENE_CENTRE = np.array([0.5, 0.5, 0.5])
 # Any direction perpendicular to FLY_UP, to measure yaw against. The choice only
 # fixes where yaw reads zero, and re-anchoring on every press means even that is
 # not observable -- but it must be fixed *somewhere*, and a constant is a place
@@ -97,7 +103,9 @@ class FirstPersonCamera(FlyCamera):
 
     WASD/arrows/Space/Shift fly with the base camera's smoothed velocity (no
     position jumps when a timer tick is delayed), and the wheel hops
-    forward/back a fixed step instead of feeding the glide accumulator.
+    forward/back instead of feeding the glide accumulator. Both the hop and
+    the WASD step scale with how deep the eye is, so a dive does not end in
+    a blur -- see `_flight_scale`.
 
     See UI_RULES.md section 8.
     """
@@ -116,6 +124,18 @@ class FirstPersonCamera(FlyCamera):
     # does at its pitch limit. The turntable clamps its elevation for the same
     # reason.
     MAX_ELEVATION_DEG = 89.0
+    # The floor on the flight scale, and why there is one: the scale is the
+    # eye's distance to SCENE_CENTRE over the entry distance, so at the exact
+    # centre it is zero and the camera is stuck -- unable to reach the point it
+    # is stopped at and unable to leave it. Clamped here the last stretch still
+    # crawls at 5% speed instead of freezing.
+    MIN_FLIGHT_SCALE = 0.05
+    # Translation damping, higher than vispy's 0.05 for a reason. 0.05 leaves
+    # the terminal speed crossing the whole cube in 0.35 s and, worse, coasting
+    # 35% of the cube after the key is released -- the camera has momentum the
+    # user did not ask for. 0.15 crosses in ~1.2 s and cuts the coast to ~6%.
+    # Rotation keeps vispy's 0.1: it is not the axis that felt wrong.
+    FLIGHT_TRANSLATION_DAMPING = 0.15
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -136,6 +156,33 @@ class FirstPersonCamera(FlyCamera):
         # look must NOT be re-leveled by the base class's auto-roll, or the
         # horizon spins as you pitch and looking around feels broken.
         self.auto_roll = False
+
+    def _flight_scale(self):
+        """How far the flight step shrinks as the eye closes on the cloud.
+
+        `_scale_factor` is set once from the scene extent and never varies with
+        depth, so the stock step crosses the whole volume in about three
+        seconds -- right for leaving it and wrong for being inside it, where the
+        step is larger than the spacing between points and every press throws
+        the camera past what it was about to look at. The step is therefore
+        scaled by the eye's distance to SCENE_CENTRE, divided by the distance
+        the fly-entry pose sits at. That quotient is 1.0 where the camera enters
+        Free-Fly and falls off as the dive goes deeper.
+
+        Capped at 1.0, and that cap is not decoration: SCENE_CENTRE is a point,
+        so moving *away* from it -- strafing, or climbing, or backing out --
+        increases the distance even while the camera is still buried in the
+        cloud, which without the cap would speed the camera up exactly on the
+        A/D and Space/Shift axes. Flight is at most the entry rate, and only
+        slower from there.
+        """
+        eye = np.asarray(self._center, dtype=float)
+        depth = float(np.linalg.norm(eye - SCENE_CENTRE))
+        # The same distance _pose_fly_entry places the eye at: how far back the
+        # turntable's scale_factor projects under this camera's field of view.
+        entered = self._scale_factor / (2.0 * math.tan(
+            math.radians(float(self.fov)) * 0.5))
+        return min(1.0, max(depth / max(entered, 1e-9), self.MIN_FLIGHT_SCALE))
 
     def _move_basis(self):
         """(forward, right, up) derived from the camera's render orientation.
@@ -302,9 +349,10 @@ class FirstPersonCamera(FlyCamera):
             if not modifiers:
                 pf, _, _ = self._move_basis()
                 dv = np.array([1.0 / d for d in self._flip_factors])
+                hop = (event.delta[1] * self.WHEEL_HOP * self._scale_factor
+                       * self._flight_scale())
                 self._center = tuple(
-                    np.array(self._center)
-                    + pf * dv[0] * event.delta[1] * self.WHEEL_HOP * self._scale_factor
+                    np.array(self._center) + pf * dv[0] * hop
                 )
                 self._update_from_mouse = True
                 event.handled = True
@@ -350,7 +398,7 @@ class FirstPersonCamera(FlyCamera):
         # velocity ramps toward the held keys and decays on release, so an
         # erratic timer dt (a stutter frame) never produces a position jump.
         self._speed += acc * 0.1
-        reduce = np.array([0.05, 0.05, 0.05, 0.1, 0.1, 0.1])
+        reduce = np.array([self.FLIGHT_TRANSLATION_DAMPING] * 3 + [0.1] * 3)
         reduce[self._brake > 0] = 0.2
         self._speed -= self._speed * reduce
         if np.abs(self._speed).max() < 0.05:
@@ -362,7 +410,7 @@ class FirstPersonCamera(FlyCamera):
                 self._speed[0] * pf * dv[0]
                 + self._speed[1] * pr * dv[1]
                 + self._speed[2] * pu * dv[2]
-            ) * (self._scale_factor * rel_speed)
+            ) * (self._scale_factor * self._flight_scale() * rel_speed)
             self._center = tuple(np.array(self._center) + move)
 
         # Rotate from the *ramped* speed vector, not the raw key thrust, so

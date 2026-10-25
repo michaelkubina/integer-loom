@@ -1,7 +1,8 @@
 """Persistent settings for the engine.
 
-Minimal, flat JSON: carrier_size (int), computed_fields (list of {name, expr}),
-presets (list of {name, axes, labels}). All paths under engine/data/.
+Minimal, flat JSON: total_carrier_size and loaded_carrier_size (ints),
+computed_fields (list of {name, expr}), presets (list of {name, axes, labels}).
+All paths under engine/data/.
 """
 
 from __future__ import annotations
@@ -12,7 +13,8 @@ from pathlib import Path
 SETTINGS_PATH = Path(__file__).resolve().parents[2] / "data" / "settings.json"
 
 DEFAULTS = {
-    "carrier_size": 100_000,
+    "total_carrier_size": 100_000,
+    "loaded_carrier_size": 100_000,
     "computed_fields": [],
     "presets": [],
 }
@@ -20,6 +22,13 @@ DEFAULTS = {
 
 def _ensure_dir():
     SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+
+def _size(value, fallback):
+    try:
+        return max(1_000, int(value))
+    except Exception:
+        return fallback
 
 
 def load_settings() -> dict:
@@ -30,21 +39,22 @@ def load_settings() -> dict:
                 data = json.load(f)
             if isinstance(data, dict):
                 out = DEFAULTS.copy()
-                out.update({k: v for k, v in data.items() if k in DEFAULTS})
-                # coerce types
-                if "carrier_size" in data:
-                    try:
-                        out["carrier_size"] = int(data["carrier_size"])
-                    except Exception:
-                        out["carrier_size"] = DEFAULTS["carrier_size"]
-                if "computed_fields" not in data or not isinstance(data["computed_fields"], list):
+                # Legacy: one size meant both tiers.
+                total = data.get("total_carrier_size", data.get("carrier_size"))
+                out["total_carrier_size"] = _size(total, DEFAULTS["total_carrier_size"])
+                out["loaded_carrier_size"] = _size(
+                    data.get("loaded_carrier_size", out["total_carrier_size"]),
+                    out["total_carrier_size"])
+                out["loaded_carrier_size"] = min(out["loaded_carrier_size"],
+                                                 out["total_carrier_size"])
+                if not isinstance(data.get("computed_fields"), list):
                     out["computed_fields"] = []
                 else:
                     out["computed_fields"] = [
                         c for c in data["computed_fields"]
                         if isinstance(c, dict) and isinstance(c.get("name"), str) and isinstance(c.get("expr"), str)
                     ]
-                if "presets" not in data or not isinstance(data["presets"], list):
+                if not isinstance(data.get("presets"), list):
                     out["presets"] = []
                 else:
                     out["presets"] = [

@@ -1,11 +1,11 @@
-"""Carrier switching: a second load completes and clears its busy state.
+"""Carrier loading: one total carrier, sliced by the loaded size.
 
 `_read_catalog` destroys the previous rows before rebuilding, and that path
 only runs on the *second* scan -- at startup there is nothing to destroy. A
-load therefore first hit it exactly when the user switched carriers, and a
-failure there left `_loading` set with the busy overlay up, which reads as an
-eternal "Loading carrier…". This pins the switch: it completes, the new
-carrier's rows are in place, and the busy state is clear.
+reload therefore hits it exactly when the loaded size changes, and a failure
+there left `_loading` set with the busy overlay up, which reads as an eternal
+"Loading carrier…". This pins the reload: it completes, the slice is in place,
+and the busy state is clear.
 
 It also pins deleting a set from the folder. That path unlinked the file and
 stopped there: the set stayed in the engine, went on filtering and drawing,
@@ -19,18 +19,33 @@ from __future__ import annotations
 def run(ctx):
     win = ctx.win
     from app.data import dataset_loader
-    small = dataset_loader.CARRIERS_DIR / "spectral_geometry_dataset_1_000.csv"
+    total = dataset_loader.configured_total_carrier_size()
+    path = dataset_loader.carrier_path(total)
 
-    ctx.chk("switch target exists", small.exists(), str(small))
-    # The startup scan left rows to destroy; that rebuild is what the switch
+    ctx.chk("the single carrier exists", path.exists(), str(path))
+    # The startup scan left rows to destroy; that rebuild is what the reload
     # exercises and what a fresh single load never reaches.
-    ctx.chk("catalog rows present before the switch",
+    ctx.chk("catalog rows present before the reload",
             len(win.catalog_rows) > 0, "rows=%d" % len(win.catalog_rows))
 
-    ok = win._load_carrier(str(small))
-    ctx.chk("a carrier switch completes", ok)
-    ctx.chk("the new carrier has its rows",
-            len(win.engine.n) == 999, "rows=%d" % len(win.engine.n))
+    # A member above the loaded slice is what a clipped view would lose.
+    raw_name = "uitest_raw_probe"
+    win.engine.add_series(raw_name, [6, 28, 496, 99_991])
+    raw_before = {name: len(vals)
+                  for name, vals in win.engine.series_raw.items()}
+    loaded = min(1000, total)
+    ok = win.sidebar._reload_engine(total=total, loaded=loaded)
+    ctx.chk("a loaded-size change completes", ok)
+    ctx.chk("the slice reaches the requested n",
+            win.engine.n_max == loaded,
+            "n_max=%d want=%d" % (win.engine.n_max, loaded))
+    ctx.chk("the reload keeps series members outside the loaded slice",
+            all(len(win.engine.series_raw.get(name, ())) == count
+                for name, count in raw_before.items()),
+            "before=%s after=%s"
+            % (raw_before, {n: len(v)
+                            for n, v in win.engine.series_raw.items()}))
+    win.engine.remove_series(raw_name)
     ctx.chk("the loading flag is clear", win._loading is False)
     ctx.chk("the busy overlay is hidden",
             not getattr(win, "_busy_label", None) or
@@ -41,7 +56,6 @@ def run(ctx):
     # the file is genuinely on disk when the delete runs.
     from PySide6.QtWidgets import QMessageBox
     from app.data.series_store import SERIES_DIR
-    from app.ui import sidebar_manager as sm
 
     name = "uitest_catalog_probe"
     path = SERIES_DIR / ("%s.txt" % name)

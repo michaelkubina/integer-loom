@@ -1,1 +1,22 @@
-[]
+[
+  {
+    "name": "lucas-numbers",
+    "file": "lucas-numbers.txt",
+    "color": [
+      0.1,
+      0.95,
+      0.95
+    ],
+    "visible": false
+  },
+  {
+    "name": "lucas-prp",
+    "file": "lucas-prp.txt",
+    "color": [
+      1.0,
+      0.55,
+      0.15
+    ],
+    "visible": false
+  }
+]

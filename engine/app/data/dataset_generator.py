@@ -34,7 +34,7 @@ import pandas as pd
 
 START = 2
 MAX = 1_000_000
-DEFAULT_OUT = Path(__file__).resolve().parents[2] / "data" / "carriers" / "spectral_geometry_dataset_1_000_000.csv"
+DEFAULT_OUT = Path(__file__).resolve().parents[2] / "data" / "carriers" / "carrier_1_000_000.csv"
 
 COLUMNS = [
     "n", "K_exact", "K_float", "Omega", "omega",
@@ -388,7 +388,7 @@ def generate_carrier(max_n: int = MAX, out_path: Path | str | None = None) -> Pa
     m = int(max_n)
     if out_path is None:
         out_path = Path(__file__).resolve().parents[2] / "data" / "carriers" \
-            / ("spectral_geometry_dataset_%s.csv" % format(m, "_"))
+            / ("carrier_%s.csv" % format(m, "_"))
     else:
         out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)

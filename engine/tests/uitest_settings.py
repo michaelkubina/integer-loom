@@ -51,6 +51,29 @@ def run(ctx):
                          win.engine.color_count_key()),
             "boxes=%s" % (boxes(),))
 
+        # ---- the depth buffer must have room for the cloud -----------------
+        # Vispy's default depth_value of 1e6 spreads 24 bits across a range a
+        # million times wider than this scene, which left the whole cloud ten
+        # distinguishable depth levels: points that shared a level were ordered
+        # by nothing at all, so which one covered which changed with the
+        # pointing direction. What is asserted is the measured consequence --
+        # how many levels the cloud's own NDC z span buys -- not the constant,
+        # because the constant is only worth what it does to the projection.
+        import numpy as _np
+        _pos = win.canvas._norm(win.engine.coordinates())
+        _cam = win.canvas.camera
+        _t = win.canvas._render_transform()
+        _mat = win.canvas._render_matrix(_t, _pos)
+        _hom = _np.ones((len(_pos), 4))
+        _hom[:, :3] = _pos
+        _clip = _hom @ _mat
+        _z = (_clip[:, :3] / _clip[:, 3:4])[:, 2]
+        _levels = (_z.max() - _z.min()) / 2.0 * 2 ** 24
+        chk("the depth buffer can order the point cloud",
+            _levels > 10000.0 and bool((_z >= -1.0).all() and (_z <= 1.0).all()),
+            "depth levels=%.0f points-in-frustum=%d/%d"
+            % (_levels, int(((_z >= -1.0) & (_z <= 1.0)).sum()), len(_z)))
+
         # ---- choosing a theme re-skins the window and saves the session ----
         candidate = "light"          # a theme whose panel differs from dark
         override = "viridis"         # a ramp, whatever the theme's own is
@@ -184,8 +207,15 @@ def run(ctx):
                 row is not None and row["rm"].isEnabled(),
                 "rows=%s" % sorted(win.sidebar.field_rows))
             if row is not None:
-                row["rm"].click()
-                app.processEvents()
+                from PySide6.QtWidgets import QMessageBox
+                real_q = QMessageBox.question
+                QMessageBox.question = staticmethod(
+                    lambda *_a, **_k: QMessageBox.Yes)
+                try:
+                    row["rm"].click()
+                    app.processEvents()
+                finally:
+                    QMessageBox.question = real_q
             chk("clicking the ✕ drops the field, its row and its picker entry",
                 "probe_gone" not in win.engine.computed_fields
                 and "probe_gone" not in win.engine.computed_exprs
@@ -251,12 +281,14 @@ def run(ctx):
         tmp = Path(tempfile.mkdtemp(prefix="mat-"))
         try:
             from app.data.dataset_materializer import materialize
-            from app.data.dataset_loader import _dataset_n_max
+            from app.data.dataset_loader import (
+                _dataset_n_max, configured_total_carrier_size)
             p = materialize(win.engine, "probe_mat", "Omega - omega",
                             directory=tmp, overwrite=True)
-            chk("materialising an expression writes a size-matching dataset",
-                p.name == "probe_mat.csv" and _dataset_n_max(p) == win.engine.n_max,
-                "n_max=%s" % _dataset_n_max(p))
+            total = configured_total_carrier_size()
+            chk("materialising writes one dataset over the full total carrier",
+                p.name == "probe_mat.csv" and _dataset_n_max(p) == total,
+                "n_max=%s total=%s" % (_dataset_n_max(p), total))
             refused2 = False
             try:
                 materialize(win.engine, "K", "K", directory=tmp, overwrite=True)
@@ -269,9 +301,9 @@ def run(ctx):
         # ---- the picker hides datasets built for another carrier size -------
         from app.data.dataset_loader import list_datasets
         matched = list_datasets(carrier_size=win.engine.n_max)
-        unmatched = list_datasets(carrier_size=8899)
-        chk("the picker hides datasets for another carrier size",
-            all(i.get("n_max") == win.engine.n_max for i in matched)
+        unmatched = list_datasets(carrier_size=100_000_001)
+        chk("the picker keeps a superset and hides a dataset too short",
+            all(i.get("n_max") >= win.engine.n_max for i in matched)
             and not unmatched,
             "matched=%d unmatched=%d" % (len(matched), len(unmatched)))
 

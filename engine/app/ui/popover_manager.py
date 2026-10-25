@@ -186,28 +186,20 @@ class PopoverManager:
         lay.setSizeConstraint(QVBoxLayout.SetFixedSize)
         return host
 
-    def lift_above_bar(self, widget, clearance, right=0):
+    def lift_above_bar(self, widget, clearance, right=0, left=0):
         """Float `widget` clear of the rule bar.
 
         A bottom-anchored overlay would sit underneath the bar. A transparent
         host whose layout carries a bottom margin lifts the child clear by the
         bar's height; the child keeps its own attributes and only gains a
-        parent. `right` adds a right margin for the corner boxes.
-
-        The host is only transparent because `QWidget#overlayHost` says so in
-        the .qss. It has to be named for that rule to reach it, and it does
-        need it: every overlay shares the cell with the canvas and with the
-        others, so an unnamed host takes the `QWidget` background and paints
-        an opaque panel over whatever it overlaps. The inspector's host is
-        taller than the inspector -- the clearance is a bottom margin, so the
-        host runs down past the frame to hold it clear -- which put that panel
-        squarely on top of the count box in the lower-right corner.
+        parent. `right` adds a right margin for the corner boxes, `left` adds a
+        left margin.
         """
         host = QWidget()
         host.setObjectName("overlayHost")
         host.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         lay = QVBoxLayout(host)
-        lay.setContentsMargins(0, 0, right, clearance)
+        lay.setContentsMargins(left, 0, right, clearance)
         lay.addWidget(widget)
         lay.setSizeConstraint(QVBoxLayout.SetFixedSize)
         return host

@@ -1983,7 +1983,7 @@ def run(engine, data):
     _ss.SETTINGS_PATH = _Path(_tf.mkdtemp(prefix="ss-")) / "settings.json"
     _ss.SETTINGS_PATH.mkdir()          # a directory cannot be opened for writing
     try:
-        _ss.save_settings({"carrier_size": 100})
+        _ss.save_settings({"total_carrier_size": 100})
         _write_failed = "NO -- it returned normally"
     except _ss.PersistError as _exc:
         _write_failed = "PersistError: %s" % _exc

@@ -162,6 +162,12 @@ class MacroManager:
 
     def _remove_macro(self, name):
         """Drop a custom macro from the registry and from macros.json."""
+        from PySide6.QtWidgets import QMessageBox
+        ans = QMessageBox.question(self.window, "Remove macro",
+            "Are you sure? Deletion is irreversible.\n\nRemove %s()?" % name,
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if ans != QMessageBox.Yes:
+            return False
         try:
             self.engine.remove_macro(name)
             self.engine.save_macros()

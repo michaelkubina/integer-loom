@@ -222,10 +222,6 @@ ZOOM_DRAG_PER_PX = 0.007
 ZOOM_SCALE_MIN = 1e-3
 ZOOM_SCALE_MAX = 1e3
 
-# ---- UI tokens -------------------------------------------------------------
-VERSION = "0.7.0"
-
-
 def _bar_divider():
     """A thin vertical rule between two of the action bar's areas."""
     # A QFrame, not a QWidget: the QSS rule is `QFrame#barDivider`, and a type
@@ -239,7 +235,7 @@ def _bar_divider():
 
 # The app's version, in semantic versioning: MAJOR.MINOR.PATCH. One string, so
 # the title bar, the help dialog and any "about" surface quote the same one.
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 
 class VolumeWindow(QMainWindow):
@@ -423,11 +419,22 @@ class VolumeWindow(QMainWindow):
             self.focus_count, count_margin, right=count_margin)
         self.insp_holder = self.popover_manager.lift_above_bar(
             self.insp, count_margin + self.focus_count.sizeHint().height() + theme.UI_GAP)
+        # Version string in the lowest left corner.
+        from PySide6.QtGui import QFontMetrics
+        self.version_label = QLabel(f"v{VERSION}")
+        self.version_label.setObjectName("versionLabel")
+        self.version_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        fm_v = QFontMetrics(self.version_label.font())
+        self.version_label.setMinimumHeight(fm_v.lineSpacing())
+        self.version_holder = self.popover_manager.lift_above_bar(
+            self.version_label, theme.UI_GAP, left=count_margin)
         va.addWidget(self.rule_bar, 0, 0,
                      alignment=Qt.AlignBottom | Qt.AlignHCenter)
         va.addWidget(self.count_holder, 0, 0,
                      alignment=Qt.AlignBottom | Qt.AlignRight)
         va.addWidget(self.hint_holder, 0, 0,
+                     alignment=Qt.AlignBottom | Qt.AlignLeft)
+        va.addWidget(self.version_holder, 0, 0,
                      alignment=Qt.AlignBottom | Qt.AlignLeft)
         va.addWidget(self.insp_holder, 0, 0,
                      alignment=Qt.AlignBottom | Qt.AlignRight)
@@ -740,51 +747,50 @@ class VolumeWindow(QMainWindow):
         # ---- the carrier picker ----------------------------------------
         car_box = QGroupBox("Carrier")
         car_box.setToolTip(
-            "Which set of numbers everything else is read against. Loading one "
-            "keeps the rule, the mode, the datasets and the series, so a switch "
-            "is a comparison rather than a reset.")
+            "One carrier, generated once up to the total size. The loaded size "
+            "only slices what enters the engine; it never changes the file.")
         car_layout = QVBoxLayout(car_box)
         self.sidebar.car_current = QLabel()
         self.sidebar.car_current.setWordWrap(True)
         car_layout.addWidget(self.sidebar.car_current)
-        # The one carrier size in use. A carrier is n = 2..N and is generated on
-        # demand, so every size is not computed up front -- only the one named
-        # here (default 1M from settings).
-        from app.data.dataset_loader import configured_carrier_size
-        size_row = QHBoxLayout()
-        size_row.addWidget(QLabel("Size"))
-        self.carrier_size_spin = QSpinBox()
-        self.carrier_size_spin.setRange(1_000, 100_000_000)
-        self.carrier_size_spin.setSingleStep(1_000)
-        self.carrier_size_spin.setGroupSeparatorShown(True)
-        self.carrier_size_spin.setValue(configured_carrier_size())
-        self.carrier_size_spin.setToolTip(
-            "The carrier size in use (n up to N). Saved to settings.json; the "
-            "carrier is generated on demand if it is not on disk.")
-        size_row.addWidget(self.carrier_size_spin, 1)
-        size_btn = QPushButton("Use size")
-        size_btn.setToolTip("Save this size and load its carrier, generating it "
-                            "if it is not on disk yet.")
-        size_btn.clicked.connect(self._apply_carrier_size)
-        size_row.addWidget(size_btn)
-        car_layout.addLayout(size_row)
-        pick_row = QHBoxLayout()
-        car_read = QPushButton("Read folder")
-        car_read.setToolTip(
-            "Rescan the carriers folder for .csv files and check each one's "
-            "columns. Filenames with spaces are renamed to dashes, and every "
-            "rename is reported.")
-        car_read.clicked.connect(self._read_carriers)
-        car_layout.addLayout(pick_row)
-        pick_row.addWidget(car_read)
-        self.sidebar.car_dyn = QVBoxLayout()
-        car_layout.addLayout(self.sidebar.car_dyn)
-        self.sidebar.car_rows = {}
+        from app.data.dataset_loader import (
+            configured_total_carrier_size, configured_loaded_carrier_size)
+        total_row = QHBoxLayout()
+        total_row.addWidget(QLabel("Total"))
+        self.total_size_spin = QSpinBox()
+        self.total_size_spin.setRange(1_000, 100_000_000)
+        self.total_size_spin.setSingleStep(1_000)
+        self.total_size_spin.setGroupSeparatorShown(True)
+        self.total_size_spin.setValue(configured_total_carrier_size())
+        self.total_size_spin.setToolTip(
+            "Generate the carrier and every custom dataset up to this limit. "
+            "Changing it recomputes everything.")
+        total_row.addWidget(self.total_size_spin, 1)
+        total_btn = QPushButton("Apply")
+        total_btn.setToolTip("Regenerate the carrier and all custom datasets.")
+        total_btn.clicked.connect(self._apply_total_size)
+        total_row.addWidget(total_btn)
+        car_layout.addLayout(total_row)
+        loaded_row = QHBoxLayout()
+        loaded_row.addWidget(QLabel("Loaded"))
+        self.loaded_size_spin = QSpinBox()
+        self.loaded_size_spin.setRange(1_000, 100_000_000)
+        self.loaded_size_spin.setSingleStep(1_000)
+        self.loaded_size_spin.setGroupSeparatorShown(True)
+        self.loaded_size_spin.setValue(configured_loaded_carrier_size())
+        self.loaded_size_spin.setToolTip(
+            "How much of the total carrier enters the engine. Changing it does "
+            "not touch any file.")
+        loaded_row.addWidget(self.loaded_size_spin, 1)
+        loaded_btn = QPushButton("Apply")
+        loaded_btn.setToolTip("Re-ingest the carrier up to this limit.")
+        loaded_btn.clicked.connect(self._apply_loaded_size)
+        loaded_row.addWidget(loaded_btn)
+        car_layout.addLayout(loaded_row)
         self.sidebar.car_status = QLabel("")
         self.sidebar.car_status.setObjectName("carStatus")
         self.sidebar.car_status.setWordWrap(True)
         car_layout.addWidget(self.sidebar.car_status)
-        self._read_carriers()
         self._set_carrier_label()
 
         # ---- my own columns --------------------------------------------
@@ -974,9 +980,7 @@ class VolumeWindow(QMainWindow):
         btn = QPushButton("?")
         btn.setFixedSize(theme.UI_BUTTON_H, theme.UI_BUTTON_H)
         btn.setToolTip(
-            "What the search bar does and what it can be asked (%s). Every "
-            "example in it is run by the test suite, so it cannot be out of "
-            "date." % RULE_HELP_KEY_HELP)
+            "Help for the rule bar, keyboard shortcuts, and how to use the app (%s)." % RULE_HELP_KEY_HELP)
         btn.clicked.connect(self._on_rule_help)
         return btn
 
@@ -1284,14 +1288,6 @@ class VolumeWindow(QMainWindow):
     @property
     def dat_status(self):
         return self.sidebar.dat_status
-
-    @property
-    def car_rows(self):
-        return self.sidebar.car_rows
-
-    @property
-    def car_dyn(self):
-        return self.sidebar.car_dyn
 
     @property
     def car_status(self):
@@ -1788,17 +1784,31 @@ class VolumeWindow(QMainWindow):
     def _build_datasets_section(self, host):
         self.sidebar.build_datasets_section(host)
 
-    def _read_carriers(self):
-        return self.sidebar.read_carriers()
-
     def _set_carrier_label(self, path=None):
         self.sidebar.set_carrier_label(path)
 
-    def _load_carrier(self, path):
-        return self.sidebar._load_carrier(path)
+    def _apply_total_size(self):
+        from PySide6.QtWidgets import QMessageBox
+        ans = QMessageBox.question(
+            self, "Change total carrier size",
+            "Are you sure? Expensive recomputation!\n\n"
+            "The carrier and every custom dataset are regenerated up to the "
+            "new total size.",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if ans != QMessageBox.Yes:
+            return False
+        size = self.total_size_spin.value()
+        ok = self.sidebar.apply_total_size(size)
+        if ok:
+            self.total_size_spin.setValue(size)
+            self.loaded_size_spin.setValue(self.engine.n_max)
+        return ok
 
-    def _apply_carrier_size(self):
-        return self.sidebar.use_carrier_size(self.carrier_size_spin.value())
+    def _apply_loaded_size(self):
+        ok = self.sidebar.apply_loaded_size(self.loaded_size_spin.value())
+        if ok:
+            self.loaded_size_spin.setValue(self.engine.n_max)
+        return ok
 
     def _add_series_row(self, name):
         self.sidebar.add_series_row(name)
@@ -1839,7 +1849,10 @@ class VolumeWindow(QMainWindow):
           consistent request rather than a dangling one.
         """
         old = self.engine
-        ser_defs = {name: (np.asarray(vals, dtype=np.int64),
+        # series_raw, not series: the clipped view would lose every member
+        # outside the loaded slice on the first save after a reload.
+        ser_defs = {name: (np.asarray(old.series_raw.get(name, vals),
+                                      dtype=np.int64),
                            old.series_colors.get(name),
                            old.series_visible.get(name, True))
                     for name, vals in old.series.items()}
@@ -1890,7 +1903,6 @@ class VolumeWindow(QMainWindow):
         for name in list(self.engine.series):
             self._add_series_row(name)
         self._read_catalog()
-        self._read_carriers()
         self.mode_showhide.setChecked(not self.engine.highlight_mode)
         self.mode_highlight.setChecked(self.engine.highlight_mode)
         self._sync_theme_controls()

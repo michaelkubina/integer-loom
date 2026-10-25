@@ -90,8 +90,7 @@ cd engine
 ../.venv/bin/python main.py                    # launch the GUI
 ../.venv/bin/python main.py --selftest         # headless: loader + filter engine checks
 ../.venv/bin/python main.py --uitest           # real window, offscreen Qt; walks the controls
-../.venv/bin/python main.py --generate         # regenerate the dataset
-../.venv/bin/python main.py --csv path.csv     # load a different carrier
+../.venv/bin/python main.py --generate         # regenerate the carrier and all custom datasets
 ```
 
 Run `--selftest` **and** `--uitest` after touching anything under `engine/`.
@@ -145,29 +144,24 @@ Two more arrived as topics from `workspace/`:
 At the project root, `interactive_visualization/` is the standalone viewer. It renders the
 $(M_1, K, M_2)$ moment hierarchy as an interactive Plotly figure, with dropdown filters on
 $\Omega$, $\omega$, structure, the gcd defect $K$ and $n$, applied client-side so the file stays
-small; the legend filters by arithmetic class. It reads its data from `datasets/` —
-`spectral_geometry_dataset_10_000.csv` (9,999 rows) by default, resolved by walking up the tree, so
-it runs from anywhere. Point it at the 100k or 1m file in `datasets/` with `DATASET` if you want
-more, though the browser slows well before 1m.
+small; the legend filters by arithmetic class. It holds its own copy of
+`carrier_10_000.csv` (9,999 rows) beside it and reads it directly, so it runs
+from anywhere.
 
-### `datasets/` — the precomputed carriers
+### `engine/data/carriers/` — the single carrier
 
-| file | rows |
-| --- | ---: |
-| `spectral_geometry_dataset_1_000.csv` | 999 |
-| `spectral_geometry_dataset_10_000.csv` | 9,999 |
-| `spectral_geometry_dataset_100_000.csv` | 99,999 |
-| `spectral_geometry_dataset_1_000_000.csv` | 999,999 |
+The engine keeps one carrier, `carrier_<N>.csv`, where $N$ is
+`total_carrier_size` from `engine/data/settings.json` (default 100,000).
+`loaded_carrier_size` only controls how much of that file enters the engine;
+it never rewrites the carrier or the custom datasets.
 
-`n` runs from 2 to $N$, so a file of $N-1$ rows holds the integers $2 \dots N$. Regenerate any
-of them with the generator, which takes the output path and the range end:
+`n` runs from 2 to $N$, so a file of $N-1$ rows holds the integers $2 \dots N$.
+Changing the total size regenerates the carrier and every custom dataset:
 
 ```
 cd engine
-../.venv/bin/python app/data/dataset_generator.py --out ../datasets/spectral_geometry_dataset_10_000.csv --max 10000
+../.venv/bin/python main.py --generate
 ```
-
-`interactive_visualization/` is the only consumer that reads this folder directly.
 
 ---
 

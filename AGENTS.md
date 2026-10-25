@@ -6,6 +6,50 @@ A direct instruction from the owner overrides this file.
 
 # Agent Operating Guidelines
 
+## Engineering Principle: Conceptual Compression
+
+Optimize for the simplest coherent model, not just working code.
+
+- Before adding anything, understand the existing design and look for
+  concepts that can be reused, extended, or unified.
+- Prefer simplifying or replacing existing mechanisms over adding parallel
+  implementations, layers, flags, abstractions, or special cases.
+- Every new abstraction must reduce overall conceptual complexity.
+  Do not introduce speculative generality or frameworks for hypothetical needs.
+- Prefer one source of truth and one implementation of each genuinely
+  shared behavior.
+- Do not confuse fewer lines with simpler design. Preserve meaningful
+  domain boundaries and readability.
+
+### Required Workflow
+
+1. Understand the relevant code and identify the underlying concept.
+2. Choose the smallest coherent design before implementing.
+3. Implement the change, reusing existing mechanisms where appropriate.
+4. Review the actual diff. Look for duplicated logic, redundant state,
+   unnecessary abstractions, obsolete code, and parallel pathways.
+5. Simplify the implementation and delete obsolete code where safe.
+6. Run relevant tests and verify behavior.
+
+### Definition of Done
+
+The task is complete only when the implementation works and has undergone
+a deliberate simplification pass.
+
+Report briefly:
+- What was reused, unified, or removed.
+- Why any new concepts were necessary.
+- Tests run and any remaining complexity.
+
+### Long-Term Architecture
+
+When a task reveals broader architectural duplication or friction, record
+the opportunity. Periodically address the highest-value simplifications
+as separate refactoring tasks.
+
+Do not expand scope unnecessarily. Prefer small, verified improvements
+that reduce the system's total conceptual complexity.
+
 ## 1. Test Economy & Relevance
 * **No Intermediary Test Loops:** Do not write or run unit tests at every intermediary step of development. Exploratory research and refactoring take precedence over premature test coverage.
 * **Current-State Only:** Never test for backward compatibility or legacy states. Tests must validate **only** the active, current paradigm of the project.

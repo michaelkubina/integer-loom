@@ -70,15 +70,23 @@ def run(ctx):
         and all(h <= cell.height() for h in tall),
         "shown heights=%s cap=%d cell_h=%d"
         % (tall, POPOVER_MAX_H, cell.height()))
-    # The cap has to actually engage, not merely not be exceeded: the tall host
-    # must have been wrapped in a scroll area, or the bound is just slack.
-    series_box = next(g for g in win.findChildren(QGroupBox)
-                      if g.title() == "Series")
-    node = series_box.parentWidget()
-    while node is not None and not isinstance(node, QScrollArea):
-        node = node.parentWidget()
-    chk("a tall host is wrapped in a scroll area", node is not None,
-        "wrapped=%s" % (node is not None))
+    # The cap has to actually engage, not merely not be exceeded: a host whose
+    # own content is taller than the cap must have been wrapped in a scroll
+    # area. Which host that is depends on the shipped lists, so read them
+    # rather than naming one -- the Series box was named here and stopped
+    # qualifying when its store shrank, which failed a working popover.
+    tall_hosts = [g for g in win.findChildren(QGroupBox)
+                  if g.sizeHint().height() > POPOVER_MAX_H]
+    wrapped = []
+    for g in tall_hosts:
+        node = g.parentWidget()
+        while node is not None and node.objectName() != "popover":
+            node = node.parentWidget()
+        wrapped.append(node is not None
+                       and node.findChild(QScrollArea) is not None)
+    chk("a tall host is wrapped in a scroll area",
+        bool(tall_hosts) and all(wrapped),
+        "tall=%s wrapped=%s" % ([g.title() for g in tall_hosts], wrapped))
 
     # The four removed groups must be GONE, not merely un-tickable: a leftover
     # Classes box would carry 15 checkboxes wired to a filter nothing can set,

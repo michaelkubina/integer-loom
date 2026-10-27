@@ -235,6 +235,10 @@ class FilterEngine:
         # carrier.
         self.computed_fields = {}
         self.computed_exprs = {}
+        # Saved fields that name a column not yet present (a dataset, or a
+        # computed field defined later). They are retried after every dataset
+        # registration; see _resolve_computed_fields.
+        self._deferred_computed = []
         # Series raw storage: full user-provided integer lists (including out-of-range)
         # so series can be re-clipped when carrier bounds change.
         self.series_raw = {}
@@ -262,17 +266,59 @@ class FilterEngine:
         self._load_custom_presets()
 
     def _load_computed_fields(self):
-        """Register the fields persisted in settings, against this carrier."""
+        """Load the fields persisted in settings, deferring unresolved ones.
+
+        A saved field may name a dataset column (datasets apply after the
+        engine is built) or another computed field stored later in the file.
+        Deferring rather than dropping is what lets both arrive; the retry runs
+        whenever a dataset is registered.
+        """
         try:
             from app.data import settings_store
             saved = settings_store.load_settings().get("computed_fields", [])
         except Exception:
             return
-        for entry in saved:
-            try:
-                self.register_computed(entry["name"], entry["expr"], persist=False)
-            except Exception as exc:
-                print("computed field %r: %s" % (entry.get("name"), exc))
+        self._deferred_computed = [(str(entry.get("name", "")),
+                                    entry.get("expr", ""))
+                                   for entry in saved
+                                   if isinstance(entry, dict)]
+        self._resolve_computed_fields()
+
+    def _resolve_computed_fields(self):
+        """Register deferred fields until nothing more resolves.
+
+        Unknown names are a dependency, not an error: they stay deferred until
+        a dataset supplies them. A field that fails for any other reason is
+        reported once and dropped, so a broken saved expression cannot silently
+        retry forever.
+        """
+        progressed = True
+        while progressed:
+            progressed = False
+            for name, expr in list(self._deferred_computed):
+                try:
+                    self.register_computed(name, expr, persist=False)
+                except ValueError as exc:
+                    if self._missing_names(expr):
+                        continue
+                    print("computed field %r: %s" % (name, exc))
+                self._deferred_computed.remove((name, expr))
+                progressed = True
+
+    def _missing_names(self, expr):
+        """Names in `expr` the namespace cannot resolve yet.
+
+        Syntax errors are not missing names; they are permanent failures and
+        the caller reports them.
+        """
+        try:
+            tree = ast.parse((expr or "").strip(), mode="eval")
+        except SyntaxError:
+            return set()
+        known = (RESERVED_RULE_NAMES | set(RULE_NAMESPACE)
+                 | set(self.rule_namespace()) | set(self.macros))
+        return {node.id for node in ast.walk(tree)
+                if isinstance(node, ast.Name) and node.id not in known}
 
     def _load_custom_presets(self):
         """Append the stored custom presets to the effective preset list.
@@ -295,11 +341,15 @@ class FilterEngine:
 
         Registering is in-memory state and stays intact either way; only the write
         failed, and whoever asked for the field is the one who can report that.
+        Deferred fields are written back unchanged, so waiting for a dataset is
+        not the same as being deleted.
         """
         from app.data import settings_store
         s = settings_store.load_settings()
+        stored = dict(self._deferred_computed)
+        stored.update(self.computed_exprs)
         s["computed_fields"] = [{"name": n, "expr": e}
-                                for n, e in sorted(self.computed_exprs.items())]
+                                for n, e in sorted(stored.items())]
         settings_store.save_settings(s)
 
     def register_computed(self, name, expr, persist=True):
@@ -365,9 +415,9 @@ class FilterEngine:
             raise ValueError("no integers to add")
         return name, ints
 
-    def _register_series(self, name, ints, color=None):
+    def _register_series(self, name, ints, color=None, visible=True):
         self.series[name] = ints
-        self.series_visible[name] = True
+        self.series_visible[name] = bool(visible)
         if color is not None:
             self.series_colors[name] = np.asarray(color, dtype=float)
         elif name not in self.series_colors:
@@ -377,6 +427,11 @@ class FilterEngine:
                  if tuple(np.asarray(c).round(3).tolist()) not in used),
                 self.series_fallback,
             )
+        self._bump_rule_epoch()
+
+    def _clipped(self, ints):
+        """The members inside the current carrier bounds."""
+        return ints[(ints >= self.n_min) & (ints <= self.n_max)]
 
     def set_series_palette(self, palette, fallback=None):
         """Swap the palette new series colours are drawn from.
@@ -406,12 +461,9 @@ class FilterEngine:
                 "one first." % name)
         # Store FULL list (including out-of-range) for future re-clipping.
         self.series_raw[name] = ints
-        # Clip to current carrier bounds.
-        mask = (ints >= self.n_min) & (ints <= self.n_max)
-        clipped = ints[mask]
+        clipped = self._clipped(ints)
         self._register_series(name, clipped, color)
-        self._bump_rule_epoch()
-        return int(len(clipped)), int((~mask).sum())
+        return int(len(clipped)), int(len(ints) - len(clipped))
 
     def reclip_series(self):
         """Rebuild all series from series_raw against current carrier bounds.
@@ -419,8 +471,7 @@ class FilterEngine:
         Called when carrier bounds change (carrier switch or carrier expand).
         """
         for name, full_ints in self.series_raw.items():
-            mask = (full_ints >= self.n_min) & (full_ints <= self.n_max)
-            self.series[name] = full_ints[mask]
+            self.series[name] = self._clipped(full_ints)
         self._bump_rule_epoch()
 
     def carry_series(self, name, values, color=None, visible=True):
@@ -433,10 +484,8 @@ class FilterEngine:
         name, ints = self._normalise_series(name, values)
         # Store FULL list for re-clipping, then clip to current carrier.
         self.series_raw[name] = ints
-        mask = (ints >= self.n_min) & (ints <= self.n_max)
-        clipped = ints[mask]
-        self._register_series(name, clipped, color)
-        self.series_visible[name] = bool(visible)
+        clipped = self._clipped(ints)
+        self._register_series(name, clipped, color, visible)
         return int(len(clipped))
 
     def remove_series(self, name):
@@ -476,6 +525,7 @@ class FilterEngine:
         check has to come after them or it would claim a dataset field is
         canonical.
         """
+        name = str(name).strip()
         n_values = np.asarray(n_values, dtype=np.int64)
         # Same-name is an update and stays allowed; a name differing only by
         # case is a different dataset and would sit beside it unreadably.
@@ -484,9 +534,10 @@ class FilterEngine:
             raise ValueError(
                 "%r differs only in case from the dataset %r. Rename it."
                 % (name, _hit))
-        others = {f for other, (_n, fs) in self.datasets.items() if other != str(name)
+        others = {f for other, (_n, fs) in self.datasets.items() if other != name
                   for f in fs}
-        mine = set(self.datasets.get(str(name), (None, {}))[1])
+        mine = set(self.datasets.get(name, (None, {}))[1])
+        reserved = self.reserved_rule_names()
         for field in columns:
             if field in mine:
                 continue
@@ -497,19 +548,21 @@ class FilterEngine:
                 raise ValueError(
                     "%r is already a field of another dataset. Rename it; "
                     "two datasets cannot both provide %r." % (field, field))
-            if field in self.reserved_rule_names() or field in self.macros:
+            if field in reserved or field in self.macros:
                 raise ValueError(
                     "%r is already a name a rule can use. Rename the field; a "
                     "dataset never replaces a canonical one." % field)
-        self.datasets[str(name)] = (n_values,
-                                     {f: np.asarray(v) for f, v in columns.items()})
+        self.datasets[name] = (n_values,
+                                {f: np.asarray(v) for f, v in columns.items()})
         self._realign_dataset_columns()
+        self._resolve_computed_fields()
         return len(columns)
 
     def remove_dataset(self, name):
         """Drop a dataset. Its columns leave the namespace with it."""
-        if str(name) in self.datasets:
-            del self.datasets[str(name)]
+        name = str(name).strip()
+        if name in self.datasets:
+            del self.datasets[name]
             self._realign_dataset_columns()
             return True
         return False
@@ -527,21 +580,23 @@ class FilterEngine:
         Called after every carrier change, so a column can never be left at the
         previous carrier's length.
         """
+        order = np.argsort(self.n)
+        carrier = self.n[order]
         cols = {}
         for _name, (n_values, fields) in self.datasets.items():
-            # user n -> the user's own row. The carrier is walked below, so the
-            # lookup has to be keyed by the FILE's key, not the carrier's: keyed
-            # the other way round every carrier row matches and the user's array
-            # gets indexed with a carrier position.
-            at = {int(v): i for i, v in enumerate(n_values)}
+            # searchsorted maps the FILE's n to the carrier's row. Keyed the
+            # other way round every carrier row would match and the user's
+            # array would be indexed with a carrier position.
+            at = np.clip(np.searchsorted(carrier, n_values),
+                         0, len(carrier) - 1)
+            present = carrier[at] == n_values
+            src = np.full(len(self.n), -1, dtype=np.int64)
+            src[order[at[present]]] = np.flatnonzero(present)
+            missing = src < 0
             for field, raw in fields.items():
                 col = np.ma.masked_array(
-                    np.zeros(len(self.n), dtype=raw.dtype),
-                    mask=np.ones(len(self.n), dtype=bool))
-                for row, value in enumerate(self.n):
-                    src = at.get(int(value))
-                    if src is not None:
-                        col[row] = raw[src]
+                    np.zeros(len(self.n), dtype=raw.dtype), mask=missing)
+                col[~missing] = raw[src[~missing]]
                 cols[field] = col
         self.dataset_columns = cols
         self._bump_rule_epoch()
@@ -551,8 +606,17 @@ class FilterEngine:
         self.highlight_mode = bool(on)
 
     def set_rule_text(self, text):
-        """Set the rule text, stripped; empty clears it."""
-        self.rule_text = (text or "").strip()
+        """Set the rule text, stripped; empty clears it.
+
+        The mask cache is keyed by the text as well as the epoch, so dropping
+        entries when the text changes only forgets strings nothing will ask for
+        again. Without this, every distinct rule typed in a session left one
+        carrier-sized mask behind.
+        """
+        text = (text or "").strip()
+        if text != self.rule_text:
+            self.rule_text = text
+            self._expr_cache.clear()
 
     def split_rule_text(self):
         """(filter_text, highlight_text, error) for the one rule field.
@@ -576,7 +640,6 @@ class FilterEngine:
         text = self.rule_text
         if not text:
             return "", None, None
-        import ast
 
         try:
             node = ast.parse(text, mode="eval").body
@@ -646,23 +709,26 @@ class FilterEngine:
         One list, shared by macros and user columns. A shadow is refused
         rather than resolved because the failure is silent: a `K` that means
         something else still answers, and answers plausibly, so nothing reports
-        the collision except this check.
+        the collision except this check. The language's own functions and
+        constants count: a column called `sqrt` would shadow the function in
+        the evaluator's locals.
         """
-        return RESERVED_RULE_NAMES | set(self.rule_namespace())
+        return (RESERVED_RULE_NAMES | set(RULE_NAMESPACE)
+                | set(self.rule_namespace()))
 
     def macro_is_default(self, name):
         """True when `name` is a built-in macro."""
         return self.macro_kind.get(name) == macro_store.DEFAULT
 
     def unknown_calls(self, body):
-        """Call names in `body` that are neither a macro nor a rule function.
+        """Call names in `body` that are not a rule function.
 
         Returns them sorted, so a rejection can name them: a typo, `primee()`,
         otherwise evaluates to None under the single "invalid rule" status, and
-        a chain, `semiprime() and n > 5`, which is refused because a body that
-        chains silently matches nothing. A body may not call a macro, so the
-        answer is computed against the namespace's own callables, and both cases
-        are one `ast.walk`.
+        a chained call, `semiprime() and n > 5`, which is refused because a body
+        that chains silently matches nothing. The search wrappers `filter` and
+        `highlight` count as unknown here too: a macro body is one condition,
+        not a rule with its own search.
         """
         try:
             tree = ast.parse((body or "").strip(), mode="eval")
@@ -673,7 +739,6 @@ class FilterEngine:
             node.func.id for node in ast.walk(tree)
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
             and node.func.id not in known
-            and node.func.id not in ("filter", "highlight")
         })
 
     def define_macro(self, name, body):
@@ -710,8 +775,8 @@ class FilterEngine:
         unknown = self.unknown_calls(body)
         if unknown:
             raise ValueError(
-                "macro %r body calls %s, which is neither a rule function nor "
-                "another macro. A macro body may not chain."
+                "macro %r body calls %s, which is not a rule function. A macro "
+                "body may not call another macro or a search wrapper."
                 % (name, " and ".join(repr(u) for u in unknown)))
         self.macros[name] = body.strip()
         self.macro_kind[name] = macro_store.CUSTOM
@@ -808,19 +873,6 @@ class FilterEngine:
             return np.ones(len(self.n), dtype=bool)
         return self.evaluate_rule(expr)
 
-    def describe_focus(self):
-        """A one-line human summary of the same thing focus_expression() says.
-
-        Composed from describe_focus_parts(); see there for why the two are
-        separate.
-        """
-        generated, rule = self.describe_focus_parts()
-        if not generated:
-            # parts() answers "no filter" when there is nothing at all, so an
-            # empty generated half always comes with a rule beside it.
-            return rule
-        return generated + ("  and  " + rule if rule else "")
-
     def describe_focus_parts(self):
         """(generated_groups, free_text) for the status line.
 
@@ -882,8 +934,6 @@ class FilterEngine:
         return ids, descs
 
     def _transform(self, node, expand_macros=True):
-        import ast
-
         if isinstance(node, ast.BoolOp):
             op = ast.BitAnd() if isinstance(node.op, ast.And) else ast.BitOr()
             values = [self._transform(v, expand_macros) for v in node.values]
@@ -939,10 +989,8 @@ class FilterEngine:
             if (expand_macros and isinstance(node.func, ast.Name)
                     and node.func.id in self.macros and not node.args
                     and not node.keywords):
-                import ast as _ast
-
                 try:
-                    inner = _ast.parse(self.macros[node.func.id], mode="eval")
+                    inner = ast.parse(self.macros[node.func.id], mode="eval")
                 except SyntaxError:
                     return node
                 # `_transform` on an Expression returns an Expression, so taking
@@ -966,7 +1014,7 @@ class FilterEngine:
         return node
 
     def focus_statistics(self, mask=None):
-        """Count, and the min/median/max/mean of each coordinate, over a selection.
+        """Count, and the min/median/max/mean/std of each coordinate, over a selection.
 
         The question a scatter tool exists to answer, asked of the thing just
         selected: not how many, but where they sit.
@@ -974,7 +1022,8 @@ class FilterEngine:
         The coordinates are the *current preset's* axes, so the numbers are the
         ones on screen. The colour count is included because it is what a reader
         uses to see structure, and after a colour switch it is the one that is
-        not on an axis.
+        not on an axis. A value that is absent or not finite is left out of the
+        ranges, because it is not a coordinate the viewer can read.
 
         Median first, mean beside it and never instead of it: every coordinate is
         either heavily skewed (Omega) or has a mass at one end (K is exactly 0
@@ -992,24 +1041,25 @@ class FilterEngine:
         sel = self.focus_mask() if mask is None else np.asarray(mask)
         if sel is None:
             return None
+
+        def stats(values):
+            values = np.asarray(values, dtype=np.float64)
+            values = values[np.isfinite(values)]
+            if not len(values):
+                return None
+            return (float(values.min()), float(np.median(values)),
+                    float(values.max()), float(values.mean()),
+                    float(values.std()))
+
         out = {"count": int(np.count_nonzero(sel))}
         for key in self.preset_columns():
             try:
-                col = np.asarray(self.axis_column(key), dtype=np.float64)
+                out[key] = stats(self.axis_column(key)[sel])
             except Exception:
                 out[key] = None
-                continue
-            vals = col[sel]
-            out[key] = (float(vals.min()), float(np.median(vals)),
-                        float(vals.max()), float(vals.mean()),
-                        float(vals.std())) if len(vals) else None
         try:
-            col = np.asarray(self.axis_column(self.color_count_key()),
-                             dtype=np.float64)
-            vals = col[sel]
-            out["colour_count"] = (float(vals.min()), float(np.median(vals)),
-                                   float(vals.max()), float(vals.mean()),
-                                   float(vals.std())) if len(vals) else None
+            out["colour_count"] = stats(
+                self.axis_column(self.color_count_key())[sel])
         except Exception:
             out["colour_count"] = None
         return out
@@ -1033,7 +1083,7 @@ class FilterEngine:
             "K": d["K"],
             "M1": d["M1"],
             "M2": d["M2"],
-            "Omega": d["Omega"].astype(np.int64),
+            "Omega": np.asarray(d["Omega"], dtype=np.int64),
             "omega": d["omega"],
         }
         for key in (
@@ -1055,22 +1105,38 @@ class FilterEngine:
             ns[name] = col
         return ns
 
+    def _evaluate(self, text):
+        """Parse, transform and evaluate `text`; the raw result or None.
+
+        Warnings are suppressed rather than treated as failures: `log(0)` is
+        -inf and `sqrt(-1)` is nan, which the mask and renderer paths already
+        handle as undefined. Letting a warning escape also breaks evaluation,
+        because the warning machinery needs `__import__`, which the restricted
+        builtins deliberately do not provide.
+        """
+        ns = self.rule_namespace()
+        try:
+            tree = ast.parse(text, mode="eval")
+            tree = self._transform(tree)
+            ast.fix_missing_locations(tree)
+            with np.errstate(all="ignore"):
+                return eval(compile(tree, "<rule>", "eval"),
+                            dict(RULE_NAMESPACE), ns)
+        except Exception:
+            return None
+
     def evaluate_rule(self, text):
         """The rule `text` as a boolean mask over the carrier; empty text matches nothing."""
-        import ast
-
         text = (text or "").strip()
         if not text:
             return np.zeros(len(self.n), dtype=bool)
         key = (text, self._rule_epoch)
         if key in self._expr_cache:
             return self._expr_cache[key]
-        ns = self.rule_namespace()
+        result = self._evaluate(text)
+        if result is None:
+            return None
         try:
-            tree = ast.parse(text, mode="eval")
-            tree = self._transform(tree)
-            ast.fix_missing_locations(tree)
-            result = eval(compile(tree, "<rule>", "eval"), dict(RULE_NAMESPACE), ns)
             # filled(False) before asarray, because asarray on a MaskedArray
             # DROPS the mask and hands back the underlying data -- every absent
             # row would then read as whatever filler the column carried. Filling
@@ -1098,17 +1164,16 @@ class FilterEngine:
         expression's *value* rather than a mask, so `floor(K * 100)` or
         `Omega - omega` can become a field. A boolean expression comes back as
         0.0/1.0. Returns None when the text does not parse or does not give one
-        value per carrier row.
+        value per carrier row. A non-finite value is kept: it is the caller's
+        job to treat it as undefined.
         """
         text = (text or "").strip()
         if not text:
             return None
-        ns = self.rule_namespace()
+        result = self._evaluate(text)
+        if result is None:
+            return None
         try:
-            tree = ast.parse(text, mode="eval")
-            tree = self._transform(tree)
-            ast.fix_missing_locations(tree)
-            result = eval(compile(tree, "<value>", "eval"), dict(RULE_NAMESPACE), ns)
             if np.ma.isMaskedArray(result):
                 result = result.astype(np.float64).filled(np.nan)
             arr = np.asarray(result)
@@ -1262,12 +1327,11 @@ class FilterEngine:
             raise ValueError("a preset name may not be empty")
         if len(name) > 40:
             raise ValueError("a preset name may not exceed 40 characters")
-        for i in range(len(self._presets)):
-            if _is_same_name(self._presets[i][2].get("name"), name):
-                raise ValueError("%r is already a view preset" % name)
         _hit = _collision_with(name, [self._presets[i][2].get("name")
                                       for i in range(len(self._presets))])
         if _hit is not None:
+            if _is_same_name(name, _hit):
+                raise ValueError("%r is already a view preset" % name)
             raise ValueError(
                 "%r differs only in case from the view preset %r. Rename it."
                 % (name, _hit))
@@ -1331,29 +1395,17 @@ class FilterEngine:
     # carrier, which is why this is a choice and not a detail.
 
     def color_fields(self):
-        """Every field the ramp may colour by: numeric and sorted.
+        """Every field the ramp may colour by: the axis picker's numeric fields.
 
         The same set the axis picker offers (`numeric_axis_fields`): the ramp is
         indexed by the field's integer part -- canvas `_sync_channel_markers`
         casts to int64 -- so a whole-numbered field colours exactly and a float
         field buckets by its floor. Not a separate, narrower list, because a
         column you may plot on an axis you may also colour by. Omega and omega
-        lead, since they are the counts the switch started with; the rest of the
-        carrier's and the datasets' columns follow alphabetically.
+        lead, since they are the counts the switch started with; the rest follow
+        alphabetically.
         """
-        n = len(self.n)
-        fields = []
-        for key, val in self.data.items():
-            arr = np.asarray(val)
-            if arr.ndim == 1 and arr.size == n and arr.dtype.kind in "iuf":
-                fields.append(key)
-        for key, col in self.dataset_columns.items():
-            if col.ndim == 1 and col.size == n and col.dtype.kind in "iuf":
-                fields.append(key)
-        for key, col in self.computed_fields.items():
-            if col.ndim == 1 and col.size == n and col.dtype.kind in "iuf":
-                fields.append(key)
-        fields = sorted(fields)
+        fields = self.numeric_axis_fields()
         lead = [k for k in ("Omega", "omega") if k in fields]
         return lead + [k for k in fields if k not in lead]
 
@@ -1388,9 +1440,14 @@ class FilterEngine:
         """Highest value the chosen count reaches, i.e. the ramp's extent.
 
         Not the axis extent and not omega_range: that drives the level
-        pickers, and this drives only how many colours the ramp has.
+        pickers, and this drives only how many colours the ramp has. Non-finite
+        values cannot index the ramp and are left out; 1 is the floor so the
+        table always has a row.
         """
-        return int(np.asarray(self.axis_column(self.color_count_key())).max())
+        col = np.asarray(self.axis_column(self.color_count_key()),
+                         dtype=np.float64)
+        col = col[np.isfinite(col)]
+        return max(1, int(col.max())) if len(col) else 1
 
     def toggle_color_count(self):
         """Flip between the two counts and report the new one."""
@@ -1512,14 +1569,18 @@ class FilterEngine:
 
         Dataset and computed columns are checked first since they share the
         same namespace as carrier fields (collision prevented at registration).
+        An absent dataset value becomes NaN here, at the display boundary: a
+        rule treats absent as False, but a coordinate has no false, and NaN is
+        what the renderer, statistics and export omit.
         """
         if key == NEUTRAL_AXIS_KEY:
             return np.zeros(len(self.n), dtype=np.float64)
-        if key in self.dataset_columns:
-            return np.asarray(self.dataset_columns[key], dtype=np.float64)
-        if key in self.computed_fields:
-            return np.asarray(self.computed_fields[key], dtype=np.float64)
-        return np.asarray(self.data[key], dtype=np.float64)
+        col = self.dataset_columns.get(key)
+        if col is None:
+            col = self.computed_fields.get(key)
+        if col is None:
+            col = self.data[key]
+        return np.ma.filled(np.ma.asarray(col, dtype=np.float64), np.nan)
 
     def set_preset(self, idx):
         """Switch to preset `idx`, clamped; refused if its axes are not all present."""

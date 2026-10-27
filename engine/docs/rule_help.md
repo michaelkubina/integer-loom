@@ -41,8 +41,8 @@ A rule is a Python expression evaluated once over the whole column at a time, so
 | `min` | minimum of the whole column, so a scalar: `min(K) < max(K)` is true for every row |
 | `max` | maximum of the whole column, and therefore a scalar too |
 | `sum` | sum of the whole column, a scalar |
-| `int` | truncate towards zero, element-wise |
-| `float` | to float, element-wise |
+| `int` | a Python scalar builtin: truncates one value towards zero. On a whole column use `trunc` or `floor` |
+| `float` | a Python scalar builtin: converts one value to float |
 | `fibre` | the rows whose factorisation matches a fibre pattern, as a mask: `fibre('2^2 3^2', 'starts')`. The four modes are `contains` (the core anywhere in the number), `starts` (no prime below the core's first one), `ends` (no prime above its last one) and `ray` (the whole-number multiples of the core's exponents). `x` wildcards either side: `x^2` is any prime to the second power, `2^x` is the prime 2 to any power |
 | `in_series` | series membership: `in_series('carmichael')` selects the carmichael numbers you pasted |
 
@@ -55,6 +55,8 @@ A rule is a Python expression evaluated once over the whole column at a time, so
 - **`and` does not short-circuit.** It becomes `&` on two full-length masks, so both sides are always evaluated. That is what makes a rule a filter and not a program, and it is why both sides must be valid even when one is false.
 
 - **Text compares exactly, and case matters.** `K_exact == '1/2'` works. `'Prime'` matches nothing.
+
+- **An undefined value is not drawn.** `log(0)` and `sqrt(-1)` produce a non-finite number, and a dataset column only has a value for the integers it lists. Such a row has no position: it is left out of the cloud, the axis extents and the statistics rather than being drawn at zero. In a rule, an absent dataset value satisfies no condition, including its negation.
 
 ## Numbers you can query
 

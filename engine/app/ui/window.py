@@ -235,7 +235,7 @@ def _bar_divider():
 
 # The app's version, in semantic versioning: MAJOR.MINOR.PATCH. One string, so
 # the title bar, the help dialog and any "about" surface quote the same one.
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 
 
 class VolumeWindow(QMainWindow):

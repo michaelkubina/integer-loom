@@ -407,7 +407,8 @@ class VolumeCanvas(SceneCanvas):
             return np.asarray(colour, dtype=float), 0.6
         return self.marker_color, 0.0
 
-    def _sync_channel_markers(self, npos, ids, descs, omega_colors, marked):
+    def _sync_channel_markers(self, npos, ids, descs, omega_colors, marked,
+                              drawable):
         """One Markers per live channel, plus one for the marked population.
 
         `marked` is the highlight. It is subtracted from every channel so a
@@ -435,7 +436,7 @@ class VolumeCanvas(SceneCanvas):
                 mk = self._new_point_layer(self.view.scene)
                 self.markers[key] = mk
             rows = (np.array([], dtype=int) if faded
-                    else np.flatnonzero((ids == i) & ~marked))
+                    else np.flatnonzero((ids == i) & ~marked & drawable))
             colour, boost = self._channel_look(key)
             if omega_colors is not None and len(rows):
                 # The table is already RGBA, one row per count value: passing it
@@ -450,8 +451,14 @@ class VolumeCanvas(SceneCanvas):
                 # built extent if the switch flipped after the table was made.
                 # Use axis_column so dataset columns are supported, not just carrier fields.
                 counts = self.engine.axis_column(self.engine.color_count_key())[rows]
-                z = np.clip(counts.astype(np.int64), 1, len(omega_colors)) - 1
+                # A count that is absent or non-finite has no ramp entry; cast
+                # to int64 would turn it into an arbitrary level. Those points
+                # keep the channel colour instead.
+                finite = np.isfinite(counts)
+                z = np.clip(np.where(finite, counts, 1).astype(np.int64),
+                            1, len(omega_colors)) - 1
                 rgba = omega_colors[z]
+                rgba[~finite] = np.append(colour, 1.0)
             else:
                 # _channel_look returns RGB, so the alpha is added here.
                 rgba = np.append(colour, 1.0)
@@ -472,7 +479,7 @@ class VolumeCanvas(SceneCanvas):
         # another channel: a highlight is not an arithmetic identity, so it must
         # not be given a class colour, and a marked Semiprime has to keep reading
         # as a Semiprime everywhere else.
-        rows = np.flatnonzero(marked)
+        rows = np.flatnonzero(marked & drawable)
         if len(rows):
             mpos, msize, mcolor = self._marker_args(
                 npos[rows], np.asarray(self.marked), self.point_size)
@@ -546,6 +553,11 @@ class VolumeCanvas(SceneCanvas):
         if point_size:
             self.point_size = point_size
         pos = self.engine.coordinates()
+        # A coordinate can be undefined: a dataset value the current carrier
+        # does not carry, or a value expression that produced inf/nan. Those
+        # rows are not drawn, and they do not stretch the frame -- otherwise a
+        # single NaN would make every extent NaN with it.
+        drawable = np.isfinite(pos).all(axis=1)
         # The axis extent is measured over the WHOLE carrier, never over the
         # focus. Measuring it over the focus made every filter change rescale
         # the axes, so narrowing the rule shrank the world to the remaining
@@ -558,9 +570,10 @@ class VolumeCanvas(SceneCanvas):
         # from the normalised positions would be circular -- the normalised
         # extent is 0..1 by construction, and the frame would collapse to
         # 0..1 after the first refresh and stay there.
-        if len(pos):
-            mins = pos.min(axis=0)
-            spans = pos.max(axis=0) - mins
+        frame = pos[drawable]
+        if len(frame):
+            mins = frame.min(axis=0)
+            spans = frame.max(axis=0) - mins
             spans = np.where(spans < 1e-9, 1.0, spans)
             self._lo = mins
             self._spn = spans
@@ -595,21 +608,23 @@ class VolumeCanvas(SceneCanvas):
         ids, descs = self.engine.focus_channels(focus)
         # The three populations, as row indices, kept for the next refresh and
         # for the checks: a renderer that decides what to draw from three masks
-        # is not much use to anyone reading the screen state afterwards.
+        # is not much use to anyone reading the screen state afterwards. Rows
+        # with an undefined coordinate belong to none of them; nothing can draw
+        # a point that has no position.
         self.populations = {
-            "focus": np.flatnonzero(focus),
-            "marked": np.flatnonzero(marked),
-            "plain": np.flatnonzero(plain),
+            "focus": np.flatnonzero(focus & drawable),
+            "marked": np.flatnonzero(marked & drawable),
+            "plain": np.flatnonzero(plain & drawable),
         }
 
         if self.engine.highlight_mode:
             bpos, bsize, bcolor = self._marker_args(
-                npos[plain],
+                npos[plain & drawable],
                 np.asarray(self.backdrop),
                 max(1.0, self.point_size * 0.5),
             )
             self._set_markers(self.backdrop_layer, bpos, bsize, bcolor)
-            self.backdrop_layer.visible = bool(plain.any())
+            self.backdrop_layer.visible = bool((plain & drawable).any())
         else:
             self._set_markers(self.backdrop_layer, _NONE_POS, _NONE_SIZE,
                               _NONE_COLOR)
@@ -624,7 +639,8 @@ class VolumeCanvas(SceneCanvas):
                 self._color_key = key
                 self._color_max = self.engine.color_count_max()
             omega_colors = self._get_omega_table(self._color_max)
-        self._sync_channel_markers(npos, ids, descs, omega_colors, marked)
+        self._sync_channel_markers(npos, ids, descs, omega_colors, marked,
+                                   drawable)
 
         # Picking is the focus, and in Highlight mode the backdrop is
         # deliberately NOT pickable.
@@ -638,9 +654,9 @@ class VolumeCanvas(SceneCanvas):
         #
         # It also means there is no second pickable set to keep in step with the
         # drawn one.
-        self._pickable = focus
+        self._pickable = focus & drawable
         self.channel_keys = tuple(key for key, _ in descs)
-        self._snapshot = (npos, focus)
+        self._snapshot = (npos, focus & drawable)
         self._build_omega_planes(range(1, self.engine.omega_range + 1))
         self._position_axis_labels()
         self._hovered_idx = None

@@ -69,6 +69,32 @@ def run(engine, data):
        "focus=%d want=%d" % (int(engine.focus_mask().sum()), exp_div))
     engine.set_rule_text("")
 
+    # ---- the cache follows the text, and warnings are not failures --------
+    # Every distinct string typed used to leave its mask in the cache, because
+    # only the epoch invalidated and the text itself does not bump it.
+    for _i in range(20):
+        engine.set_rule_text("n > %d" % _i)
+        engine.evaluate_rule(engine.rule_text)
+    _typed_keys = len(engine._expr_cache)
+    engine.set_rule_text("")
+    ck("changing the rule text clears the mask cached for the old text",
+       _typed_keys == 1 and not engine._expr_cache,
+       "keys-after-typing=%d keys-after-clear=%d"
+       % (_typed_keys, len(engine._expr_cache)))
+
+    # `log(0)` is -inf and `exp(100000)` is inf. numpy warns about both, and a
+    # warning used to reach eval's restricted globals looking for `__import__`,
+    # which turned a perfectly good expression into "invalid rule".
+    _logs = engine.evaluate_values("log(K)")
+    _exps = engine.evaluate_values("exp(n)")
+    ck("an expression whose arithmetic is non-finite still evaluates",
+       _logs is not None and _exps is not None
+       and np.isneginf(_logs[int(np.flatnonzero(data["K"] == 0)[0])])
+       and np.isposinf(_exps[int(np.flatnonzero(engine.n > 1000)[0])]),
+       "log(K)=%s exp(n)=%s"
+       % ("None" if _logs is None else int(np.isneginf(_logs).sum()),
+          "None" if _exps is None else int(np.isposinf(_exps).sum())))
+
     # ---- one filter, one expression ----------------------------------------
     # The invariant the whole refactor rests on: what the engine renders is
     # exactly what its composed expression evaluates to, and the neutral state
@@ -1552,21 +1578,21 @@ def run(engine, data):
     reserved = engine.reserved_rule_names()
     refused = []
     for _nm in ("K", "Omega", "n", "isin", "in_series",
-                "len", "abs"):
+                "len", "abs", "sqrt", "pi"):
         try:
             engine.define_macro(_nm, "n > 1")
         except ValueError:
             refused.append(_nm)
     _freed = engine.define_macro("class_Primes", "n > 1")
     engine.remove_macro("class_Primes")
-    ck("no macro may take a column or a function name",
-       len(refused) == 7 and all(x in reserved for x in refused)
+    ck("no macro may take a column, a function or a math constant",
+       len(refused) == 9 and all(x in reserved for x in refused)
        and not engine.macros.get("K")
        # The freed-up identifier really is free now, so the list is derived
        # rather than padded.
        and _freed is not None,
        "refused=%d/%d reserved=%d class_Primes-free=%s"
-       % (len(refused), 8, len(reserved), _freed is not None))
+       % (len(refused), 10, len(reserved), _freed is not None))
 
     # A bad body is a registration error, not a rule that fails later.
     bad_body = 0
@@ -1648,6 +1674,7 @@ def run(engine, data):
     # silent failure.
     unknown = 0
     for _body in ("primee() and n > 5", "semiprime() and n > 5",
+                  "filter(n > 5)", "highlight(n > 5)",
                   "isin(n, (6,)) and n > 5"):
         try:
             engine.define_macro("_t_unk", _body)
@@ -1655,8 +1682,8 @@ def run(engine, data):
         except ValueError:
             unknown += 1
     ck("a body naming an unknown thing is refused; a real call is not",
-       unknown == 2 and engine.unknown_calls("isin(n, (6,))") == [],
-       "refused=%d/2 unknown_calls(clean)=%s"
+       unknown == 4 and engine.unknown_calls("isin(n, (6,))") == [],
+       "refused=%d/4 unknown_calls(clean)=%s"
        % (unknown, engine.unknown_calls("isin(n, (6,))")))
 
     # The store round-trips, and a save writes back the engine's registry:
@@ -1705,6 +1732,23 @@ def run(engine, data):
 
     ck("series clipping and reclip on expand",
        _series_clipping_works(engine))
+
+    # carry_series is the carrier-switch path: it re-registers a name in place.
+    # The cached mask from the old membership must not survive that.
+    engine.add_series("carry_probe", [6])
+    engine.set_rule_text("in_series('carry_probe')")
+    _carry_before = engine.evaluate_rule("in_series('carry_probe')")
+    engine.carry_series("carry_probe", [28, 496])
+    _carry_after = engine.evaluate_rule("in_series('carry_probe')")
+    engine.remove_series("carry_probe")
+    engine.set_rule_text("")
+    ck("carrying a series into a carrier invalidates its cached mask",
+       _carry_before is not None and _carry_after is not None
+       and int(_carry_before.sum()) == 1 and int(_carry_after.sum()) == 2,
+       "before=%s after=%s"
+       % ("None" if _carry_before is None else int(_carry_before.sum()),
+          "None" if _carry_after is None else int(_carry_after.sum())))
+
     rows0 = len(engine.n)
     in_carrier, clipped = engine.add_series(
         "giuga", [6, 28, 1722, 66198, 8589869056, 1722, 2]
@@ -1741,6 +1785,27 @@ def run(engine, data):
     engine.set_dataset_columns("probe", _res["n"], _res["columns"])
     engine.add_series("delta", [6, 28, 1722])
     _rows = np.flatnonzero(np.isin(engine.n, _udn))
+
+    # A dataset covers some of the carrier's n, not all of them. On the display
+    # path those absent rows are NaN, so coordinates, statistics and the ramp
+    # extent leave them out; drawing or counting them as zero would invent
+    # points at the origin.
+    _delta_axis = engine.axis_column("delta")
+    engine.set_axis_override(0, "delta")
+    _delta_stats = engine.focus_statistics()
+    engine.set_axis_override(0, None)
+    engine.set_color_count("delta")
+    _delta_max = engine.color_count_max()
+    engine.set_color_count("Omega")
+    ck("a sparse dataset shows absent rows as NaN at the display boundary",
+       int(np.isnan(_delta_axis).sum()) == len(engine.n) - len(_udn)
+       and np.array_equal(_delta_axis[_rows], [1.5, 2.5, 3.5, 4.5])
+       and _delta_stats["delta"][0] == 1.5
+       and _delta_stats["delta"][2] == 4.5
+       and _delta_max == 4,
+       "absent=%d values=%s stats=%s ramp-max=%d"
+       % (int(np.isnan(_delta_axis).sum()), _delta_axis[_rows].tolist(),
+          _delta_stats["delta"], _delta_max))
 
     def _carried(rule):
         """Rows a rule selects, restricted to the dataset's n."""
@@ -1935,6 +2000,49 @@ def run(engine, data):
     ck("a computed field may not collide with a field or a canonical column",
        _field == {"case": "refused", "canonical": "refused"}, str(_field))
 
+    # A dataset name is a name: stripping at the door is what keeps "dup" and
+    # "dup " from becoming two datasets, one of which can never be removed.
+    engine.set_dataset_columns("  whitespace_probe  ", _udn,
+                               {"wsp": np.ones(len(_udn))})
+    _ws_first = [n for n in engine.dataset_names() if "whitespace" in n]
+    engine.set_dataset_columns("whitespace_probe", _udn,
+                               {"wsp": np.ones(len(_udn))})
+    _ws_second = [n for n in engine.dataset_names() if "whitespace" in n]
+    _ws_gone = engine.remove_dataset(" whitespace_probe ")
+    ck("a dataset name is stripped, so padding cannot create a second dataset",
+       _ws_first == ["whitespace_probe"] and _ws_second == _ws_first
+       and _ws_gone,
+       "first=%s second=%s removed=%s" % (_ws_first, _ws_second, _ws_gone))
+
+    # A saved computed field may name a dataset column, and datasets are
+    # registered after the engine is built. It waits rather than being dropped,
+    # then resolves on the registration that supplies its column.
+    from app.data import settings_store as _dss
+    _dss_real = _dss.load_settings
+    _dss.load_settings = lambda: {"computed_fields": [
+        {"name": "deferredprobe", "expr": "dcol * 2"}]}
+    try:
+        engine._load_computed_fields()
+    finally:
+        _dss.load_settings = _dss_real
+    _deferred_before = "deferredprobe" in engine.computed_fields
+    _deferred_waiting = list(engine._deferred_computed)
+    engine.set_dataset_columns("deferredset", _udn,
+                               {"dcol": np.arange(len(_udn), dtype=float)})
+    _deferred_after = engine.computed_fields.get("deferredprobe")
+    _deferred_left = list(engine._deferred_computed)
+    engine.remove_computed("deferredprobe", persist=False)
+    engine.remove_dataset("deferredset")
+    ck("a computed field waits for its dataset column, then resolves",
+       not _deferred_before and _deferred_waiting
+       and _deferred_after is not None
+       and np.array_equal(_deferred_after[_rows], [0.0, 2.0, 4.0, 6.0])
+       and int(np.isnan(_deferred_after).sum()) == len(engine.n) - len(_udn)
+       and not _deferred_left,
+       "waiting=%s after=%s left=%s"
+       % (_deferred_waiting, "None" if _deferred_after is None
+          else _deferred_after[_rows].tolist(), _deferred_left))
+
     # Omega and omega are both real canonical columns that differ only in case.
     # The policy compares a *candidate* against what exists; it must never fold
     # the carrier's own vocabulary together, or the columns would stop being
@@ -1999,7 +2107,7 @@ def run(engine, data):
     # for delta. Two datasets offering the same field is a different case
     # and is refused, because dataset_columns is keyed by field name alone.
     _clash = {}
-    for _nm in ("sigma", "prime", "in_series"):
+    for _nm in ("sigma", "prime", "in_series", "sqrt"):
         try:
             engine.set_dataset_columns("clash", _res["n"], {_nm: np.ones(len(_udn))})
             _clash[_nm] = "ACCEPTED"

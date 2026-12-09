@@ -6,7 +6,7 @@ authors:
   - family-names: Kubina
     given-names: Michael
     orcid: "https://orcid.org/0000-0002-4254-268X"
-version: 1.0.0
+version: 0.8.1
 date-released: "2026-12-09"
 license: GPL-3.0-or-later
 abstract: >-

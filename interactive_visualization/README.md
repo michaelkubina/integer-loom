@@ -35,11 +35,12 @@ no dependencies to fetch.
 ## What you can do in it
 
 The three coordinates are $M_1 = \ln n$, the gcd defect $K(n)$, and
-$M_2 = \sum_i a_i (\ln p_i)^2$. Every point shares one colour, sampled from
-the engine's ramp; there is no per-class legend.
+$M_2 = \sum_i a_i (\ln p_i)^2$. Points take the engine's `turbo` ramp over
+$\Omega(n)$ (default) or $\omega(n)$, with equal steps per integer and a fixed
+extent, on the engine's dark scene background.
 
-Five dropdowns narrow the set client-side, so filtering is instant and the
-file stays small:
+Five dropdowns and a free divisibility input narrow the set client-side, so
+filtering is instant and the file stays small:
 
 | filter | shows |
 | --- | --- |
@@ -48,8 +49,10 @@ file stays small:
 | structure | square-free, semiprime, prime powers, powerful, and complements |
 | gcd defect $K(n)$ | the $K$ bands, including the primes at $K = 0$ |
 | size | ranges of $n$ |
+| divisibility | any divisor $d \ge 1$: keep the $n$ with $d \mid n$ |
 
-Filters combine, and the point count updates as they change.
+Filters combine, the colour field switches between $\Omega$ and $\omega$, and
+the point count updates as they change.
 
 ## Regenerating
 

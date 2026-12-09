@@ -1,11 +1,23 @@
 # K(n) Explorer
 
 > # Disclaimer
-> This repository explores the gcd defect and the modular arithmetic of $\mathbb{Z}/n\mathbb{Z}$ through an interactive, AI-assisted research workflow.
-> * **The Core Math:** I am a hobbyist investigator, not a professional mathematician. While I have deeply scrutinized, verified, and take full ownership of the foundational definitions and closed forms in the canonical core, much of the wider mathematical landscape here was developed with extensive AI assistance. There are portions of the advanced derivations and transformations that go beyond my formal mathematical training.
-> * **Code & Execution:** The Jupyter notebooks and the visualization engine were written entirely by AI models, operating under my strict orchestration. Every module, test, and structural decision passes through my personal evaluation, direction, and curiosity-driven questions. It is not an autonomous loop; it is a collaborative dialogue where I guide the vision, and the AI constructs the execution.
-> * **Claims & Correctness:** While the canonical core is rigorously grounded, the notebooks, scripts, and exploratory paths represent a working sandbox of computational experiments. I do not claim absolute mathematical infallibility for every peripheral exploration. This project stands as an open invitation to follow a chain of questions, verify the code, and explore where curiosity leads.
-> 
+> **Purpose.** This is an educational, interactive, visual artifact: a way to
+> look at the integers and their gcd structure, not a research result.
+>
+> * **Vibe-coded and vibe-science'd, with a human in the loop.** The code,
+>   notebooks and prose were written almost entirely by AI models under my
+>   direction. I chose the questions, reviewed the output, and kept what
+>   survived; I did not write most of it myself. It is a supervised,
+>   human-in-the-loop workflow, not an autonomous one.
+> * **No novelty is claimed for the mathematics.** The gcd-sum identities
+>   underneath are classical (Pillai, Cesàro, Broughan, Tóth) and are cited as
+>   such. What is offered here is a definition, a normalization, a coordinate,
+>   and an interactive viewer.
+> * **A grain of salt is warranted.** I am a hobbyist without formal training
+>   in mathematics. The results here are elementary and can be checked by hand,
+>   but they have not been reviewed by a professional mathematician, and errors
+>   are possible. Treat the exploratory notebooks as a sandbox, not as authority.
+>
 >
 
 The gcd defect $K(n)$, a normalized gcd-sum extracted from the labelled trace
@@ -27,12 +39,15 @@ Both definitions are quoted from `canonical-math/canonical-math.md` §3 and §10
 which is the authority. Nothing here restates them independently.
 
 **On the `-1` in `K`.** It is not an arbitrary shift and it should not be
-removed. It is the exclusion of the trivial $j=0$ eigenvalue — the $k=0$
-summand is exactly $(n-1)^2$ for every $n$ — and it is simultaneously what makes
+removed. The $k=0$ summand is exactly $(n-1)^2$ for every $n$, and subtracting
+the resulting $1$ is what makes $K$ a pure shape statistic: with $\lambda$ the
+eigenvalues of the shell matrix $B_n(x,y)=\gcd(n,x-y)-1$, one has
 $K(n) = \operatorname{Var}(\lambda)/\bar\lambda^2$, the squared coefficient of
-variation of the spectrum, dimensionless with a meaningful zero attained exactly
-at primes. Both facts are verified in [`notebooks/gcd-defect/gcd-defect.ipynb`](notebooks/gcd-defect/gcd-defect.ipynb).
-See §2.6 of that notebook for why the alternatives are worse.
+variation of the spectrum. It is dimensionless, with a meaningful zero attained
+exactly at primes. The spectrum is set up in
+[`notebooks/object_and_spectrum/`](notebooks/object_and_spectrum/), and the
+three equal forms of $K$ are checked in
+[`notebooks/gcd-defect/`](notebooks/gcd-defect/).
 
 ---
 
@@ -60,14 +75,14 @@ The raw closed forms, and nothing else:
 | `canonical-math.md` | the closed form and the inverse arithmetic machine; the authority for every definition |
 | `canonical-machine.ipynb` | the executable companion |
 
-### `workspace/` — the working directory
+### `workspace/` — the publication note
 
-Working drafts live here: the publication note `canonical-math.md`, plus whatever scratch
-notebook is being written against it. Scratch notebooks are not tracked. Nothing here is
-graded and nothing reads it.
+The working directory holds the publication note `canonical-math.md` and nothing
+else. Scratch notebooks stay local, untracked, and deliberately out of the
+published tree. Nothing here is graded and nothing reads it.
 
-When the mathematics settles, the notebook moves to `notebooks/<name>/` and the note is left
-behind. That is the whole lifecycle:
+When a topic settles, its notebook moves to `notebooks/<name>/` and the note is
+left behind. That is the whole lifecycle:
 
 | | |
 | --- | --- |
@@ -144,8 +159,9 @@ At the project root, `interactive_visualization/` is the standalone viewer. Its 
 renders the $(M_1, K, M_2)$ moment hierarchy as an interactive Plotly figure, with dropdown
 filters on $\Omega$, $\omega$, structure, the gcd defect $K$ and $n$, applied client-side.
 Points share one colour from the engine's ramp. The notebook reads its own
-`carrier_10_000.csv` (9,999 rows) beside it, so it runs from anywhere; the generated HTML is
-not tracked.
+`carrier_10_000.csv` (9,999 rows) beside it, so it runs from anywhere. The precomputed
+`interactive_visualization.html` ships in the repository and is deployed to GitHub Pages, so
+the viewer opens with no build step; the notebook remains its source.
 
 ### `engine/data/carriers/` — the single carrier
 
@@ -193,6 +209,12 @@ and nine notebook-runtime packages. Versions are pinned to the tested venv
 ```sh
 .venv/bin/python -m pip install -r requirements.txt
 ```
+
+## Citation
+
+`CITATION.cff` carries the machine-readable citation. If you use the viewer or
+the note, cite the repository; the note in `workspace/canonical-math.md` is the
+mathematical reference.
 
 ## License
 

@@ -13,20 +13,24 @@ control, the full filter engine — use the engine.
 | file | what it is |
 | --- | --- |
 | `interactive_visualization.ipynb` | the notebook that produces the viewer |
-| `interactive_visualization.html` | the generated viewer, self-contained and offline (not tracked) |
+| `interactive_visualization.html` | the precomputed viewer, self-contained and offline (shipped) |
 | `carrier_10_000.csv` | the notebook's own 10k dataset |
 
 ## Opening it
 
-Generate the HTML first (§ Regenerating). It carries its own copy of Plotly
-and its data inline, so it needs nothing installed and no server:
+The precomputed `interactive_visualization.html` ships with the repository. It
+carries its own copy of Plotly and its data inline, so it needs nothing
+installed and no server:
 
 ```
 xdg-open interactive_visualization.html
 ```
 
-Served from a repository, it works the same way on GitHub Pages or any
-static host — it is one file with no dependencies to fetch.
+It is also deployed to GitHub Pages by `.github/workflows/pages.yml`. To publish
+your own copy, enable **Settings → Pages → Build and deployment → GitHub
+Actions** and push to `main`; the workflow serves the viewer at the repository's
+Pages URL. On any other static host it works the same way — it is one file with
+no dependencies to fetch.
 
 ## What you can do in it
 
@@ -57,3 +61,6 @@ from this folder, runs from anywhere, and writes
 cd interactive_visualization
 ../.venv/bin/python -m jupyter interactive_visualization.ipynb
 ```
+
+This overwrites the shipped file; commit the regenerated viewer so the hosted
+copy stays in step with the notebook.

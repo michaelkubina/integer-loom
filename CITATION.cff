@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use or build on this work, please cite it using this metadata."
+title: "K(n) Explorer: an educational, interactive exploration of the gcd defect"
+type: software
+authors:
+  - family-names: Kubina
+    given-names: Michael
+    orcid: "https://orcid.org/0000-0002-4254-268X"
+version: 1.0.0
+date-released: "2026-12-09"
+license: GPL-3.0-or-later
+abstract: >-
+  An educational, interactive, visual artifact for exploring the gcd defect
+  K(n) and the coordinate Phi(n) = (ln n, K(n), M2(n)) over the integers. The
+  mathematics is elementary and classical; no novelty is claimed. The code is
+  GPL-3.0-or-later and the accompanying note is CC BY 4.0.
+keywords:
+  - gcd defect
+  - gcd-sum
+  - Pillai arithmetic function
+  - modular multiplication
+  - integer coordinate
+  - visualization

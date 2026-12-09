@@ -25,8 +25,8 @@ engine/warn.log
 engine/data/carriers/*.csv
 !engine/data/carriers/carrier_100_000.csv
 
-# The viewer is generated from its notebook.
-interactive_visualization/interactive_visualization.html
+# The viewer is shipped precomputed so it opens with no build step. The
+# notebook in that folder remains its source; regenerating overwrites it.
 
 # Scratch notebooks in the working directory.
 workspace/Untitled*.ipynb

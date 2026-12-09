@@ -440,7 +440,7 @@ class VolumeWindow(QMainWindow):
                      alignment=Qt.AlignBottom | Qt.AlignRight)
         root.addWidget(view_area, 1)
 
-        # The eight class filters anyone reached for are named filters now
+        # The nine class filters anyone reached for are named filters now
         # (prime(), semiprime(), squarefree(), ...), the rest are one line of rule
         # away, and the rule field expresses all of them. The Omega ramp is the
         # colour scheme and does not depend on them.

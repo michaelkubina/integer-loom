@@ -2167,6 +2167,30 @@ def run(engine, data):
           "None" if _after is None else int(_after.sum())))
     engine.remove_dataset("appendprobe")
 
+    # The example generator is the template a contributor copies, so its
+    # contract is pinned: the loader finds it, it computes the stated M3, and
+    # `generate` writes `n` plus its column to the path it is given.
+    import math
+    import tempfile
+    import pandas as _pd
+    from pathlib import Path as _Path
+    from app.data import dataset_generators as _generators
+    _m3 = _generators._load(_generators.GENERATORS_DIR / "m3_generator.py")
+    with tempfile.TemporaryDirectory() as _tmp:
+        _csv = _Path(_tmp) / "m3.csv"
+        _frame = _m3.generate(20, _csv)
+        _read = _pd.read_csv(_csv)
+    # 12 = 2^2 * 3, so M3 = 2 ln(2)^3 + ln(3)^3, independent of the module.
+    _want = 2 * math.log(2) ** 3 + math.log(3) ** 3
+    _got = float(_read.loc[_read["n"] == 12, "M3"].iloc[0])
+    ck("the example generator loads, writes, and matches M3",
+       list(_frame.columns) == ["n", "M3"]
+       and list(_read.columns) == ["n", "M3"]
+       and len(_read) == 19
+       and int(_read["n"].iloc[0]) == 2 and int(_read["n"].iloc[-1]) == 20
+       and abs(_got - _want) < 1e-12,
+       "rows=%d M3(12)=%.6f" % (len(_read), _got))
+
     print("selftest %s" % ("OK" if not fails else "FAILED (%d)" % len(fails)))
     if fails:
         for name in fails:

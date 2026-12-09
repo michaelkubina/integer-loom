@@ -6,7 +6,9 @@
 
 **Contribution.** This note defines the gcd defect $K(n)$, a normalized gcd-sum that arises from the traces of modular multiplication maps. It proves exact formulas for $K(n)$, and it introduces the exploratory coordinate $\Phi(n)=(M_1(n),K(n),M_2(n))$ together with an open-source viewer that plots it (§6). The gcd-sum identities underneath are classical and are cited as such; no novelty is claimed for them.
 
-**AI use.** The text, proofs and computations of this note were written by an AI (Claude, Anthropic), working from directions given by the author in a human-in-the-loop workflow. The author is a hobbyist without formal training in mathematics. He chose the direction, decided what to keep, and reviewed and checked the results, but did not write the text or the proofs himself. The mathematics has not been reviewed by a professional mathematician. All statements are elementary and can be checked by hand, errors are possible, and corrections are welcome. The viewer software was developed in the same AI-assisted workflow.
+**Purpose and provenance.** This is an educational, interactive, visual artifact, not a research contribution. It exists to make the gcd defect and the coordinate $\Phi$ explorable. The mathematics contains no novelty: the gcd-sum identities are classical and cited, and what is offered is a definition, a normalization, a coordinate, and a viewer.
+
+**AI use.** The text, proofs and computations were written by AI models (Claude, Anthropic) under the author's direction in a human-in-the-loop, heavily "vibe-coded" workflow. The author is a hobbyist without formal training in mathematics. He chose the direction, decided what to keep, and reviewed and checked the results, but did not write most of the text or the proofs himself. The mathematics has not been reviewed by a professional mathematician. All statements are elementary and can be checked by hand, but errors are possible and corrections are welcome; a grain of salt is warranted. The viewer software was developed in the same AI-assisted workflow.
 
 ## Abstract
 
@@ -200,6 +202,7 @@ This is bookkeeping once the divisor set is known, since $n$ itself is the entry
 
 ## 9. Scope and status of claims
 
+- This note is an educational artifact. No mathematical novelty is claimed.
 - The gcd-sum identities (Propositions 2.3 and 2.4) are classical [1–4]. No novelty is claimed for them.
 - What this note offers is the definition and normalization of $K(n)$, its trace interpretation, the comb and energy form (Propositions 3.1 and 3.2), the exact formulas of §4, the coordinate $\Phi$, and the viewer.
 - A systematic literature search for this exact normalization has not been carried out, and a prior appearance is possible.

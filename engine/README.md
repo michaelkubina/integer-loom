@@ -11,6 +11,11 @@ computed.
 If [`interactive_visualization/`](../interactive_visualization) is the window,
 this is the room.
 
+This is an educational, interactive artifact. The code is AI-assisted and
+human-directed; the mathematics is classical and no novelty is claimed. See the
+[repository README](../README.md) for the full disclaimer and the grain of salt
+about correctness.
+
 ## Running
 
 ```

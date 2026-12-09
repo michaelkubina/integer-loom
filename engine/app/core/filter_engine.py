@@ -63,13 +63,13 @@ def _is_same_name(a, b):
     """True when two names are the same object once whitespace is stripped."""
     return str(a).strip() == str(b).strip()
 
-# The eight class filters anyone reached for are default macros, as call syntax
+# The class filters anyone reached for are default macros, as call syntax
 # (engine/data/macros/macros.json); each is checked against the class it stands
-# in for on the 100k carrier. The other seven are series files in engine/series:
-# they are sparse, so a column of mostly-false booleans is mostly carrier weight,
-# and `in_series('carmichael')` is the same filter with 43 members instead of
-# 999999. They are deliberately not in the manifest, so they load from the Series
-# popover rather than being folded into every carrier.
+# in for on the 100k carrier. Series are a separate sparse store: a column of
+# mostly-false booleans would be mostly carrier weight, and `in_series(...)` is
+# the same filter with a short list instead of 999999. They are deliberately not
+# in the manifest, so they load from the Series popover rather than being folded
+# into every carrier.
 
 RULE_NAMESPACE = {
     "__builtins__": {

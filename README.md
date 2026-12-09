@@ -1,4 +1,4 @@
-# K(n) Explorer
+# Integer Loom
 
 > # Disclaimer
 > **Purpose.** This is an educational, interactive, visual artifact: a way to
@@ -37,6 +37,12 @@ $$\Phi(n) \;=\; \bigl(M_1(n),\, K(n),\, M_2(n)\bigr) \;=\; \bigl(\ln n,\; K(n),\
 
 Both definitions are quoted from `canonical-math/canonical-math.md` §3 and §10,
 which is the authority. Nothing here restates them independently.
+
+![Integer Loom at launch](assets/integer-loom.png)
+
+*The engine at launch with the standard 100,000 carrier: the default
+Moment-Fibre projection $(M_1, K, M_2)$ and the default oblique camera, with
+the action bar, rule bar and count box visible.*
 
 **On the `-1` in `K`.** It is not an arbitrary shift and it should not be
 removed. The $k=0$ summand is exactly $(n-1)^2$ for every $n$, and subtracting

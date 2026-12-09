@@ -169,7 +169,7 @@ $\Phi$ is injective only trivially, because $M_1=\ln n$ already determines $n$. 
 
 ## 6. The viewer
 
-An open-source viewer, K(n) Explorer, plots $\Phi(n)$ for 99,999 integers starting at $n=2$. The axes can be reassigned among the coordinates. For a selected point the viewer reads out $n$, its prime-power factorization (labelled "fibre $F(n)$"), $K(n)$ as an exact fraction, $M_1$, $M_2$, $\Omega$, $\omega$ and the standard functions $\tau$, $\varphi$, $\sigma$ and $\operatorname{rad}(n)$.
+An open-source viewer, Integer Loom, plots $\Phi(n)$ for 99,999 integers starting at $n=2$. The axes can be reassigned among the coordinates. For a selected point the viewer reads out $n$, its prime-power factorization (labelled "fibre $F(n)$"), $K(n)$ as an exact fraction, $M_1$, $M_2$, $\Omega$, $\omega$ and the standard functions $\tau$, $\varphi$, $\sigma$ and $\operatorname{rad}(n)$.
 
 **Observation (empirical).** In this view the points do not fill space uniformly. They form elongated, nearly straight streaks. This is an observation from the picture only. The note proves statements about $K$ along sequences $n=mq$ (Proposition 4.3) and does not analyse the geometry of the full 3D point cloud.
 

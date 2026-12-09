@@ -1,4 +1,4 @@
-# IntegerLoom
+# Integer Loom
 ## Explore the fabric of integer space.
 *A visual engine for exploring the relationships between arithmetic properties of integers.*
 

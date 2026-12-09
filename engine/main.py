@@ -22,7 +22,7 @@ def main(argv=None):
     parser.add_argument("--size", type=int, default=None,
                         help="total carrier size n<=N (default: settings)")
     parser.add_argument("--generate", action="store_true",
-                        help="regenerate the carrier and all custom datasets")
+                        help="regenerate the carrier and every dataset")
     parser.add_argument("--selftest", action="store_true",
                         help="run headless loader/filter checks and exit")
     parser.add_argument("--uitest", action="store_true",

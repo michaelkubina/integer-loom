@@ -238,7 +238,7 @@ class SidebarManager:
         read.clicked.connect(self.read_datasets)
         row.addWidget(read)
         gen = QPushButton("Regenerate")
-        gen.setToolTip("Regenerate all enabled and materialized datasets.")
+        gen.setToolTip("Regenerate all generated and materialized datasets.")
 
         def _regen():
             from app.data import dataset_generators as dg

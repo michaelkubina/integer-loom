@@ -1,18 +1,17 @@
 # Runtime dependencies of this repository.
 #
 # Provenance: derived by scanning every import in the project, not by guessing.
-# The tracked .py files under engine/ (26 production, 18 test) and all
-# ten notebooks were parsed with ast for the scripts and cell-by-cell for the
-# notebooks. Seven third-party packages are imported anywhere; matplotlib is the
-# seventh, and it is the one the scan cannot report, for the reason given below.
-# Everything else in the file is a transitive dependency of these or of the
-# notebook runtime below.
+# The tracked .py files under engine/ and all ten notebooks were parsed with ast
+# for the scripts and cell-by-cell for the notebooks. Seven third-party packages
+# are imported directly; matplotlib is the eighth and is the one the scan cannot
+# report, for the reason given below. Everything else in the file is a transitive
+# dependency of these or of the notebook runtime below.
 #
 # Versions are the ones the engine was tested against (Python 3.13.5,
 # pip 26.2.1) as of 2026-10-03, pinned exactly so a fresh environment reproduces
 # that one. matplotlib==3.11.2 is the exception: it is the newest release at the
 # time of writing, not the one that set was built against. Both engine suites
-# (main.py --selftest, main.py --uitest) pass with all sixteen pins installed in
+# (main.py --selftest, main.py --uitest) pass with all seventeen pins installed in
 # this tree's .venv/ as of 2026-10-04.
 #
 # Install with:  .venv/bin/python -m pip install -r requirements.txt
@@ -24,18 +23,20 @@
 PySide6==6.11.2
 vispy==0.17.0
 
-# Numerics. sympy is used by engine/dataset_generator.py, engine/dataset_loader.py,
-# app/core/filter_engine.py and six of the graded notebooks; pandas by
-# engine/dataset_generator.py, engine/dataset_loader.py and the two notebooks
-# that build frames; numpy throughout, 21 files.
+# Numerics. sympy is used by app/data/dataset_generator.py,
+# app/data/dataset_loader.py, app/core/filter_engine.py and several notebooks;
+# pandas by app/data/dataset_generator.py, app/data/dataset_loader.py and the
+# notebooks that build frames; numpy throughout.
 numpy==2.5.3
 pandas==3.0.5
 sympy==1.14.0
 
-# Interactive figures for the visualization notebook. It calls write_html() and
-# show(), never write_image(), so the kaleido static-export extra is
-# deliberately NOT listed.
+# Interactive figures for the visualization notebook. Static image export
+# (kaleido) is deliberately NOT listed.
 plotly==7.1.0
+
+# Help rendering. app/ui/rule_help.py renders the in-app rule help with it.
+markdown==3.11
 
 # --- reached by name, through another package ----------------------------------------
 # Reached by name, not by import. app/core/filter_engine.py asks vispy for

@@ -14,3 +14,19 @@ __pycache__/
 # The environment. venv already writes .venv/.gitignore containing "*", so this
 # line is belt to that braces; it survives the inner file being deleted.
 .venv/
+
+# Local data. The standard carrier is the one shipped file; every other carrier
+# size, generated dataset and saved session is rebuilt or user-owned.
+engine/data/datasets/*.csv
+engine/data/datasets_manifest.json
+engine/data/session.json
+engine/data/settings.json
+engine/warn.log
+engine/data/carriers/*.csv
+!engine/data/carriers/carrier_100_000.csv
+
+# The viewer is generated from its notebook.
+interactive_visualization/interactive_visualization.html
+
+# Scratch notebooks in the working directory.
+workspace/Untitled*.ipynb

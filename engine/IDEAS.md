@@ -34,11 +34,3 @@ text.
 The cost a user pays without it. `divides(3) and divides(5) and divides(7)` is
 `n % 3 == 0 and n % 5 == 0 and n % 7 == 0`, and the divisor count is the point:
 neither form can be written once and extended.
-
-## CSV Export
-
-CSV Export Engine: A quick export button to download the currently filtered subset, custom query results, or overlay dataframes for external analysis in Python or Mathematica.
-
-## Screenshots
-
-Screenshot / Canvas Capture: A feature to snap high-resolution renders of the coordinate visualization canvas for papers, presentations, or sharing anomalies.

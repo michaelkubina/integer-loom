@@ -18,7 +18,8 @@ def run(ctx):
     from uitest import _click_outside, _press_escape
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtWidgets import (QGroupBox, QHBoxLayout, QLabel,
-                                   QPushButton, QScrollArea, QWidget)
+                                   QPushButton, QScrollArea, QVBoxLayout,
+                                   QWidget)
     from app.ui.popover_manager import POPOVER_GAP, POPOVER_MAX_H, Popover
 
     # --- what is in the bar, and in what order ---------------------------
@@ -72,21 +73,23 @@ def run(ctx):
         % (tall, POPOVER_MAX_H, cell.height()))
     # The cap has to actually engage, not merely not be exceeded: a host whose
     # own content is taller than the cap must have been wrapped in a scroll
-    # area. Which host that is depends on the shipped lists, so read them
-    # rather than naming one -- the Series box was named here and stopped
-    # qualifying when its store shrank, which failed a working popover.
-    tall_hosts = [g for g in win.findChildren(QGroupBox)
-                  if g.sizeHint().height() > POPOVER_MAX_H]
-    wrapped = []
-    for g in tall_hosts:
-        node = g.parentWidget()
-        while node is not None and node.objectName() != "popover":
-            node = node.parentWidget()
-        wrapped.append(node is not None
-                       and node.findChild(QScrollArea) is not None)
+    # area. Build that host explicitly; whether a shipped panel happens to be
+    # tall is content, not a contract.
+    tall_host = QGroupBox("tall")
+    tall_layout = QVBoxLayout(tall_host)
+    for i in range(60):
+        tall_layout.addWidget(QLabel("row %d" % i))
+    tall_popover = Popover(tall_host, cell)
     chk("a tall host is wrapped in a scroll area",
-        bool(tall_hosts) and all(wrapped),
-        "tall=%s wrapped=%s" % ([g.title() for g in tall_hosts], wrapped))
+        tall_host.sizeHint().height() > POPOVER_MAX_H
+        and tall_popover.findChild(QScrollArea) is not None,
+        "hint=%d scroll=%s"
+        % (tall_host.sizeHint().height(),
+           tall_popover.findChild(QScrollArea) is not None))
+    tall_popover.setParent(None)
+    tall_popover.deleteLater()
+    tall_host.deleteLater()
+    app.processEvents()
 
     # The four removed groups must be GONE, not merely un-tickable: a leftover
     # Classes box would carry 15 checkboxes wired to a filter nothing can set,

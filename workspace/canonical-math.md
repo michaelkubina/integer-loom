@@ -6,7 +6,7 @@
 
 **Contribution.** This note defines the gcd defect $K(n)$, a normalized gcd-sum that arises from the traces of modular multiplication maps. It proves exact formulas for $K(n)$, and it introduces the exploratory coordinate $\Phi(n)=(M_1(n),K(n),M_2(n))$ together with an open-source viewer that plots it (§6). The gcd-sum identities underneath are classical and are cited as such; no novelty is claimed for them.
 
-**AI use.** The text, proofs and computations of this note were written by an AI (Claude, Anthropic), working from directions given by the author in a human-in-the-loop workflow. The author is a hobbyist without formal training in mathematics. He chose the direction, decided what to keep, and reviewed and checked the results, but did not write the text or the proofs himself. The mathematics has not been reviewed by a professional mathematician. All statements are elementary and can be checked by hand, errors are possible, and corrections are welcome. The viewer software was developed in the same AI-assisted workflow [author: confirm or edit this sentence].
+**AI use.** The text, proofs and computations of this note were written by an AI (Claude, Anthropic), working from directions given by the author in a human-in-the-loop workflow. The author is a hobbyist without formal training in mathematics. He chose the direction, decided what to keep, and reviewed and checked the results, but did not write the text or the proofs himself. The mathematics has not been reviewed by a professional mathematician. All statements are elementary and can be checked by hand, errors are possible, and corrections are welcome. The viewer software was developed in the same AI-assisted workflow.
 
 ## Abstract
 
@@ -167,9 +167,7 @@ $\Phi$ is injective only trivially, because $M_1=\ln n$ already determines $n$. 
 
 ## 6. The viewer
 
-An open-source viewer, K(n) Explorer, plots $\Phi(n)$ for 99,999 integers starting at $n=2$. Repository and DOI: TBD. The axes can be reassigned among the coordinates. For a selected point the viewer reads out $n$, its prime-power factorization (labelled "fibre $F(n)$"), $K(n)$ as an exact fraction, $M_1$, $M_2$, $\Omega$, $\omega$ and the standard functions $\tau$, $\varphi$, $\sigma$ and $\operatorname{rad}(n)$.
-
-![**Figure 1.** K(n) Explorer, showing $\Phi(n)$ with $x=M_1=\ln n$, $y=K(n)$, $z=M_2$ and colour $=\Omega(n)$, for 99,999 integers starting at $n=2$. Over this range the viewer reports $M_1\in[0.693,\,11.51]$, $K\in[0,\,1.682]$ and $M_2\in[0.4805,\,132.5]$. The selected point is $n=53838=2\cdot3^3\cdot997$, with $K=1891611746/2898422569\approx0.6526$, $M_1\approx10.894$, $M_2\approx51.777$, $\Omega=5$ and $\omega=3$.](figure1.png)
+An open-source viewer, K(n) Explorer, plots $\Phi(n)$ for 99,999 integers starting at $n=2$. The axes can be reassigned among the coordinates. For a selected point the viewer reads out $n$, its prime-power factorization (labelled "fibre $F(n)$"), $K(n)$ as an exact fraction, $M_1$, $M_2$, $\Omega$, $\omega$ and the standard functions $\tau$, $\varphi$, $\sigma$ and $\operatorname{rad}(n)$.
 
 **Observation (empirical).** In this view the points do not fill space uniformly. They form elongated, nearly straight streaks. This is an observation from the picture only. The note proves statements about $K$ along sequences $n=mq$ (Proposition 4.3) and does not analyse the geometry of the full 3D point cloud.
 
@@ -181,7 +179,7 @@ S(12)=121+1+4+9+25+9+4+1=174,\qquad K(12)=\frac{174}{121}-1=\frac{53}{121}\appro
 $$
 The divisor form gives $121+2+8+18+25=174$. The Pillai form gives $P_1(12)=P_1(4)P_1(3)=8\cdot5=40$ and $P_2(12)=P_2(4)P_2(3)=22\cdot11=242$, so $S=242-80+12=174$. Other small values: $K(4)=1/9$, $K(6)=6/25$, $K(9)=1/8$, $K(15)=12/49$.
 
-**$n=53838=2\cdot3^3\cdot997$** (the point selected in Figure 1). By Proposition 2.4:
+**$n=53838=2\cdot3^3\cdot997$** (the worked example). By Proposition 2.4:
 
 - $P_1=3\cdot81\cdot1993=484\,299$
 - $P_2=5\cdot963\cdot995\,005=4\,790\,949\,075$

@@ -12,14 +12,14 @@ control, the full filter engine — use the engine.
 
 | file | what it is |
 | --- | --- |
-| `interactive_visualization.html` | the viewer, self-contained and offline |
-| `interactive_visualization.ipynb` | the notebook that produces it |
+| `interactive_visualization.ipynb` | the notebook that produces the viewer |
+| `interactive_visualization.html` | the generated viewer, self-contained and offline (not tracked) |
 | `carrier_10_000.csv` | the notebook's own 10k dataset |
 
 ## Opening it
 
-The HTML carries its own copy of Plotly and its data inline, so it needs
-nothing installed and no server:
+Generate the HTML first (§ Regenerating). It carries its own copy of Plotly
+and its data inline, so it needs nothing installed and no server:
 
 ```
 xdg-open interactive_visualization.html
@@ -31,13 +31,8 @@ static host — it is one file with no dependencies to fetch.
 ## What you can do in it
 
 The three coordinates are $M_1 = \ln n$, the gcd defect $K(n)$, and
-$M_2 = \sum_i a_i (\ln p_i)^2$. Points are coloured by arithmetic class, and
-the legend filters by class.
-
-The class colours are **turbo**, the same colormap the engine uses, sampled
-across its vibrant middle and running cool to warm with the class order —
-structured classes read blue-to-yellow, and the bulk composites sit orange
-rather than grey. The engine applies the same 0.85 alpha.
+$M_2 = \sum_i a_i (\ln p_i)^2$. Every point shares one colour, sampled from
+the engine's ramp; there is no per-class legend.
 
 Five dropdowns narrow the set client-side, so filtering is instant and the
 file stays small:
@@ -55,7 +50,8 @@ Filters combine, and the point count updates as they change.
 ## Regenerating
 
 The notebook reads its own copy, `carrier_10_000.csv`,
-from this folder. It runs from anywhere:
+from this folder, runs from anywhere, and writes
+`interactive_visualization.html` beside itself:
 
 ```
 cd interactive_visualization

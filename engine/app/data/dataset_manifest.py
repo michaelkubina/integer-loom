@@ -1,4 +1,4 @@
-"""Manifest for custom datasets/materialized fields tracking origin and formula."""
+"""Manifest for generated/materialized datasets, tracking origin and formula."""
 from __future__ import annotations
 import json
 from pathlib import Path

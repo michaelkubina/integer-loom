@@ -763,11 +763,11 @@ class VolumeWindow(QMainWindow):
         self.total_size_spin.setGroupSeparatorShown(True)
         self.total_size_spin.setValue(configured_total_carrier_size())
         self.total_size_spin.setToolTip(
-            "Generate the carrier and every custom dataset up to this limit. "
+            "Generate the carrier and every dataset up to this limit. "
             "Changing it recomputes everything.")
         total_row.addWidget(self.total_size_spin, 1)
         total_btn = QPushButton("Apply")
-        total_btn.setToolTip("Regenerate the carrier and all custom datasets.")
+        total_btn.setToolTip("Regenerate the carrier and every dataset.")
         total_btn.clicked.connect(self._apply_total_size)
         total_row.addWidget(total_btn)
         car_layout.addLayout(total_row)
@@ -1792,7 +1792,7 @@ class VolumeWindow(QMainWindow):
         ans = QMessageBox.question(
             self, "Change total carrier size",
             "Are you sure? Expensive recomputation!\n\n"
-            "The carrier and every custom dataset are regenerated up to the "
+            "The carrier and every dataset are regenerated up to the "
             "new total size.",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if ans != QMessageBox.Yes:

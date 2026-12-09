@@ -62,9 +62,9 @@ The raw closed forms, and nothing else:
 
 ### `workspace/` — the working directory
 
-Empty by design, and disposable. A topic that is still moving lives here in a folder of its own:
-the source note plus whatever notebook is being written against it. Nothing here is graded and
-nothing reads it.
+Working drafts live here: the publication note `canonical-math.md`, plus whatever scratch
+notebook is being written against it. Scratch notebooks are not tracked. Nothing here is
+graded and nothing reads it.
 
 When the mathematics settles, the notebook moves to `notebooks/<name>/` and the note is left
 behind. That is the whole lifecycle:
@@ -90,7 +90,7 @@ cd engine
 ../.venv/bin/python main.py                    # launch the GUI
 ../.venv/bin/python main.py --selftest         # headless: loader + filter engine checks
 ../.venv/bin/python main.py --uitest           # real window, offscreen Qt; walks the controls
-../.venv/bin/python main.py --generate         # regenerate the carrier and all custom datasets
+../.venv/bin/python main.py --generate         # regenerate the carrier and every dataset
 ```
 
 Run `--selftest` **and** `--uitest` after touching anything under `engine/`.
@@ -108,12 +108,11 @@ The pieces:
 | `app/ui/canvas.py` | the 3-D scene; mode 0 plots $M_1=\ln n$, mode 1 plots $M_2$ |
 | `app/ui/camera.py` | free-fly camera: shared up axis, mouse look, flight |
 | `app/ui/colors.py` | point colours: lightening blend, count ramp table |
-| `app/core/filter_engine.py` | boolean mask layers; fifteen default classes from the loader flags, plus lazy cached custom expressions |
+| `app/core/filter_engine.py` | boolean mask layers and lazy, cached rule evaluation over carrier columns, datasets, macros and series |
 | `app/data/dataset_generator.py` / `app/data/dataset_loader.py` | the one place a row is computed (`core_row`), and its inverse |
-| `app/data/series_store.py` | named integer sets plus colours, under `engine/series/` |
-
+| `app/data/series_store.py` | named integer sets plus colours, under `engine/data/series/` |
 | `app/data/session_store.py` | session persistence |
-| `tests/selftest.py`, `tests/uitest.py`, `tests/uitest_*.py` | the headless suite, the UI test entry point, and its 13 per-area modules |
+| `tests/selftest.py`, `tests/uitest.py`, `tests/uitest_*.py` | the headless suite, the UI test entry point, and its 16 per-area modules |
 
 Two invariants the test suite pins, worth knowing before changing anything: the
 default preset is the moment-fibre projection $(M_1, K, M_2)$, and $M_1 = \ln n$
@@ -141,27 +140,31 @@ Two more arrived as topics from `workspace/`:
 | `isomer-finder/` | distinct integers with the same exact $K$ |
 | `fibre_convergence/` | $p^k\sim p^{k-1}q\sim pqrs$: the $M_2$ excess is a variance of the log-fibre, $pK\to\omega(n)$ splits the chain, and the residual inside a group is an exponent tail |
 
-At the project root, `interactive_visualization/` is the standalone viewer. It renders the
-$(M_1, K, M_2)$ moment hierarchy as an interactive Plotly figure, with dropdown filters on
-$\Omega$, $\omega$, structure, the gcd defect $K$ and $n$, applied client-side so the file stays
-small; the legend filters by arithmetic class. It holds its own copy of
-`carrier_10_000.csv` (9,999 rows) beside it and reads it directly, so it runs
-from anywhere.
+At the project root, `interactive_visualization/` is the standalone viewer. Its notebook
+renders the $(M_1, K, M_2)$ moment hierarchy as an interactive Plotly figure, with dropdown
+filters on $\Omega$, $\omega$, structure, the gcd defect $K$ and $n$, applied client-side.
+Points share one colour from the engine's ramp. The notebook reads its own
+`carrier_10_000.csv` (9,999 rows) beside it, so it runs from anywhere; the generated HTML is
+not tracked.
 
 ### `engine/data/carriers/` — the single carrier
 
 The engine keeps one carrier, `carrier_<N>.csv`, where $N$ is
-`total_carrier_size` from `engine/data/settings.json` (default 100,000).
+`total_carrier_size` from the local `engine/data/settings.json` (default 100,000).
 `loaded_carrier_size` only controls how much of that file enters the engine;
-it never rewrites the carrier or the custom datasets.
+it never rewrites the carrier or the generated datasets.
 
 `n` runs from 2 to $N$, so a file of $N-1$ rows holds the integers $2 \dots N$.
-Changing the total size regenerates the carrier and every custom dataset:
+Only the standard `carrier_100_000.csv` ships. Every other size, and every
+generated dataset, is a local artifact rebuilt on demand:
 
 ```
 cd engine
 ../.venv/bin/python main.py --generate
 ```
+
+`engine/data/generators/` holds one worked example, `m3_generator.py`; its
+README defines the contract for adding your own.
 
 ---
 
@@ -181,15 +184,18 @@ Stated plainly:
 
 ## Dependencies
 
-`requirements.txt` declares the project's dependencies: 15 pins, of which **six
-are imported anywhere in the code** — `numpy`, `pandas`, `sympy`, `PySide6`,
-`vispy`, `plotly` — and nine more are the notebook runtime. Versions are pinned
-to the tested venv (Python 3.13.5).
+`requirements.txt` declares the project's dependencies: 17 pins, of which
+**seven are imported directly** — `numpy`, `pandas`, `sympy`, `PySide6`,
+`vispy`, `plotly`, `markdown` — plus matplotlib, which vispy reaches by name,
+and nine notebook-runtime packages. Versions are pinned to the tested venv
+(Python 3.13.5).
 
 ```sh
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
-The `.venv/` also carried packages that no import in this repository reaches.
-They are named in the closing comment of `requirements.txt`. That `.venv/` did
-not survive the restore, so none of them are installed now.
+## License
+
+The code is released under the GNU General Public License, version 3 or later
+(GPL-3.0-or-later). The mathematical note in `workspace/canonical-math.md` is
+released under CC BY 4.0. See the repository's license file.
